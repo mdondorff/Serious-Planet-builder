@@ -401,7 +401,7 @@ mod tests {
     #[test]
     fn one_assembly_makes_the_lit_plan_of_the_window_and_the_harness() {
         let sources = app_sources();
-        // The water, river and atlas plans of a frame are made only in `assemble_lit`.
+        // The water, river, atlas and cover plans of a frame are made only in `assemble_lit`.
         for (name, text) in &sources {
             if name == "src/framestep.rs" {
                 continue;
@@ -409,7 +409,7 @@ mod tests {
             for (i, line) in text.lines().enumerate() {
                 let code = line.split("//").next().unwrap_or("");
                 assert!(
-                    !code.contains("plan_water(") && !code.contains("RunAtlas::new(") && !code.contains(".attach_with_ranges("),
+                    !code.contains("plan_water(") && !code.contains("RunAtlas::new(") && !code.contains(".attach_with_ranges(") && !code.contains("plan.cover = "),
                     "{name}:{}: a lit-plan part assembled outside framestep::assemble_lit (VIEW-038): {}",
                     i + 1,
                     line.trim()

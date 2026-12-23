@@ -13,8 +13,8 @@ use planet_frame::Camera;
 use wgpu::util::DeviceExt;
 
 use crate::instancing::{
-    as_bytes, slice_as_bytes, CullUniform, DrawUniform, GpuInstance, GpuMesh, KindUniform, DEPTH_FORMAT, INSTANCING_CULL_SHADER, INSTANCING_DRAW_SHADER,
-    WG_SIZE,
+    as_bytes, slice_as_bytes, CullUniform, DrawUniform, GpuInstance, GpuMesh, KindUniform, DEPTH_FORMAT, INSTANCING_CULL_SHADER,
+    INSTANCING_DRAW_SHADER, WG_SIZE,
 };
 use crate::GpuContext;
 
@@ -88,12 +88,18 @@ impl CoverRenderer {
     pub fn new(ctx: &GpuContext, library: &dyn MeshLibrary, color_format: wgpu::TextureFormat) -> Self {
         let device = &ctx.device;
         // ---- the cull: the bench's three passes ----
-        let cull_module = device
-            .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("cover-cull"), source: wgpu::ShaderSource::Wgsl(INSTANCING_CULL_SHADER.into()) });
+        let cull_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("cover-cull"),
+            source: wgpu::ShaderSource::Wgsl(INSTANCING_CULL_SHADER.into()),
+        });
         let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None },
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
             count: None,
         };
         let cull_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -102,7 +108,11 @@ impl CoverRenderer {
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
                     count: None,
                 },
                 storage(1, true),
@@ -130,8 +140,10 @@ impl CoverRenderer {
         let (cull_mark, scan_groups, scatter) = (compute("cull_mark"), compute("scan_groups"), compute("scatter"));
 
         // ---- the draw: the bench's layouts, the scene-unit fragment ----
-        let draw_module = device
-            .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("cover-draw"), source: wgpu::ShaderSource::Wgsl(INSTANCING_DRAW_SHADER.into()) });
+        let draw_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("cover-draw"),
+            source: wgpu::ShaderSource::Wgsl(INSTANCING_DRAW_SHADER.into()),
+        });
         let buf = |binding, vis, uniform: bool| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: vis,
@@ -242,7 +254,12 @@ impl CoverRenderer {
             view_formats: &[],
         });
         ctx.queue.write_texture(
-            wgpu::TexelCopyTextureInfo { texture: &alpha_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyTextureInfo {
+                texture: &alpha_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
             &card.rgba,
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(card.width * 4), rows_per_image: Some(card.height) },
             wgpu::Extent3d { width: card.width, height: card.height, depth_or_array_layers: 1 },
@@ -321,7 +338,8 @@ impl CoverRenderer {
         };
         let cull_uniform = uniform("cover-cull-u", std::mem::size_of::<CullUniform>());
         let draw_uniform = uniform("cover-draw-u", std::mem::size_of::<DrawUniform>());
-        let kind_uniforms: [wgpu::Buffer; INSTANCE_KIND_COUNT] = std::array::from_fn(|k| uniform(InstanceKind::ALL[k].name(), std::mem::size_of::<KindUniform>()));
+        let kind_uniforms: [wgpu::Buffer; INSTANCE_KIND_COUNT] =
+            std::array::from_fn(|k| uniform(InstanceKind::ALL[k].name(), std::mem::size_of::<KindUniform>()));
         let kind_bgs: [wgpu::BindGroup; INSTANCE_KIND_COUNT] = std::array::from_fn(|k| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(InstanceKind::ALL[k].name()),
@@ -357,7 +375,9 @@ impl CoverRenderer {
             + elems * 8
             + u64::from(num_groups) * 16
             + (INSTANCE_KIND_COUNT * 20) as u64
-            + (std::mem::size_of::<CullUniform>() + std::mem::size_of::<DrawUniform>() + INSTANCE_KIND_COUNT * std::mem::size_of::<KindUniform>()) as u64;
+            + (std::mem::size_of::<CullUniform>()
+                + std::mem::size_of::<DrawUniform>()
+                + INSTANCE_KIND_COUNT * std::mem::size_of::<KindUniform>()) as u64;
         self.cells.insert(
             key,
             CellGpu {

@@ -430,3 +430,96 @@ impl CoverFeed {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use planet_core::cube::TangentWarp;
+    use planet_generators::compact::compact_tile_field;
+    use planet_generators::height::Reference;
+
+    const R: f64 = 6_371_000.0;
+
+    fn feed() -> CoverFeed {
+        CoverFeed::new(CoverFeedConfig::default(), CoverInbox::default())
+    }
+
+    // spec: REND-096, TEST-255
+    #[test]
+    fn the_x2_table_is_valid_and_every_kind_has_a_mesh() {
+        let f = feed();
+        let mat = planet_world_def::surface_material::SurfaceMaterialTable::earth();
+        assert_eq!(f.table.refusal(Some(&mat)), None);
+        for k in &f.table.kinds {
+            let m = f.mesh_of[&k.id];
+            assert!(f.mesh_radius_m[m.index()] > 0.0 && f.mesh_bound_m[m.index()] > 0.0, "{} has no mesh extent", k.name);
+        }
+    }
+
+    // spec: REND-096
+    #[test]
+    fn the_cells_near_the_camera_are_the_nearest_first_within_the_range_and_the_same_every_time() {
+        let f = feed();
+        let cam = Vec3::new(0.3, 0.5, 0.81).normalized() * (R + 600.0);
+        let tier = Tier { class: CoverClass::GroundCover, sub: 0 };
+        let range = f.tier_range_m(tier);
+        assert!((range - 45.0).abs() < 1e-3, "the grass range is its fade end: {range}");
+        let a = f.cells_near(R, 600.0, tier, cam, range);
+        assert!(!a.is_empty());
+        assert!(a.windows(2).all(|w| w[0].1 <= w[1].1), "not nearest first");
+        let edge = libm::sqrt(cell_spherical_area_m2(a[0].0, R));
+        assert!(a.iter().all(|(_, d)| *d <= range + edge + 1e-6));
+        // Every cell whose centre is within the range is in the list.
+        let level = tier_level(R, tier);
+        let base = TileId::from_direction(&TangentWarp, cam.normalized(), level);
+        assert!(a.iter().any(|(c, _)| *c == base));
+        assert_eq!(a, f.cells_near(R, 600.0, tier, cam, range));
+        // A camera 3 km up sees no grass cell, and the rocks' range (400 m) is not reached from there either.
+        let high = Vec3::new(0.3, 0.5, 0.81).normalized() * (R + 3600.0);
+        assert!(f.cells_near(R, 600.0, tier, high, range).is_empty());
+        assert!(f
+            .cells_near(R, 600.0, Tier { class: CoverClass::Rock, sub: 0 }, high, f.tier_range_m(Tier { class: CoverClass::Rock, sub: 0 }))
+            .is_empty());
+    }
+
+    // spec: REND-096
+    #[test]
+    fn the_drawn_height_is_the_vertex_height_at_a_vertex_and_the_parent_band_height_when_fully_morphed() {
+        let field = Reference(1);
+        let id = TileId::from_direction(&TangentWarp, Vec3::new(0.4, 0.3, 0.86).normalized(), 12);
+        let tile = compact_tile_field(&field, &TangentWarp, id, 16, R);
+        let mk = |start: f32, end: f32| planet_frame::terrain::TerrainDraw {
+            tile: id,
+            level: 12,
+            origin: tile.origin,
+            camera_relative_origin: [0.0, 0.0, 0.0],
+            morph: 0.0,
+            morph_start_m: start,
+            morph_end_m: end,
+            color: [0; 4],
+            mesh_key: tile.key,
+            preview: false,
+            transient_only: false,
+            capped: false,
+            stitch: 0,
+            fine: 0,
+            quadrants: planet_frame::lod::ALL_QUADRANTS,
+            state: planet_frame::terrain::TileState::Exact,
+        };
+        let (s0, s1, t0, t1) = id.bounds();
+        // At the interior vertex (5, 7) of the grid (an odd one), unmorphed (the morph starts beyond any distance): the vertex's own height.
+        let (i, j) = (5u32, 7u32);
+        let d = planet_core::cube::face_to_direction(
+            &TangentWarp,
+            id.face(),
+            s0 + (s1 - s0) * f64::from(i) / 16.0,
+            t0 + (t1 - t0) * f64::from(j) / 16.0,
+        );
+        let own = drawn_height_m(&tile, &mk(1.0e9, 2.0e9), d);
+        let vertex = tile.shade_vertex(j as usize * 17 + i as usize);
+        assert!((own - f64::from(vertex.height)).abs() < 1e-3, "{own} against {}", vertex.height);
+        // Fully morphed everywhere (the morph ended before any distance): the parent-band height of the same vertex.
+        let morphed = drawn_height_m(&tile, &mk(-2.0, -1.0), d);
+        assert!((morphed - f64::from(vertex.coarse_height)).abs() < 1e-3, "{morphed} against {}", vertex.coarse_height);
+    }
+}

@@ -3525,6 +3525,8 @@ impl TerrainRenderer {
             l.path.record_pre(&mut encoder, stamps.as_ref());
         }
         let atmosphere_frame = plan.lit.as_ref().is_some_and(|l| l.atmosphere.is_some());
+        // A frame with the cover part keeps the terrain's depth for the cover pass (REND-096).
+        let cover_frame = self.cover.is_some() && plan.lit.is_some() && plan.cover.as_ref().is_some_and(|c| !c.draws.is_empty());
         // A plan that carries the surface material part draws through the pipelines with the function compiled in (REND-080), made on the first such frame;
         // a measurement variant never does (its share holds the function).
         let material_frame =
@@ -3592,7 +3594,7 @@ impl TerrainRenderer {
                     // The composite and the water pass read the depth, so an atmosphere or water frame keeps it.
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0.0),
-                        store: if atmosphere_frame || water_frame || shadow_frame { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
+                        store: if atmosphere_frame || water_frame || shadow_frame || cover_frame { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
                     }),
                     stencil_ops: None,
                 }),

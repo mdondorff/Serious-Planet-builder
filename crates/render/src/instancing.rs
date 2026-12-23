@@ -1373,8 +1373,8 @@ impl InstancingRenderer {
                 0,
                 0,
             ],
-                light_sun: [0.0; 4],
-                light_sky: [0.0; 4],
+            light_sun: [0.0; 4],
+            light_sky: [0.0; 4],
         };
         ctx.queue.write_buffer(&self.draw_uniform_buf, 0, as_bytes(&du));
 
