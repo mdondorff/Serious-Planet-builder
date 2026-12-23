@@ -85,7 +85,7 @@ pub struct CoverRenderer {
 
 impl CoverRenderer {
     /// Builds the pipelines for a scene target of `color_format` (the lit path's `Rgba16Float`) and the terrain's reversed-Z `Depth32Float`.
-    pub fn new(ctx: &GpuContext, library: &dyn MeshLibrary, color_format: wgpu::TextureFormat) -> Self {
+    pub(crate) fn new(ctx: &GpuContext, library: &dyn MeshLibrary, color_format: wgpu::TextureFormat) -> Self {
         let device = &ctx.device;
         // ---- the cull: the bench's three passes ----
         let cull_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -443,7 +443,7 @@ impl CoverRenderer {
     /// Records the frame's cover into `encoder`: one compute pass of the cull over the drawn cells, then one render pass over `color` and `depth`
     /// (both loaded, the depth kept) with an indirect draw per kind per cell. Writes the cells' uniforms first (each cell has its own).
     #[allow(clippy::too_many_arguments)]
-    pub fn record(
+    pub(crate) fn record(
         &self,
         ctx: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
