@@ -954,45 +954,43 @@ fn cost_of_three_tiers_on_the_real_point_evaluation() {
     t.kinds.push(shrub);
     assert_eq!(t.refusal(Some(&mat)), None);
     let at = Vec3::new(-0.6, 0.3, 0.74).normalized();
-    let probe = |label: &str,
-                 inputs: &dyn planet_generators::cover::CoverInputs,
-                 p: planet_generators::cover::CoverParams<'_>,
-                 at: Vec3| {
-        for class in CoverClass::ALL {
-            let tr = tier(class);
-            let lvl = planet_generators::cover::place::tier_level(R, tr);
-            let mut best = (f64::INFINITY, 0usize, 0usize);
-            let mut worst = 0.0f64;
-            for cell in cells_around(at, lvl, 1) {
-                let start = std::time::Instant::now();
-                let r = place(inputs, p, cell, tr).unwrap();
-                let ms = start.elapsed().as_secs_f64() * 1e3;
-                worst = worst.max(ms);
-                if ms < best.0 {
-                    best = (ms, r.candidate_count, r.instances.len());
+    let probe =
+        |label: &str, inputs: &dyn planet_generators::cover::CoverInputs, p: planet_generators::cover::CoverParams<'_>, at: Vec3| {
+            for class in CoverClass::ALL {
+                let tr = tier(class);
+                let lvl = planet_generators::cover::place::tier_level(R, tr);
+                let mut best = (f64::INFINITY, 0usize, 0usize);
+                let mut worst = 0.0f64;
+                for cell in cells_around(at, lvl, 1) {
+                    let start = std::time::Instant::now();
+                    let r = place(inputs, p, cell, tr).unwrap();
+                    let ms = start.elapsed().as_secs_f64() * 1e3;
+                    worst = worst.max(ms);
+                    if ms < best.0 {
+                        best = (ms, r.candidate_count, r.instances.len());
+                    }
                 }
-            }
-            eprintln!(
+                eprintln!(
                 "{label}: cell build, {class:?} (level {lvl}, {} candidates, {} kept): best {:.1} ms, worst {worst:.1} ms of 9 cold cells",
                 best.1, best.2, best.0
             );
-        }
-        let mut cold = Vec::new();
-        for i in 0..30 {
-            let d = (at + Vec3::new(1e-6 * f64::from(i), 2e-6 * f64::from(i % 7), 0.0)).normalized();
-            let start = std::time::Instant::now();
-            let c = cover_density(inputs, p, d).unwrap();
-            cold.push(start.elapsed().as_secs_f64() * 1e3);
-            assert_eq!(c.len(), 3);
-        }
-        cold.sort_by(|a, b| a.total_cmp(b));
-        eprintln!(
-            "{label}: cold cover_density (3 tiers): median {:.2} ms, worst {:.2} ms of {}",
-            cold[cold.len() / 2],
-            cold[cold.len() - 1],
-            cold.len()
-        );
-    };
+            }
+            let mut cold = Vec::new();
+            for i in 0..30 {
+                let d = (at + Vec3::new(1e-6 * f64::from(i), 2e-6 * f64::from(i % 7), 0.0)).normalized();
+                let start = std::time::Instant::now();
+                let c = cover_density(inputs, p, d).unwrap();
+                cold.push(start.elapsed().as_secs_f64() * 1e3);
+                assert_eq!(c.len(), 3);
+            }
+            cold.sort_by(|a, b| a.total_cmp(b));
+            eprintln!(
+                "{label}: cold cover_density (3 tiers): median {:.2} ms, worst {:.2} ms of {}",
+                cold[cold.len() / 2],
+                cold[cold.len() - 1],
+                cold.len()
+            );
+        };
     probe("GEN-221 on a real field (Earth preset + shrub)", &inputs, params(R, &mat, &t), at);
     // Where the suitability is high everywhere (the uniform world: the rank bound passes most candidates) and on the flank world (a ramp into rock).
     let u3 = uniform_table(true, false, 0);
