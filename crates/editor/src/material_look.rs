@@ -244,6 +244,33 @@ impl MaterialLookEditor {
         self.dirty = false;
     }
 
+    /// Copies the effective appearance (albedo, roughness, PBR, texture set) of `from_id` onto `to_id`
+    /// when cloning a material in the Unified Material UI (`LOOK-015`).
+    pub fn copy_material_appearance(&mut self, from_id: u16, to_id: u16) -> Result<(), String> {
+        let cur_sm = self.surface_look();
+        let eff = effective_for(&cur_sm, from_id);
+        self.mutate_material(to_id, |app, pbr| {
+            app[0] = eff.albedo[0];
+            app[1] = eff.albedo[1];
+            app[2] = eff.albedo[2];
+            app[3] = eff.roughness;
+            *pbr = eff.pbr;
+        })
+    }
+
+    /// Removes any explicit appearance entry for a deleted material `id`.
+    pub fn remove_material_appearance(&mut self, id: u16) {
+        let mut params = self.params();
+        remove_entry_sorted(&mut params.surface_material, id);
+        let _ = self.commit_params(params);
+    }
+
+    /// Restores a snapshot [`LookFile`] from Undo / Redo while keeping `baseline` intact.
+    pub fn restore_file(&mut self, file: LookFile) {
+        self.dirty = file != self.baseline;
+        self.current = file;
+    }
+
     pub fn params(&self) -> LookParams {
         self.current.body(self.body)
     }
