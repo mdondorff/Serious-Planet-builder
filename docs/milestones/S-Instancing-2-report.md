@@ -25,10 +25,10 @@ Sprint: S-Instancing-2 (2026-12-22 to 2026-12-23)   Signed off: pending
 | Looks judged by their date | all | R1 yes (2026-12-23); P2, X2 PENDING tonight | all |
 | Rows run per exit against its park counter | within | R1 about 1 of 1.5; P2 about 1.5 of 1.5 (two revision rounds); X1 about 1.5 of 2.5; X2 about 1 of 1.5 | over |
 | Records for every closed P row | all | PENDING (R1 yes; P2 after the owner's line) | 1 of 1 |
-| Planned against used lane-days | - | planned 7.5; used about 5: explorer X1, X2, S2 about 3, lead subagents P2, R1 about 2 | 5.5 / 6 |
+| Planned against used lane-days | - | planned 7.5; used about 5: explorer X1, X2, S2 about 3.5, lead subagents P2, R1 about 2 | 5.5 / 6 |
 | Merged or run work `plan` did not see | 0 | 0 | 0 |
 
-Side track: S1 open (carried: touches the authoring files carbon works in), S2 PENDING (explorer, by 20:00).
+Side track: S1 carried (touches the authoring files carbon works in); S2 done (#2146): 1 side-track PR merged.
 Perf window: none requested; P1 carried again.
 ## What the lead would change
 - Relay outcomes, not progress: the lead passed on every lane turn note (owner, 2026-12-23); lanes report a merge, a failure or a decision.

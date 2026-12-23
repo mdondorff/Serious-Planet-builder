@@ -23,7 +23,7 @@ Stage versions: none
 Sprint views: none
 | # | Item | Source | Affects the sprint's work | State |
 |---|---|---|---|---|
-| S1 | Material-only swap guard: also compare the regions' surface types and mode-0 points and the relief table, with a test (today the hash guard misses them; callers keep them by construction) | spec-guardian on #2127, 2026-12-22 | no, because it changes crates/app only, no stage or golden | open |
-| S2 | X1 low notes (`cover_density` on an empty table: radius and table checks, liquid before height; GEN-241/242 clauses: radius, largest-cell cap, finite height) and a test that the kind-table hash reaches the repro bundle | status.md Tracked; instancing O1 | no, because cover is off by default: no stage, golden or look | open |
+| S1 | Material-only swap guard: also compare the regions' surface types and mode-0 points and the relief table, with a test (today the hash guard misses them; callers keep them by construction) | spec-guardian on #2127, 2026-12-22 | no, because it changes crates/app only, no stage or golden | carried (status queue) |
+| S2 | X1 low notes (`cover_density` on an empty table: radius and table checks, liquid before height; GEN-241/242 clauses: radius, largest-cell cap, finite height) and a test that the kind-table hash reaches the repro bundle | status.md Tracked; instancing O1 | no, because cover is off by default: no stage, golden or look | done (PR 2146) |
 ## Changes
 ## Close
