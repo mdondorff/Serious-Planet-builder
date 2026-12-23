@@ -540,8 +540,10 @@ fn main() -> Result<(), String> {
     }
     // Maps dump: height + slope grid (1 m, padded 60 m for smoothing) and cell borders (patch-local corners).
     let pad = 60.0;
-    let mut hm = String::from("x,y,h,slope_deg
-");
+    let mut hm = String::from(
+        "x,y,h,slope_deg
+",
+    );
     let mut y = -half - pad;
     while y < half + pad {
         let mut x = -half - pad;
@@ -553,8 +555,10 @@ fn main() -> Result<(), String> {
         }
         y += 1.0;
     }
-    let mut cb = String::from("class,x0,y0,x1,y1,x2,y2,x3,y3
-");
+    let mut cb = String::from(
+        "class,x0,y0,x1,y1,x2,y2,x3,y3
+",
+    );
     for (name, cells) in [("rock", &rock_cells), ("grass", &grass_cells)] {
         for c in cells.iter() {
             let (s0, s1, t0, t1) = c.bounds();
