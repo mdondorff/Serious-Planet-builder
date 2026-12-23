@@ -28,6 +28,7 @@ O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 
 - K5 and K7 rib follow-ups (S-Erosion-9 E4 record: K5's 814 m family, a receiver-free K7 incision) and any kind-21 channel-range change ground-textures O1-O4 finds.
 
 ## Tracked
+- **Cover kind-table hash not in the repro bundle** (CON-19, ADR 0145 point 7): no bundle field; needs editwin.rs after O2/O3; instancing O1 open (2026-12-23); only the `cdraw` keys carry it.
 - **TEST-252 count drift** (verifier, 2026-12-21): plain `completed` 1319 against the frozen 1320 on 33c08384d (-1, 0.08 %); inside the bars, but residencies and capped must stay equal; on a recurrence keep the full table.
 - **CI over BUILD-014's 16 min** (`ci-stats`, 2026-12-21): `windows (WARP) A+B 3/3` median 18.2 min (2/3 fixed by #2085: 18.1 -> 10.2).
 - **Local tier C: `gpu_lit_stream_flicker` 300 s settle under parallel load** (lead, 2026-12-11): alone 82-161 s; a known class (`xtask/known-tier-c.txt`); reopen if CI fails it.
