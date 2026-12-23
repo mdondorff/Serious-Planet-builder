@@ -311,6 +311,94 @@ fn relief_studio_editing_validation_and_round_trip() {
     assert_eq!(studio.table(), &parsed);
 }
 
+// spec: WDEF-023, GEN-232, GEN-238, GEN-239
+#[test]
+fn relief_studio_edits_all_wdef023_noise_stamp_and_breakup_knobs() {
+    use planet_editor::curve_studio::{default_noise_terms, default_stamp_terms, earth_relief_table};
+    use planet_world_def::relief::{Basis, Method, NoiseTerms, StampTerms};
+
+    let earth = earth_relief_table();
+    assert_eq!(earth, ReliefTable::earth());
+    let mut studio = ReliefCurveStudio::new(earth.clone());
+
+    // Invalid noise, stamp, and breakup edits are refused and leave state untouched.
+    let mut bad_noise = default_noise_terms();
+    bad_noise.min_wavelength_m = bad_noise.wavelength_m + 1.0;
+    assert!(studio.set_noise_terms(1, bad_noise).is_err());
+
+    let mut bad_lac = default_noise_terms();
+    bad_lac.lacunarity = 1.0;
+    assert!(studio.set_noise_terms(1, bad_lac).is_err());
+
+    let mut bad_oct = default_noise_terms();
+    bad_oct.gully_octaves = 5;
+    assert!(studio.set_noise_terms(1, bad_oct).is_err());
+
+    let mut bad_gully = default_noise_terms();
+    bad_gully.gully_slope_deg = [20.0, 20.0];
+    assert!(studio.set_noise_terms(1, bad_gully).is_err());
+
+    assert!(studio.set_stamp_terms(0, StampTerms { stamp: "".into(), cell_m: 100.0, texel_m: 2.0 }).is_err());
+    assert!(studio.set_stamp_terms(0, StampTerms { stamp: "rock".into(), cell_m: 0.0, texel_m: 2.0 }).is_err());
+    assert!(studio.set_stamp_terms(0, StampTerms { stamp: "rock".into(), cell_m: 100.0, texel_m: -1.0 }).is_err());
+    assert!(studio.set_when_breakup(0, "slope_deg", -0.5).is_err());
+    assert!(studio.set_when_breakup(0, "bogus", 1.0).is_err());
+    assert!(studio.set_response_breakup(0, -1.0, 0.0).is_err());
+    assert!(studio.set_response_breakup(0, 0.0, f64::NAN).is_err());
+    assert!(!studio.is_dirty());
+    assert_eq!(studio.table(), &earth);
+
+    // Valid edits: stamp terms, noise terms, breakup gains, and method switching.
+    let updated_stamps = StampTerms { stamp: "rock".into(), cell_m: 96.0, texel_m: 1.5 };
+    studio.set_stamp_terms(0, updated_stamps.clone()).expect("stamp terms");
+    assert_eq!(studio.table().recipes[0].method, Method::Stamps(updated_stamps));
+
+    let updated_noise = NoiseTerms {
+        basis: Basis::Ridged,
+        wavelength_m: 64.0,
+        min_wavelength_m: 2.0,
+        lacunarity: 2.05,
+        gain: 0.52,
+        damping: 0.12,
+        warp_m: 18.0,
+        warp_wavelength_m: 140.0,
+        gully_m: 3.5,
+        gully_wavelength_m: 48.0,
+        gully_octaves: 2,
+        gully_slope_deg: [8.0, 28.0],
+    };
+    studio.set_noise_terms(1, updated_noise.clone()).expect("noise terms");
+    assert_eq!(studio.table().recipes[1].method, Method::Noise(updated_noise));
+
+    studio.set_when_breakup(0, "hardness", 0.15).expect("add hardness breakup");
+    studio.set_when_breakup(0, "slope_deg", 6.5).expect("update slope breakup");
+    assert_eq!(studio.table().recipes[0].when_breakup, vec![("slope_deg", 6.5), ("hardness", 0.15)]);
+    studio.set_when_breakup(0, "hardness", 0.0).expect("clear hardness breakup");
+    assert_eq!(studio.table().recipes[0].when_breakup, vec![("slope_deg", 6.5)]);
+
+    // Setting response_height_breakup without response_height_over_sea_m is refused by WDEF-023.
+    assert!(studio.set_response_breakup(0, 3.0, 120.0).is_err());
+    studio.set_response_height(0, Some([0.0, 500.0, 4000.0, 6000.0])).expect("enable height response");
+    studio.set_response_breakup(0, 3.0, 120.0).expect("response breakup");
+    assert_eq!(studio.table().recipes[0].response_slope_breakup, 3.0);
+    assert_eq!(studio.table().recipes[0].response_height_breakup, 120.0);
+    // Clearing response_height_over_sea_m automatically clears its breakup gain.
+    studio.set_response_height(0, None).expect("clear height response");
+    assert_eq!(studio.table().recipes[0].response_height_breakup, 0.0);
+
+    // Switch recipe 0 from Stamps -> Noise -> Stamps.
+    studio.set_recipe_method(0, Method::Noise(default_noise_terms())).expect("switch to noise");
+    assert!(matches!(studio.table().recipes[0].method, Method::Noise(_)));
+    studio.set_recipe_method(0, Method::Stamps(default_stamp_terms())).expect("switch back to stamps");
+    assert!(matches!(studio.table().recipes[0].method, Method::Stamps(_)));
+
+    // Canonical TOML round-trip.
+    let text = studio.to_toml_section(BodyId::PLANET);
+    let doc: toml::Table = text.parse().expect("relief TOML parses");
+    let parsed = ReliefTable::from_value("0", &doc["relief"]["0"]).expect("WDEF-023 parses");
+    assert_eq!(&parsed, studio.table());
+}
+
 #[test]
 fn relief_sweep_1d_blend_power_sharpening_and_swatch_2d() {
     let mut studio = ReliefCurveStudio::new(sample_relief_table());
