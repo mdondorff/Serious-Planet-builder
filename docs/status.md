@@ -31,7 +31,6 @@ O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 
 - **TEST-252 count drift** (verifier, 2026-12-21): plain `completed` 1319 against the frozen 1320 on 33c08384d (-1, 0.08 %); inside the bars, but residencies and capped must stay equal; on a recurrence keep the full table.
 - **CI over BUILD-014's 16 min** (`ci-stats`, 2026-12-21): `windows (WARP) A+B 3/3` median 18.2 min (2/3 fixed by #2085: 18.1 -> 10.2).
 - **Local tier C: `gpu_lit_stream_flicker` 300 s settle under parallel load** (lead, 2026-12-11): alone 82-161 s; a known class (`xtask/known-tier-c.txt`); reopen if CI fails it.
-- **X1 low notes** (2026-12-22): `cover_density` on an empty table skips the radius and table checks and reads height before liquid; GEN-241/242 lack 3 clauses (radius, cap on the largest cell, finite height).
 - **E2 bound at 11-12, 12-13** (quarantined, CON-31): +3.6, +1.1 points over the bar against the direction-matched inside of a tile; the same-level tile-edge excess (+9.6, +7.2 at 11, 12) is raster at grazing incidence: only the horizon band where a coarsest tile is 2-5 rows tall, data continuous (S1, 2026-12-09); low priority.
 - **TEST-252 field bound** ignored: crashes beside the gate (0xc0000005).
 - **Region bake's BUDG requirement** (ADR 0136 point 6): bytes a cell, tile ceiling and the refusal of a set over the allowance; before the next region-size decision and any planet bake.

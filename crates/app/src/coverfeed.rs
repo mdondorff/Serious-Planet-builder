@@ -92,6 +92,12 @@ pub(crate) struct CoverFeed {
     ground_revision: u64,
 }
 
+/// The identity a placement cell's key folds (ADR 0145 point 7): the placement's key words (the kind table's hash among them), the surface material hash and the field's revision.
+pub(crate) fn cell_identity(params: CoverParams<'_>, tier: Tier, mat_hash: u64, revision: u64) -> u64 {
+    let words = placement_identity_words(params, tier);
+    hash_u64s(0x636f_6964, &[hash_u64s(0x636f_6977, &words), mat_hash, revision])
+}
+
 impl CoverFeed {
     pub fn new(cfg: CoverFeedConfig, inbox: CoverInbox) -> Self {
         let library = ProceduralMeshLibrary::build();
@@ -237,8 +243,7 @@ impl CoverFeed {
             // Every tier's cells in one list, the nearest first (the builds go to the cells nearest the camera, whatever their class).
             let mut needed: Vec<(f64, Tier, TileId, u64)> = Vec::new();
             for tier in self.table.tiers() {
-                let words = placement_identity_words(params, tier);
-                let identity = hash_u64s(0x636f_6964, &[hash_u64s(0x636f_6977, &words), mat_hash, revision]);
+                let identity = cell_identity(params, tier, mat_hash, revision);
                 for (cell, d) in self.cells_near(radius, &|d| src.field.height(d), tier, cam, self.tier_range_m(tier)) {
                     needed.push((d, tier, cell, cover_cell_key(cell.raw(), identity)));
                 }
@@ -417,6 +422,81 @@ mod tests {
 
     fn feed() -> CoverFeed {
         CoverFeed::new(CoverFeedConfig::default(), CoverInbox::default())
+    }
+
+    // spec: GEN-240, CON-19, ADR 0145 point 7 (the kind table's hash reaches the repro bundle through the cover cell keys of its plan)
+    #[test]
+    fn the_kind_table_hash_reaches_a_terrain_repro_bundle_through_the_cover_cell_keys() {
+        use planet_frame::cover::{cover_cell_key, CoverDraw, CoverPlan};
+        use planet_frame::{plan_terrain, scripted_views, LodParams, TerrainBundle, TerrainRequest, TerrainView};
+        let mat = planet_world_def::surface_material::SurfaceMaterialTable::earth();
+        let tier = Tier { class: CoverClass::Rock, sub: 0 };
+        let cell = TileId::from_direction(&TangentWarp, Vec3::new(0.3, 0.5, 0.81).normalized(), tier_level(R, tier));
+        let lod = LodParams { cells: 16, viewport_h_px: 96.0, tau_px: 2.5, max_level: 26, ..LodParams::earth_1080p() };
+        let (_, camera) = scripted_views(R, 4.0 / 3.0, 1)[4];
+        let request = TerrainRequest { camera, size: (64, 48), view: TerrainView::Morph, lod, face_mapping: "tangent-v1".into(), seed: 7 };
+        let bundle_text = |table: &CoverKindTable| -> (u64, String) {
+            let key = cover_cell_key(
+                cell.raw(),
+                cell_identity(CoverParams { radius_m: R, seed: COVER_SEED, materials: &mat, table }, tier, 5, 0),
+            );
+            let mut plan = plan_terrain(&request).unwrap();
+            plan.cover = Some(CoverPlan {
+                draws: vec![CoverDraw { key, origin: planet_core::PlanetFixed(Vec3::new(1.0, 2.0, 3.0)), count: 4 }],
+                grass_mode: GrassRenderMode::Geometry,
+                sun_rgb: [0.3; 3],
+                sky_rgb: [0.1; 3],
+                fade_start_m: [10.0; INSTANCE_KIND_COUNT],
+                fade_end_m: [20.0; INSTANCE_KIND_COUNT],
+            });
+            let bundle = TerrainBundle {
+                generator_version: 2,
+                implementation_id: "cpu-ref-height-v2".into(),
+                mesh_version: planet_generators::mesh::MESH_VERSION,
+                definition_hash: 0,
+                material_hash: None,
+                adapter: "test-adapter".into(),
+                commit: None,
+                build: None,
+                world: None,
+                sun: None,
+                request: request.clone(),
+                plan,
+            };
+            (key, bundle.to_text())
+        };
+        let earth = CoverKindTable::earth();
+        let mut edited = earth.clone();
+        edited.kinds[0].dist.g -= 0.01;
+        let (k0, t0) = bundle_text(&earth);
+        let (k1, t1) = bundle_text(&edited);
+        let (k2, t2) = bundle_text(&earth);
+        assert_ne!(earth.content_hash(), edited.content_hash());
+        assert!(t0.contains(&format!("{k0:016x}")), "the cell key is in the bundle's plan text");
+        assert_ne!(k0, k1, "a table edit re-keys the cell");
+        assert_ne!(t0, t1, "and the bundle differs, so a replay of the other table is refused");
+        assert_eq!((k0, &t0), (k2, &t2), "the same table gives the same bundle");
+        // The bundle's own hashes do not carry the table (the definition hash and the material hash exclude it): only the cover keys of the plan do.
+        let text_without_cover = {
+            let mut plan = plan_terrain(&request).unwrap();
+            plan.cover = None;
+            TerrainBundle {
+                generator_version: 2,
+                implementation_id: "x".into(),
+                mesh_version: 0,
+                definition_hash: 0,
+                material_hash: None,
+                adapter: "a".into(),
+                commit: None,
+                build: None,
+                world: None,
+                sun: None,
+                request: request.clone(),
+                plan,
+            }
+            .to_text()
+        };
+        assert!(!text_without_cover.contains("cdraw"), "a bundle of a plan without the cover part has no cover key");
     }
 
     // spec: REND-096, TEST-255

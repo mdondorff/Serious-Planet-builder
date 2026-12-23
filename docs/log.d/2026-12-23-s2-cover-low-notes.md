@@ -1,0 +1,1 @@
+- 2026-12-23 s2-cover-low-notes: cover_density checks the radius and table first and reads the liquid before the height; GEN-241/242 state the radius, cap and finite-height clauses; the kind-table hash is shown in the repro bundle through the cover keys (S-Instancing-2 S2)

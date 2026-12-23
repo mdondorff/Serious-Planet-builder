@@ -958,12 +958,7 @@ fn capped_error(cell: TileId, tier: Tier, spacing_m: f64) -> String {
 /// The faults of a placement that do not depend on the world: the radius, the table, and a cell of `tier` or a higher tier that would hold more than
 /// `MAX_CELL_CANDIDATES` candidates (tested on the largest cell of its level, so the refusal is the same on every terrain).
 fn check_params(params: CoverParams<'_>, tier: Tier) -> Result<(), String> {
-    if !(params.radius_m.is_finite() && params.radius_m > 0.0) {
-        return Err(format!("the body's radius {} m is not a positive finite number", params.radius_m));
-    }
-    if let Some(why) = params.table.refusal(Some(params.materials)) {
-        return Err(format!("the cover kind table is refused: {why}"));
-    }
+    check_body(params)?;
     for t in params.table.tiers().into_iter().filter(|t| *t <= tier) {
         let lvl = tier_level(params.radius_m, t);
         let n = 1u32 << lvl;
@@ -974,6 +969,17 @@ fn check_params(params: CoverParams<'_>, tier: Tier) -> Result<(), String> {
         if count > MAX_CELL_CANDIDATES as f64 {
             return Err(capped_error(centre, t, spacing));
         }
+    }
+    Ok(())
+}
+
+/// The faults that hold whatever the table holds: a radius that is not a positive finite number, a table with a fault (an empty table has none).
+fn check_body(params: CoverParams<'_>) -> Result<(), String> {
+    if !(params.radius_m.is_finite() && params.radius_m > 0.0) {
+        return Err(format!("the body's radius {} m is not a positive finite number", params.radius_m));
+    }
+    if let Some(why) = params.table.refusal(Some(params.materials)) {
+        return Err(format!("the cover kind table is refused: {why}"));
     }
     Ok(())
 }
@@ -1014,6 +1020,7 @@ pub fn place(inputs: &dyn CoverInputs, params: CoverParams<'_>, cell: TileId, ti
 /// distribution factors `c a` (the clump mask, the affinity ring, the footprint-share normaliser), the exact liquid and slope gates and the suppression by a higher-ranked
 /// footprint holding `d` (0 there). The border rule's dip is not modelled (the spec bounds it inside the parity tolerance).
 pub fn cover_density(inputs: &dyn CoverInputs, params: CoverParams<'_>, d: Vec3) -> Result<Vec<CoverDensity>, String> {
+    check_body(params)?;
     if let Some(last) = params.table.tiers().last() {
         check_params(params, *last)?;
     }
@@ -1030,8 +1037,9 @@ pub fn cover_density(inputs: &dyn CoverInputs, params: CoverParams<'_>, d: Vec3)
         let (u, v) = ((s - info.s0) / (info.s1 - info.s0), (t - info.t0) / (info.t1 - info.t0));
         let lattice = ev.lattice(tier, cell)?;
         let w0 = lattice.sample(u, v);
-        let height = inputs.height_m(d)?;
+        // The liquid is read before the height, as `place` does.
         let liquid = inputs.liquid_depth_m(d)?;
+        let height = inputs.height_m(d)?;
         let mut w = if !liquid.is_finite() || liquid > 0.0 || !height.is_finite() {
             vec![0.0; w0.len()]
         } else {
