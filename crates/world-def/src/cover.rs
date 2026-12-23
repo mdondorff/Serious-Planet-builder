@@ -572,7 +572,7 @@ impl CoverKindTable {
                 return Some(format!("mask {p:?}: the blob density is not finite"));
             }
             let t = p.cap_tail();
-            if !(t <= CAP_TAIL_MAX) {
+            if t.is_nan() || t > CAP_TAIL_MAX {
                 return Some(format!("mask {p:?}: count-cap tail {t:e} above {CAP_TAIL_MAX:e}"));
             }
             None

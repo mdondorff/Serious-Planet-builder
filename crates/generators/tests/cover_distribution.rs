@@ -581,7 +581,8 @@ fn every_distribution_field_and_the_seed_and_the_stencil_re_key_a_cell() {
         placement_identity_words(p, tier(CoverClass::GroundCover))
     };
     let w0 = words(&base, SEED);
-    let mut fields: Vec<(&str, Box<dyn Fn(&mut CoverKindTable)>)> = vec![
+    type Edit = Box<dyn Fn(&mut CoverKindTable)>;
+    let mut fields: Vec<(&str, Edit)> = vec![
         ("group name", Box::new(|t| t.groups[0].0 = "other".into())),
         ("group scale", Box::new(|t| t.groups[0].1.scale_m += 1.0)),
         ("group phi", Box::new(|t| t.groups[0].1.phi += 0.01)),

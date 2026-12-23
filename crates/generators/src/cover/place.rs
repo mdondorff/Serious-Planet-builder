@@ -428,6 +428,8 @@ struct BorderPoint {
     dir: Vec3,
 }
 
+type BorderMap = HashMap<(Tier, u64), Rc<Vec<BorderPoint>>>;
+
 struct Ev<'a> {
     inputs: &'a dyn CoverInputs,
     p: CoverParams<'a>,
@@ -438,7 +440,7 @@ struct Ev<'a> {
     accepted: RefCell<HashMap<(Tier, u64, usize), Option<PlacedInstance>>>,
     plans: RefCell<HashMap<Tier, Rc<TierPlan<'a>>>>,
     maps: RefCell<HashMap<(Tier, u64), TableMap>>,
-    borders: RefCell<HashMap<(Tier, u64), Rc<Vec<BorderPoint>>>>,
+    borders: RefCell<BorderMap>,
     masks: RefCell<MaskSet>,
 }
 
@@ -642,6 +644,7 @@ impl<'a> Ev<'a> {
         let mut dens: Option<Vec<(Tier, HigherDensity)>> = None;
         let mut set: Option<Rc<HigherSet>> = None;
         let mut reads: Vec<((f64, u8), (bool, f64))> = Vec::new();
+        #[allow(clippy::needless_range_loop)]
         for k in 0..n {
             if w[k] <= 0.0 {
                 continue;
