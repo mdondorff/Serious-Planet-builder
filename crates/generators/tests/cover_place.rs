@@ -7,32 +7,32 @@ use std::collections::BTreeMap;
 use planet_core::cube::{direction_to_face, face_to_direction, TangentWarp};
 use planet_core::{Face, TileId, Vec3};
 use planet_generators::cover::place::{
-    cell_spherical_area_m2, placement_level_for_edge, stencil_uv, tier_level, BORDER_SPACING_FRACTION, IMPLEMENTATION_ID, LATTICE_INTERVALS,
+    cell_spherical_area_m2, placement_level_for_edge, stencil_uv, tier_level, BORDER_BETA, IMPLEMENTATION_ID, LATTICE_INTERVALS,
 };
 use planet_generators::cover::{
-    candidate_dirs, cover_density, density_lattice, distribution_factor, instance_bits, place, thin_keep, CoverClass, CoverInputs,
-    CoverKind, CoverKindTable, CoverParams, PlacedCell, PlacedInstance, Tier,
+    candidate_dirs, cover_density, density_lattice, instance_bits, place, thin_keep, CoverClass, CoverInputs, CoverKind, CoverKindTable,
+    CoverParams, PlacedCell, PlacedInstance, Tier,
 };
 use planet_world_def::surface_material::{channel_index, Response, SurfaceMaterialTable};
 
-const R: f64 = 6_371_000.0;
-const SEED: u64 = 7;
-const NI: f64 = f64::NEG_INFINITY;
-const PI: f64 = f64::INFINITY;
-const FLAT: [f64; 11] = [1.0, 300.0, 0.0, 12.0, 900.0, 0.4, 0.5, 0.6, 0.0, 0.0, 0.5];
+pub const R: f64 = 6_371_000.0;
+pub const SEED: u64 = 7;
+pub const NI: f64 = f64::NEG_INFINITY;
+pub const PI: f64 = f64::INFINITY;
+pub const FLAT: [f64; 11] = [1.0, 300.0, 0.0, 12.0, 900.0, 0.4, 0.5, 0.6, 0.0, 0.0, 0.5];
 
 type Field<T> = Box<dyn Fn(Vec3) -> T + Sync>;
 
 /// A world written out as four functions of a direction.
-struct Synth {
-    drivers: Field<([f64; 11], Option<usize>)>,
-    height: Field<f64>,
-    liquid: Field<f64>,
-    slope: Field<f64>,
+pub struct Synth {
+    pub drivers: Field<([f64; 11], Option<usize>)>,
+    pub height: Field<f64>,
+    pub liquid: Field<f64>,
+    pub slope: Field<f64>,
 }
 
 impl Synth {
-    fn flat() -> Self {
+    pub fn flat() -> Self {
         Self { drivers: Box::new(|_| (FLAT, None)), height: Box::new(|_| 300.0), liquid: Box::new(|_| 0.0), slope: Box::new(|_| 1.0) }
     }
     fn with_drivers(mut self, f: impl Fn(Vec3) -> ([f64; 11], Option<usize>) + Sync + 'static) -> Self {
@@ -56,16 +56,16 @@ impl CoverInputs for Synth {
     }
 }
 
-fn resp(channel: &str, at: [f64; 4], breakup: f64) -> Response {
+pub fn resp(channel: &str, at: [f64; 4], breakup: f64) -> Response {
     Response { channel: channel_index(channel).expect("a GEN-221 channel"), at, breakup }
 }
 
-fn compat(pairs: &[(u16, f64)]) -> BTreeMap<u16, f64> {
+pub fn compat(pairs: &[(u16, f64)]) -> BTreeMap<u16, f64> {
     pairs.iter().copied().collect()
 }
 
 #[allow(clippy::too_many_arguments)]
-fn kind(
+pub fn kind(
     id: u16,
     name: &str,
     class: CoverClass,
@@ -75,7 +75,18 @@ fn kind(
     compat: BTreeMap<u16, f64>,
     responses: Vec<Response>,
 ) -> CoverKind {
-    CoverKind { id, name: name.into(), class, sub_tier: 0, spacing_m, footprint_m, slope_max_k, compat, responses }
+    CoverKind {
+        id,
+        name: name.into(),
+        class,
+        sub_tier: 0,
+        spacing_m,
+        footprint_m,
+        slope_max_k,
+        compat,
+        responses,
+        dist: Default::default(),
+    }
 }
 
 fn cos_deg(d: f64) -> f64 {
@@ -83,7 +94,7 @@ fn cos_deg(d: f64) -> f64 {
 }
 
 /// The X2 table: rock class {boulder, scree from 30 degrees}, ground cover {grass clump}.
-fn x2_table() -> CoverKindTable {
+pub fn x2_table() -> CoverKindTable {
     let dry = resp("liquid_depth_m", [NI, NI, 0.0, 0.05], 0.0);
     CoverKindTable {
         kinds: vec![
@@ -110,6 +121,7 @@ fn x2_table() -> CoverKindTable {
             ),
         ],
         rules: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -121,7 +133,7 @@ fn three_class_table() -> CoverKindTable {
         "low_shrub",
         CoverClass::Shrub,
         4.0,
-        1.0,
+        0.5,
         28.0,
         compat(&[(10, 1.0), (4, 0.85), (3, 0.65)]),
         vec![
@@ -135,40 +147,40 @@ fn three_class_table() -> CoverKindTable {
     t
 }
 
-fn without_class(t: &CoverKindTable, class: CoverClass) -> CoverKindTable {
-    CoverKindTable { kinds: t.kinds.iter().filter(|k| k.class != class).cloned().collect(), rules: t.rules.clone() }
+pub fn without_class(t: &CoverKindTable, class: CoverClass) -> CoverKindTable {
+    CoverKindTable { kinds: t.kinds.iter().filter(|k| k.class != class).cloned().collect(), rules: t.rules.clone(), ..Default::default() }
 }
 
-fn tier(class: CoverClass) -> Tier {
+pub fn tier(class: CoverClass) -> Tier {
     Tier { class, sub: 0 }
 }
 
-fn params<'a>(radius_m: f64, mat: &'a SurfaceMaterialTable, table: &'a CoverKindTable) -> CoverParams<'a> {
+pub fn params<'a>(radius_m: f64, mat: &'a SurfaceMaterialTable, table: &'a CoverKindTable) -> CoverParams<'a> {
     CoverParams { radius_m, seed: SEED, materials: mat, table }
 }
 
-fn level(class: CoverClass) -> u8 {
+pub fn level(class: CoverClass) -> u8 {
     tier_level(R, tier(class))
 }
 
-fn centre() -> Vec3 {
+pub fn centre() -> Vec3 {
     face_to_direction(&TangentWarp, Face(0), 0.123, -0.071)
 }
 
 /// A gnomonic tangent frame at a patch centre: metres east and north.
-struct Frame {
-    up: Vec3,
-    east: Vec3,
-    north: Vec3,
+pub struct Frame {
+    pub up: Vec3,
+    pub east: Vec3,
+    pub north: Vec3,
 }
 
 impl Frame {
-    fn new(c: Vec3) -> Self {
+    pub fn new(c: Vec3) -> Self {
         let up = c.normalized();
         let east = Vec3::new(0.0, 0.0, 1.0).cross(up).normalized();
         Self { up, east, north: up.cross(east).normalized() }
     }
-    fn xy(&self, d: Vec3) -> (f64, f64) {
+    pub fn xy(&self, d: Vec3) -> (f64, f64) {
         let p = d * (1.0 / d.dot(self.up));
         (p.dot(self.east) * R, p.dot(self.north) * R)
     }
@@ -200,7 +212,7 @@ fn slope_fd_r(height: &dyn Fn(Vec3) -> f64, d: Vec3, radius: f64, baseline_m: f6
     n.dot(up).clamp(-1.0, 1.0)
 }
 
-fn flank_world() -> Synth {
+pub fn flank_world() -> Synth {
     Synth {
         drivers: Box::new(|d| {
             let s = slope_fd(&flank_height, d, 38.0);
@@ -212,7 +224,7 @@ fn flank_world() -> Synth {
     }
 }
 
-fn cells_around(c: Vec3, lvl: u8, half: i64) -> Vec<TileId> {
+pub fn cells_around(c: Vec3, lvl: u8, half: i64) -> Vec<TileId> {
     let base = TileId::from_direction(&TangentWarp, c, lvl);
     let mut v = Vec::new();
     for dy in -half..=half {
@@ -223,19 +235,19 @@ fn cells_around(c: Vec3, lvl: u8, half: i64) -> Vec<TileId> {
     v
 }
 
-fn place_all(w: &dyn CoverInputs, p: CoverParams<'_>, cells: &[TileId], t: Tier) -> Vec<PlacedCell> {
+pub fn place_all(w: &dyn CoverInputs, p: CoverParams<'_>, cells: &[TileId], t: Tier) -> Vec<PlacedCell> {
     cells.iter().map(|&c| place(w, p, c, t).unwrap()).collect()
 }
 
-fn all(cells: &[PlacedCell]) -> Vec<&PlacedInstance> {
+pub fn all(cells: &[PlacedCell]) -> Vec<&PlacedInstance> {
     cells.iter().flat_map(|c| c.instances.iter()).collect()
 }
 
-fn bits_of(cells: &[PlacedCell]) -> Vec<u64> {
+pub fn bits_of(cells: &[PlacedCell]) -> Vec<u64> {
     cells.iter().flat_map(|c| instance_bits(&c.instances)).collect()
 }
 
-fn chord_m(a: Vec3, b: Vec3) -> f64 {
+pub fn chord_m(a: Vec3, b: Vec3) -> f64 {
     (a - b).length() * R
 }
 
@@ -344,18 +356,28 @@ fn a_tier_sum_is_one_at_most_per_stencil_and_the_gates_zero_a_kind() {
     }
 }
 
-// spec: GEN-240, ADR 0145 point 3 (the distribution hook, neutral)
+// spec: GEN-240, GEN-241, ADR 0147 point 6 (neutral terms: ADR 0145's placement, bit for bit on the same stencil)
 #[test]
-fn the_distribution_hook_is_exactly_one_so_it_changes_no_bit() {
-    let t = three_class_table();
-    for k in &t.kinds {
-        for d in [centre(), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.3, -0.5, 0.8).normalized()] {
-            let f = distribution_factor(k, d);
-            assert_eq!(f.to_bits(), 1.0f64.to_bits());
-            for x in [0.0, 0.37, 1.0, 1.0 / 3.0] {
-                assert_eq!((x * f).to_bits(), f64::to_bits(x));
-            }
-        }
+fn neutral_terms_change_no_bit_and_every_term_changes_the_key() {
+    let mat = SurfaceMaterialTable::earth();
+    let plain = without_class(&three_class_table(), CoverClass::GroundCover);
+    // A zero gain on a mask, a zero-width ring and scale marks that are off are neutral: the same instances to the bit, a different table identity.
+    let mut zero = plain.clone();
+    zero.groups.push(("g0".into(), planet_generators::cover::MaskParams { scale_m: 20.0, phi: 0.3, salt: 77 }));
+    for k in &mut zero.kinds {
+        k.dist.g = 0.0;
+        k.dist.mask = planet_generators::cover::MaskSource::Group(0);
+    }
+    assert!(zero.refusal(Some(&mat)).is_none(), "{:?}", zero.refusal(Some(&mat)));
+    assert_ne!(plain.content_hash(), zero.content_hash());
+    let w = Synth::flat();
+    for class in [CoverClass::Rock, CoverClass::Shrub] {
+        let tr = tier(class);
+        let cells = cells_around(centre(), level(class), 1);
+        let a = place_all(&w, params(R, &mat, &plain), &cells, tr);
+        let b = place_all(&w, params(R, &mat, &zero), &cells, tr);
+        assert!(all(&a).len() > 20, "{class:?}: {} instances", all(&a).len());
+        assert_eq!(bits_of(&a), bits_of(&b), "{class:?}");
     }
 }
 
@@ -450,7 +472,8 @@ fn the_density_lattice_is_bit_identical_along_a_shared_edge_inside_a_face_and_ac
     assert_ne!(across.face(), seam.face());
     let lvl6 = |c: TileId| {
         // The tier's level is not 6: the lattice is a function of the cell only, so ask with a table whose tier level is that of the cell.
-        let mut small = CoverKindTable { kinds: t.kinds_of(tr).into_iter().cloned().collect(), rules: BTreeMap::new() };
+        let mut small =
+            CoverKindTable { kinds: t.kinds_of(tr).into_iter().cloned().collect(), rules: BTreeMap::new(), ..Default::default() };
         small.kinds.iter_mut().for_each(|k| k.spacing_m = 1.0);
         density_lattice(&w, params(R, &mat, &small), c, tr).unwrap()
     };
@@ -465,22 +488,51 @@ fn the_density_lattice_is_bit_identical_along_a_shared_edge_inside_a_face_and_ac
     assert_eq!(matched, stride, "every node on the seam must appear bit for bit in the neighbour across the face edge");
 }
 
-fn near_pairs_cross_cell(items: &[(TileId, Vec3)], below_m: f64) -> usize {
-    // A grid of cubes of the reach's size over the points in metres: a pair closer than the reach lies in neighbouring cubes.
-    let key = |d: Vec3| [(d.x * R / below_m).floor() as i64, (d.y * R / below_m).floor() as i64, (d.z * R / below_m).floor() as i64];
+/// A kept instance with what the border rule's radius needs: its cell, direction, rank and the cell's area and candidate count.
+struct Kept {
+    cell: TileId,
+    dir: Vec3,
+    rank: f64,
+    radius_m: f64,
+}
+
+/// The kept instances of `placed` with the border rule's radius at their stencil index (ADR 0147 point 8): the index is found from the cell's stencil.
+fn kept_with_radius(p: CoverParams<'_>, placed: &[PlacedCell], tr: Tier) -> Vec<Kept> {
+    let mut out = Vec::new();
+    for c in placed {
+        let dirs = candidate_dirs(p, c.cell, tr);
+        let index: std::collections::HashMap<[u64; 3], usize> =
+            dirs.iter().enumerate().map(|(i, d)| ([d.x.to_bits(), d.y.to_bits(), d.z.to_bits()], i)).collect();
+        for i in &c.instances {
+            let idx = index[&[i.dir.x.to_bits(), i.dir.y.to_bits(), i.dir.z.to_bits()]];
+            let radius_m = BORDER_BETA * libm::sqrt(c.area_m2 / (2.0 * libm::sqrt(3.0) * (idx + 1) as f64));
+            out.push(Kept { cell: c.cell, dir: i.dir, rank: (idx as f64 + 0.5) / c.candidate_count as f64, radius_m });
+        }
+    }
+    out
+}
+
+/// The kept pairs of different cells closer than the loser's radius (the loser: the higher rank, or at an equal rank the higher cell id).
+fn close_pairs_cross_cell(items: &[Kept]) -> usize {
+    let reach = items.iter().map(|k| k.radius_m).fold(0.0, f64::max).max(1e-3);
+    let key = |d: Vec3| [(d.x * R / reach).floor() as i64, (d.y * R / reach).floor() as i64, (d.z * R / reach).floor() as i64];
     let mut grid: std::collections::HashMap<[i64; 3], Vec<usize>> = std::collections::HashMap::new();
-    for (i, (_, d)) in items.iter().enumerate() {
-        grid.entry(key(*d)).or_default().push(i);
+    for (i, k) in items.iter().enumerate() {
+        grid.entry(key(k.dir)).or_default().push(i);
     }
     let mut n = 0;
-    for (i, (ca, a)) in items.iter().enumerate() {
-        let k = key(*a);
+    for (i, a) in items.iter().enumerate() {
+        let k = key(a.dir);
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
                     for &j in grid.get(&[k[0] + dx, k[1] + dy, k[2] + dz]).into_iter().flatten() {
-                        if j > i && *ca != items[j].0 && chord_m(*a, items[j].1) < below_m {
-                            n += 1;
+                        let b = &items[j];
+                        if j > i && a.cell != b.cell {
+                            let loser = if (a.rank, a.cell.raw()) > (b.rank, b.cell.raw()) { a } else { b };
+                            if chord_m(a.dir, b.dir) < loser.radius_m {
+                                n += 1;
+                            }
                         }
                     }
                 }
@@ -541,9 +593,9 @@ fn on_uniform_ground_there_is_no_density_step_no_in_cell_pattern_and_no_close_pa
     );
     assert!((ratio - 1.0).abs() < 0.06, "a density step at the cell borders: {ratio}");
     assert!(chi2 < 1.5, "a pattern inside the cell: {chi2}");
-    // The cell-edge rule: no two instances of different cells closer than its reach.
-    let reach = BORDER_SPACING_FRACTION * 1.0;
-    assert_eq!(near_pairs_cross_cell(&items, reach * (1.0 - 1e-9)), 0, "a pair across a cell edge closer than {reach} m");
+    // The border rule: no kept pair of different cells closer than the loser's radius.
+    let kept = kept_with_radius(p, &placed, tr);
+    assert_eq!(close_pairs_cross_cell(&kept), 0, "a kept pair across a cell edge closer than the loser's radius");
 }
 
 // spec: GEN-241, X2 census (cube corner), ADR 0145 point 3 (the cell-edge rule at a cube corner)
@@ -561,9 +613,9 @@ fn the_cell_edge_rule_holds_at_a_cube_corner_and_across_a_face_edge() {
         let mut cells = c.neighbors8();
         cells.push(c);
         let placed = place_all(&w, p, &cells, tr);
-        let items: Vec<(TileId, Vec3)> = placed.iter().flat_map(|c| c.instances.iter().map(move |i| (c.cell, i.dir))).collect();
-        assert!(items.len() > 3000, "{} instances", items.len());
-        assert_eq!(near_pairs_cross_cell(&items, BORDER_SPACING_FRACTION * (1.0 - 1e-9)), 0, "cell ({x}, {y})");
+        let kept = kept_with_radius(p, &placed, tr);
+        assert!(kept.len() > 3000, "{} instances", kept.len());
+        assert_eq!(close_pairs_cross_cell(&kept), 0, "cell ({x}, {y})");
     }
 }
 
@@ -581,7 +633,7 @@ fn a_curved_lake_shoreline_and_a_steep_ledge_inside_one_cell_exclude_exactly_at_
             "low_shrub",
             CoverClass::Shrub,
             4.0,
-            1.0,
+            0.5,
             max_deg,
             compat(&[(10, 1.0), (4, 0.85), (3, 0.65)]),
             vec![resp("liquid_depth_m", [NI, NI, 0.0, 0.05], 0.0)],
@@ -710,14 +762,23 @@ fn cover_density_is_the_function_place_keeps_a_candidate_by_and_is_zero_inside_a
             // The instance's rank is rank = (i + 0.5) / n and thin_rank = rank / S, with S the density total at its direction: bit for bit the same function.
             let dens = cover_density(&w, p, inst.dir).unwrap();
             let c = dens.iter().find(|c| c.tier == tr).unwrap();
-            let rank = inst.thin_rank * c.total;
+            // `total` is per spacing square: a candidate is kept iff its rank is below `total / M_tier` (ADR 0147 point 6).
+            let thresh = c.total / c.m_tier;
+            let rank = inst.thin_rank * thresh;
             let index = rank * n - 0.5;
             assert!((index - libm::round(index)).abs() < 1e-6, "{class:?}: rank {rank} is not a stencil rank (index {index})");
-            assert!(c.total > rank && c.kinds.iter().any(|(id, u)| *id == inst.kind_id && *u > 0.0), "{class:?}: {c:?}");
+            assert!(thresh > rank && c.kinds.iter().any(|(id, u)| *id == inst.kind_id && *u > 0.0), "{class:?}: {c:?}");
         }
         // Expected count against realised count over the stencil: the density integrates to what place keeps, within a spec bound.
         let dirs = candidate_dirs(p, cell, tr);
-        let expected: f64 = dirs.iter().map(|d| cover_density(&w, p, *d).unwrap().iter().find(|c| c.tier == tr).unwrap().total).sum();
+        let expected: f64 = dirs
+            .iter()
+            .map(|d| {
+                let c = cover_density(&w, p, *d).unwrap();
+                let c = c.iter().find(|c| c.tier == tr).unwrap().clone();
+                c.total / c.m_tier
+            })
+            .sum();
         let realised = placed.instances.len() as f64;
         eprintln!("{class:?}: expected {expected:.1}, realised {realised} of {} candidates", dirs.len());
         assert!((realised / expected - 1.0).abs() < 0.12, "{class:?}: expected {expected:.1} against realised {realised}");
@@ -760,20 +821,45 @@ fn no_lower_ranked_instance_stands_in_a_higher_footprint_and_point_evaluation_eq
             assert!(chord_m(inst.dir, h.dir) >= h.footprint_m, "a shrub inside a rock footprint");
         }
     }
-    // Point evaluation equals the built cells: the grass cell without any higher class, minus what the built rocks and shrubs cover, is the grass cell.
-    let grass_only = without_class(&without_class(&t, CoverClass::Rock), CoverClass::Shrub);
-    let pg = params(R, &mat, &grass_only);
+    // Point evaluation equals the built cells: the instances of the built rock and shrub cells are the ones the grass cell's point evaluation holds, so a grass candidate
+    // outside every built footprint is kept iff its rank is below `total / M_tier` of `cover_density` (the same function), except where the border rule drops it.
     let mut suppressed_total = 0;
+    let mut checked = 0;
     for (cell, built) in grass_cells.iter().zip(&grass) {
-        let bare = place(&w, pg, *cell, tg).unwrap();
-        let expect: Vec<&PlacedInstance> =
-            bare.instances.iter().filter(|i| !r.iter().chain(s.iter()).any(|h| chord_m(i.dir, h.dir) < h.footprint_m)).collect();
-        suppressed_total += bare.instances.len() - expect.len();
-        let expect_bits: Vec<u64> = expect.iter().flat_map(|i| instance_bits(std::slice::from_ref(*i))).collect();
-        assert_eq!(instance_bits(&built.instances), expect_bits, "cell {cell:?}: point evaluation and the built higher cells disagree");
+        let dirs = candidate_dirs(p, cell.to_owned(), tg);
+        let kept: std::collections::HashSet<[u64; 3]> =
+            built.instances.iter().map(|i| [i.dir.x.to_bits(), i.dir.y.to_bits(), i.dir.z.to_bits()]).collect();
+        let edge = libm::sqrt(built.area_m2);
+        for (i, d) in dirs.iter().enumerate() {
+            let inside = r.iter().chain(s.iter()).any(|h| chord_m(*d, h.dir) < h.footprint_m);
+            let is_kept = kept.contains(&[d.x.to_bits(), d.y.to_bits(), d.z.to_bits()]);
+            let c = cover_density(&w, p, *d).unwrap().into_iter().find(|c| c.tier == tg).unwrap();
+            let thresh = c.total / c.m_tier;
+            let rank = (i as f64 + 0.5) / dirs.len() as f64;
+            if inside {
+                assert!(!is_kept && c.total == 0.0, "grass kept or dense inside a built footprint");
+                suppressed_total += 1;
+            } else if rank < thresh * (1.0 - 1e-9) {
+                checked += 1;
+                if !is_kept {
+                    // Only the border rule may drop it: the candidate lies within the rule's reach of the cell's edge.
+                    let (_, s_, t_) = direction_to_face(&TangentWarp, *d);
+                    let (s0, s1, t0, t1) = cell.bounds();
+                    let (u, v) = ((s_ - s0) / (s1 - s0), (t_ - t0) / (t1 - t0));
+                    let de = u.min(1.0 - u).min(v).min(1.0 - v) * edge;
+                    let reach = 1.1 * BORDER_BETA * libm::sqrt(built.area_m2 / (2.0 * libm::sqrt(3.0) * (i + 1) as f64)) * 1.5;
+                    assert!(de < reach, "cell {cell:?}: candidate {i} (rank {rank}, threshold {thresh}) outside every footprint and {de} m from the edge is not kept");
+                }
+            }
+        }
     }
-    assert!(suppressed_total > 0, "no grass was suppressed: the oracle has no power");
-    eprintln!("class rank: {} rocks, {} shrubs, {} grass kept, {suppressed_total} grass suppressed", r.len(), s.len(), g.len());
+    assert!(suppressed_total > 0 && checked > 100, "the oracle has no power: {suppressed_total} suppressed, {checked} checked");
+    eprintln!(
+        "class rank: {} rocks, {} shrubs, {} grass kept, {suppressed_total} candidates suppressed, {checked} checked",
+        r.len(),
+        s.len(),
+        g.len()
+    );
 }
 
 // ---- the cost
@@ -1025,7 +1111,7 @@ fn rocks_on_uniform_ground_show_no_visible_density_step_at_the_cell_borders() {
     let cells = cells_around(centre(), level(CoverClass::Rock), 4);
     let placed = place_all(&w, p, &cells, tr);
     let edge = libm::sqrt(placed[0].area_m2);
-    let strip = BORDER_SPACING_FRACTION * 6.0;
+    let strip = 6.0;
     let (mut n_strip, mut n_int) = (0usize, 0usize);
     for c in &placed {
         let (s0, s1, t0, t1) = c.cell.bounds();
@@ -1084,6 +1170,9 @@ fn a_capped_higher_tier_a_bad_radius_and_a_nan_height_are_handled_the_same_on_ev
     let mut t = x2_table();
     t.kinds[0].spacing_m = 0.5;
     t.kinds[1].spacing_m = 0.5;
+    // Small footprints: the summed footprint share stays under its refusal, so the candidate cap is the fault named.
+    t.kinds[0].footprint_m = 0.1;
+    t.kinds[1].footprint_m = 0.05;
     let grass = tier(CoverClass::GroundCover);
     let cell = cells_around(centre(), level(CoverClass::GroundCover), 0)[0];
     let mut wet = Synth::flat();
@@ -1112,6 +1201,7 @@ fn the_physical_cutoff_flips_at_the_limit_of_an_analytic_ramp_on_three_radii() {
     let boulder = |max_k: f64| CoverKindTable {
         kinds: vec![kind(1, "boulder", CoverClass::Rock, 6.0, 1.0, max_k, compat(&[(1, 0.9), (2, 0.6), (3, 0.25), (4, 0.12)]), vec![])],
         rules: BTreeMap::new(),
+        ..Default::default()
     };
     let t = boulder(40.0);
     for radius in [1_737_000.0, R, 60_000_000.0] {

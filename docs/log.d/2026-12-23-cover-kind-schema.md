@@ -1,0 +1,1 @@
+- 2026-12-23 cover-kind-schema: the cover kind table is world data (schema 6, WDEF-024) and `place(cell)` carries ADR 0147: blue-noise stencil, border rule, clump masks, affinity ring, suppression normaliser, `M_tier`, scale marks (GEN-240 to GEN-242, TEST-254; S-Instancing-2 X1)

@@ -340,7 +340,7 @@ fn every_fault_of_the_spec_is_refused_naming_the_body_the_entry_and_the_fault() 
 
 // spec: WDEF-002, WDEF-021, TEST-239
 #[test]
-fn the_version_2_3_and_4_fixtures_migrate_to_version_5_preserving_their_presets_and_hashes() {
+fn the_version_2_3_and_4_fixtures_migrate_to_the_current_version_preserving_their_presets_and_hashes() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let v2 = std::fs::read_to_string(dir.join("v2_single_planet.toml")).unwrap();
     let v3 = std::fs::read_to_string(dir.join("v3_single_planet.toml")).unwrap();
@@ -352,12 +352,16 @@ fn the_version_2_3_and_4_fixtures_migrate_to_version_5_preserving_their_presets_
     assert_eq!(a.explicit_surface_material(BodyId::PLANET), Some(&SurfaceMaterialTable::earth_v3()), "the version-3 preset is written in");
     let mut kept_v3 = WorldDefinition::single_planet(R, 42);
     kept_v3.set_surface_material(BodyId::PLANET, SurfaceMaterialTable::earth_v3()).unwrap();
+    // The step from 5 writes the Earth cover table only into a body whose material table names the materials it uses: version 3's preset has no forest (WDEF-024).
+    assert_eq!(a, kept_v3);
+    assert!(a.explicit_cover(BodyId::PLANET).is_none(), "a version-3 body has no cover table");
     assert_eq!(a.surface_material_words(BodyId::PLANET), kept_v3.surface_material_words(BodyId::PLANET));
     // The step from 4 writes version 4's preset into table-less version-4 bodies.
     let c = parse_definition(&v4).unwrap();
     assert_eq!(c.explicit_surface_material(BodyId::PLANET), Some(&SurfaceMaterialTable::earth_v4()), "the version-4 preset is written in");
     let mut kept_v4 = WorldDefinition::single_planet(R, 42);
     kept_v4.set_surface_material(BodyId::PLANET, SurfaceMaterialTable::earth_v4()).unwrap();
+    kept_v4.set_cover(BodyId::PLANET, planet_world_def::cover::CoverKindTable::earth()).unwrap();
     assert_eq!(c, kept_v4);
     assert_eq!(c.surface_material_words(BodyId::PLANET), kept_v4.surface_material_words(BodyId::PLANET));
     let built = WorldDefinition::single_planet(R, 42);
@@ -368,13 +372,16 @@ fn the_version_2_3_and_4_fixtures_migrate_to_version_5_preserving_their_presets_
     assert!(c.nodes().eq(built.nodes()));
     let text = to_toml(&c).unwrap();
     assert!(
-        text.starts_with("schema_version = 5\n") && text.contains("[surface_material.0]"),
-        "written back, the migrated v4 file is version 5 with the v4 table: {text}"
+        text.starts_with("schema_version = 6\n") && text.contains("[surface_material.0]"),
+        "written back, the migrated v4 file is the current version with the v4 table: {text}"
     );
     assert_eq!(parse_definition(&text).unwrap(), c, "and reads back the same");
     // A version-5 file without a table has the version-5 preset.
     let d5 = parse_definition(&v5).unwrap();
-    assert_eq!(d5, built);
+    let mut built_with_cover = built.clone();
+    built_with_cover.set_cover(BodyId::PLANET, planet_world_def::cover::CoverKindTable::earth()).unwrap();
+    assert_eq!(d5, built_with_cover);
+    assert!(d5.nodes().eq(built.nodes()) && d5.hash() == built.hash(), "the cover table moves no node and no hash");
     assert_eq!(*d5.surface_material(BodyId::PLANET), SurfaceMaterialTable::earth());
     // A build that reads only version 4 refuses a version-5 file, naming the version.
     let older = planet_world_def::toml_io::parse_with(&v5, 4, &planet_world_def::toml_io::MIGRATIONS[..3]).unwrap_err();

@@ -7,6 +7,8 @@
 //! are read and written as TOML (`toml_io`, WDEF-002).
 
 pub mod cells;
+pub mod cover;
+mod cover_io;
 pub mod footprint;
 pub mod item;
 pub mod item_id;
@@ -392,6 +394,9 @@ pub struct WorldDefinition {
     surface_materials: BTreeMap<BodyId, surface_material::SurfaceMaterialTable>,
     /// The relief recipe tables the definition holds (WDEF-023); beside the nodes, not nodes: no node, definition or base hash reads them; their canonical bytes enter the field's inputs hash (GEN-232).
     reliefs: BTreeMap<BodyId, relief::ReliefTable>,
+    /// The cover kind tables the definition holds (WDEF-024); a body without one places no cover. Beside the nodes, not nodes: no node, definition or base hash reads them;
+    /// their words enter the placement cell's key (ADR 0145 point 7).
+    covers: BTreeMap<BodyId, cover::CoverKindTable>,
     /// Changes to this instance (STRM-027); not part of the content.
     revision: revision::Revision,
 }
@@ -460,6 +465,7 @@ impl WorldDefinition {
             chunk_stages: BTreeMap::new(),
             surface_materials: BTreeMap::new(),
             reliefs: BTreeMap::new(),
+            covers: BTreeMap::new(),
             revision: revision::Revision::new(),
         }
     }
@@ -547,6 +553,35 @@ impl WorldDefinition {
         self.revision.bump();
         self.surface_materials.insert(body, table);
         Ok(())
+    }
+
+    /// Hold `table` as the cover kind table of `body` (WDEF-024); a table that cannot be one is refused naming the fault.
+    pub fn set_cover(&mut self, body: BodyId, table: cover::CoverKindTable) -> Result<(), String> {
+        let materials = self.surface_material(body).into_owned();
+        if let Some(why) = table.refusal(Some(&materials)) {
+            return Err(format!("cover.{}: {why}", body.0));
+        }
+        self.revision.bump();
+        self.covers.insert(body, table);
+        Ok(())
+    }
+
+    /// The cover kind table `body` holds, if it holds one: a body without one places no cover and never inherits another's.
+    pub fn explicit_cover(&self, body: BodyId) -> Option<&cover::CoverKindTable> {
+        self.covers.get(&body)
+    }
+
+    /// The bodies with a cover kind table, in order.
+    pub fn cover_bodies(&self) -> impl Iterator<Item = BodyId> + '_ {
+        self.covers.keys().copied()
+    }
+
+    /// The cover kind table of `body` (WDEF-024): the one it holds, else the barren table.
+    pub fn cover(&self, body: BodyId) -> std::borrow::Cow<'_, cover::CoverKindTable> {
+        match self.covers.get(&body) {
+            Some(t) => std::borrow::Cow::Borrowed(t),
+            None => std::borrow::Cow::Owned(cover::CoverKindTable::barren()),
+        }
     }
 
     /// Hold `table` as the relief recipe table of `body` (WDEF-023).

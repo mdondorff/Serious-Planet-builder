@@ -1,0 +1,8 @@
+# Schema version 6 adds the cover kind table of a body (WDEF-024): a body without one places no cover. The step from 5 writes the Earth cover table into table-less version-5 bodies.
+schema_version = 6
+
+[world]
+seed = 42
+
+[body.0]
+radius_m = 6371000.0

@@ -1516,7 +1516,12 @@ impl WorldTerrain {
     pub fn with_cover_inputs<R>(
         &self,
         field: &dyn HeightField,
-        f: impl FnOnce(&planet_generators::cover::Gen221Inputs<'_>, &planet_world_def::surface_material::SurfaceMaterialTable, f64) -> R,
+        f: impl FnOnce(
+            &planet_generators::cover::Gen221Inputs<'_>,
+            &planet_world_def::surface_material::SurfaceMaterialTable,
+            &planet_generators::cover::CoverKindTable,
+            f64,
+        ) -> R,
     ) -> Option<R> {
         use planet_generators::surface_material::MaterialSources;
         let def = self.definition();
@@ -1525,8 +1530,9 @@ impl WorldTerrain {
         let sources = MaterialSources { field, channels: self.erosion.as_ref().and_then(|e| e.channels.as_deref()), liquid: &liquid };
         let inputs = planet_generators::cover::Gen221Inputs::new(&def, BodyId::PLANET, sources).ok()?;
         let table = def.surface_material(BodyId::PLANET);
+        let cover = def.cover(BodyId::PLANET);
         let radius = inputs.radius_m();
-        Some(f(&inputs, &table, radius))
+        Some(f(&inputs, &table, &cover, radius))
     }
 
     /// Live cursor surface-material and driver probe at `d` (`GEN-221`, `WDEF-021`).
