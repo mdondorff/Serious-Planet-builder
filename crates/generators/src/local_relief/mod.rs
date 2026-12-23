@@ -633,7 +633,7 @@ impl LocalRelief {
     /// SPIKE-169 (throwaway, `spike/material-relief-term`): the recipe-carried material term at a point,
     /// `u = sum_i s_i r_i b_i (c + mean_3x3(v_i / A_i))`: `b_i` the recipe's material weight (`carried[i]`, 0 for one that carries none), `c` a
     /// constant presence part, the mean a 3 x 3 box of the recipe's unit value (stamps: `sum w_f e_f / sqrt(sum w_f^2)`, unit RMS) at face-plane
-    /// offsets of `step_m` (a fixed physical scale). A noise recipe adds `c` alone. Reads neither the drawn slope nor the surface material (ADR 0144 point 2).
+    /// offsets of `step_m` (a fixed physical scale); a noise recipe's unit value `v / A` boxed on the tangent plane. Reads neither the drawn slope nor the surface material (ADR 0144 point 2).
     pub fn spike_material_term(
         &self,
         pt: &PointIn,
@@ -653,8 +653,26 @@ impl LocalRelief {
             if k <= 0.0 {
                 continue;
             }
-            let mean = match &self.plan.recipes()[i].method {
-                CompiledMethod::Noise(_) => 0.0,
+            let rec = &self.plan.recipes()[i];
+            let mean = match &rec.method {
+                CompiledMethod::Noise(nr) => {
+                    // The same 3 x 3 box on the tangent plane at `p` (the up direction and the fall gradient kept; the offsets are metres).
+                    let d = pt.d;
+                    let a = if d[2].abs() > 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
+                    let c1 = [a[1] * d[2] - a[2] * d[1], a[2] * d[0] - a[0] * d[2], a[0] * d[1] - a[1] * d[0]];
+                    let n1 = libm::sqrt(c1[0] * c1[0] + c1[1] * c1[1] + c1[2] * c1[2]);
+                    let t1 = [c1[0] / n1, c1[1] / n1, c1[2] / n1];
+                    let t2 = [d[1] * t1[2] - d[2] * t1[1], d[2] * t1[0] - d[0] * t1[2], d[0] * t1[1] - d[1] * t1[0]];
+                    let mut sum = 0.0;
+                    for oy in -1i32..=1 {
+                        for ox in -1i32..=1 {
+                            let (x, y) = (f64::from(ox) * step_m, f64::from(oy) * step_m);
+                            let q = [pt.p[0] + x * t1[0] + y * t2[0], pt.p[1] + x * t1[1] + y * t2[1], pt.p[2] + x * t1[2] + y * t2[2]];
+                            sum += noise::noise_value(nr, q, d, pt.grad);
+                        }
+                    }
+                    sum / 9.0 / rec.amplitude_m
+                }
                 CompiledMethod::Stamps { pack, family, cell_m, texel_m, salt, .. } => {
                     let fam = &self.packs[*pack].families()[*family];
                     let mut sum = 0.0;
