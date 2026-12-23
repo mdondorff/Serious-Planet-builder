@@ -765,7 +765,7 @@ pub fn preview_cli_command(world_path: Option<&Path>, draft: &WorldDraft, focus:
             parts.push(format!("--world {s}"));
         }
     } else {
-        parts.push(format!("--seed {}", draft.seed));
+        parts.push(format!("--seed {} --global-res 1024", draft.seed));
     }
     if let Some(pt) = focus {
         let c = pt.canonical();

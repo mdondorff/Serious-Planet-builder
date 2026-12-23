@@ -195,6 +195,7 @@ fn region_status_computes_counts_spherical_area_and_cli_commands() {
     assert_eq!(hit.map(|f| f.name.as_str()), Some("alps"));
 }
 
+// spec: VIEW-069, VIEW-077, CON-14
 #[test]
 fn antimeridian_crossing_box_splits_outline_without_cross_map_streak() {
     // Face 1 (-X) centre straddles ±180° longitude on the equirectangular projection.

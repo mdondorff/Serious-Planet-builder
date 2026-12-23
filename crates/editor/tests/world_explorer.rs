@@ -417,6 +417,10 @@ fn map_viewport_global_zoom_antimeridian_and_region_box_bounds() {
     let anti_vp = MapViewport::from_region_box(1, 128, 62, 62, 65, 65, 0.25).expect("face 1 antimeridian region box");
     assert!(!anti_vp.is_global());
     assert!(anti_vp.lon_span_deg < 20.0, "antimeridian box must not blow out to 360 deg: {anti_vp:?}");
+    // Polar face (face 4 = +Z) box straddling the North Pole spans all longitudes and snaps safely to GLOBAL.
+    let pole_vp = MapViewport::from_region_box(4, 128, 62, 62, 65, 65, 0.25).expect("face 4 polar region box");
+    assert!(pole_vp.validate().is_ok());
+    assert!(pole_vp.is_global(), "box straddling the pole snaps cleanly to GLOBAL: {pole_vp:?}");
     assert!(MapViewport::from_region_box(9, 128, 0, 0, 1, 1, 0.2).is_err());
 
     // Preview in zoomed viewport reports zoomed cell geo coordinates & CLI command builder.
@@ -431,5 +435,5 @@ fn map_viewport_global_zoom_antimeridian_and_region_box_bounds() {
     let cmd_world = preview_cli_command(Some(std::path::Path::new("worlds/demo/world.toml")), &draft, Some(alps));
     assert_eq!(cmd_world, "cargo run --release -p planet -- editor --world worlds/demo/world.toml --site 46.50000,10.00000");
     let cmd_seed = preview_cli_command(None, &draft, Some(alps));
-    assert_eq!(cmd_seed, "cargo run --release -p planet -- editor --seed 14 --site 46.50000,10.00000");
+    assert_eq!(cmd_seed, "cargo run --release -p planet -- editor --seed 14 --global-res 1024 --site 46.50000,10.00000");
 }

@@ -280,6 +280,8 @@ pub struct EditRuntime {
     world_preview: Option<WorldMapPreview>,
     /// Monotonic ticket of the latest preview request.
     world_preview_ticket: u64,
+    /// Monotonic ticket of the latest finished preview stored in `world_preview` (invalidates UI texture on material Refresh).
+    world_preview_rendered_ticket: u64,
     /// Draft for which the latest preview request was dispatched.
     world_preview_requested_draft: Option<WorldDraft>,
     /// Active geographic viewport for the 2D map preview in `Tab::World` (`world-authoring` O6).
@@ -463,6 +465,7 @@ impl EditRuntime {
             world_preview_worker: WorldPreviewWorker::new(),
             world_preview: None,
             world_preview_ticket: 0,
+            world_preview_rendered_ticket: 0,
             world_preview_requested_draft: None,
             world_viewport: MapViewport::GLOBAL,
             world_preview_requested_viewport: None,
@@ -748,6 +751,7 @@ impl EditRuntime {
             match answer {
                 Ok(preview) => {
                     self.world_preview = Some(preview);
+                    self.world_preview_rendered_ticket = ticket;
                     if ticket == self.world_preview_ticket && self.world_status.starts_with("preview:") {
                         self.world_status.clear();
                     }
@@ -813,6 +817,7 @@ impl EditRuntime {
             viewport,
             dirty: self.world_explorer.is_dirty(),
             preview: self.world_preview.clone(),
+            preview_ticket: self.world_preview_rendered_ticket,
             preview_busy: self.world_preview_worker.busy(),
             preview_stale,
             world_path: self.world_explorer.save_path().map(|p| p.display().to_string()),

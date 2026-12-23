@@ -416,6 +416,7 @@ pub struct ReliefSwatchKey {
 
 #[derive(Clone, PartialEq)]
 struct WorldMapTexKey {
+    preview_ticket: u64,
     draft: planet_editor::world_explorer::WorldDraft,
     viewport: planet_editor::world_explorer::MapViewport,
     width: usize,
@@ -537,6 +538,8 @@ pub struct PanelState {
     world_seed_synced: Option<u64>,
     /// Cached single-quad texture for the `Tab::World` 2D map preview (global `96×48` or zoomed `128×128`).
     world_map_tex: Option<(WorldMapTexKey, egui::TextureHandle)>,
+    /// Number of times `world_map_tex` was uploaded (for cache hit / invalidation verification).
+    world_map_tex_uploads: u64,
 }
 
 impl PanelState {
@@ -594,6 +597,7 @@ impl PanelState {
             world_seed_text: String::new(),
             world_seed_synced: None,
             world_map_tex: None,
+            world_map_tex_uploads: 0,
         }
     }
 
@@ -675,6 +679,7 @@ pub struct WorldView {
     pub viewport: planet_editor::world_explorer::MapViewport,
     pub dirty: bool,
     pub preview: Option<planet_editor::world_explorer::WorldMapPreview>,
+    pub preview_ticket: u64,
     pub preview_busy: bool,
     pub preview_stale: bool,
     pub world_path: Option<String>,
@@ -701,6 +706,7 @@ impl Default for WorldView {
             viewport: planet_editor::world_explorer::MapViewport::GLOBAL,
             dirty: false,
             preview: None,
+            preview_ticket: 0,
             preview_busy: false,
             preview_stale: false,
             world_path: None,
@@ -3980,6 +3986,7 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
             let vp = preview.viewport;
             // Render the sampled grid as one cached NEAREST texture quad (fast for both 96×48 and 128×128).
             let tex_key = WorldMapTexKey {
+                preview_ticket: w.preview_ticket,
                 draft: preview.draft.clone(),
                 viewport: vp,
                 width: preview.width,
@@ -4001,6 +4008,7 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
                     };
                     let id = handle.id();
                     *slot = Some((tex_key, handle));
+                    st.world_map_tex_uploads += 1;
                     id
                 }
             };
@@ -5213,6 +5221,14 @@ fn regions_section(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &m
                     st.marks.push((format!("region:fly:{}", row.name), fly.rect));
                     if fly.clicked() {
                         ev.push(Event::FlyToRegion(row.name.clone()));
+                    }
+                    if let Some(fp) = d.world.regions_summary.footprints.iter().find(|f| f.name == row.name) {
+                        let zoom = ui.button("Zoom 2D").on_hover_text("Open World Explorer zoomed 128×128 onto this region box");
+                        st.marks.push((format!("world:regions:zoom:{}", row.name), zoom.rect));
+                        if zoom.clicked() {
+                            st.world_section = WorldSection::Explorer;
+                            ev.push(Event::WorldSetViewport(fp.viewport));
+                        }
                     }
                     let mv = ui.button("Move");
                     st.marks.push((format!("region:move:{}", row.name), mv.rect));
@@ -7327,17 +7343,37 @@ mod tests {
             draft,
             viewport: alps_vp,
             preview: Some(preview),
+            preview_ticket: 1,
             world_path: Some("worlds/demo/world.toml".into()),
             world_toml: explorer.to_toml().unwrap(),
             summary,
             regions_summary,
             ..WorldView::default()
         };
+        h.regions.has_file = true;
+        h.regions.rows.push(crate::regionedit::RegionRow {
+            name: "alps".into(),
+            face: 0,
+            width: 3,
+            height: 3,
+            tiles: "60..=62 x 60..=62".into(),
+            state: planet_cache::regions_file::RegionState::Ready,
+            selected: true,
+            open_command: None,
+        });
 
         let mut rig = Rig::new(&layout);
         rig.settle(&data(&h));
         rig.click(&data(&h), rig.mark("tab:world"));
         rig.settle(&data(&h));
+
+        // Cached map texture uploads once across idle settles and invalidates when preview_ticket advances (material Refresh).
+        assert_eq!(rig.st.world_map_tex_uploads, 1, "single upload for unchanged preview");
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.world_map_tex_uploads, 1, "idle frames reuse cached texture");
+        h.world.preview_ticket = 2;
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.world_map_tex_uploads, 2, "advancing preview_ticket re-uploads texture");
 
         // Zoom controls emit WorldSetViewport events cleanly.
         assert!(rig.st.mark("world:zoom:region_combo").is_some());
@@ -7375,6 +7411,13 @@ mod tests {
         rig.settle(&data(&h));
         let insp_zoom = rig.click(&data(&h), rig.mark("world:inspector:region_zoom:alps"));
         assert_eq!(insp_zoom, vec![Event::WorldSetViewport(alps_vp)]);
+        assert_eq!(rig.st.world_section, WorldSection::Explorer);
+
+        // World -> Regions "Zoom 2D" button also switches back to Explorer and emits WorldSetViewport(alps_vp).
+        rig.click(&data(&h), rig.mark("world:section:regions"));
+        rig.settle(&data(&h));
+        let reg_zoom = rig.click(&data(&h), rig.mark("world:regions:zoom:alps"));
+        assert_eq!(reg_zoom, vec![Event::WorldSetViewport(alps_vp)]);
         assert_eq!(rig.st.world_section, WorldSection::Explorer);
     }
 }
