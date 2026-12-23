@@ -13,6 +13,7 @@ Term: `u = f * sum_i s_i r_i b_i box3x3(v_i / A_i)` from the ADR 0144 recipes, c
 | BUILD-093 | num | ADR 0142 | FS 168 regs, 0 B local, +2,176 B | pass |
 
 ## Owner's verdict
+- Look: the owner judged the R1 sheets (`sprints/S-Instancing-2/r1/`) before deciding (owner, 2026-12-23).
 - "R1: decision park that, do not promote" (owner, 2026-12-23); no further round in this sprint.
 - Remaining improvement (a coverage-neutral form: shift by `K (u - E[u | landform])` inside the facet-flip band, stamps carried, noise only where a recipe opts in) goes to ground-textures O6; the owner decides at that epic's close whether to drop it.
 
