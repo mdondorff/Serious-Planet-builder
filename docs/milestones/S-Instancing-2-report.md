@@ -1,5 +1,5 @@
 # S-Instancing-2 report
-Sprint: S-Instancing-2 (2026-12-22 to 2026-12-23)   Signed off: pending
+Sprint: S-Instancing-2 (2026-12-22 to 2026-12-23)   Signed off: owner, 2026-12-23
 ## Exits
 | # | Item | Mode | Final state | Gate result | Record |
 |---|---|---|---|---|---|

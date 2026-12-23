@@ -18,9 +18,9 @@ Exit signal: the bench and the 4-region flight from 1.8 m to 2 km, orbit and 300
 ## Target outcomes
 | ID | Outcome | Why it matters | Acceptance signal | State |
 |---|---|---|---|---|
-| O1 | Placement field | density from world data | ADR (ADR 0076's cover part); a schema bump, presets, hash in the repro bundle; `place(cell)` bit-exact on 1 and N threads, invariant across faces and radii, area-true, no grid; no cover in lakes or on ledges; edit locality per the ADR; build ms per cell | in S-Instancing-2 |
+| O1 | Placement field | density from world data | ADR (ADR 0076's cover part); a schema bump, presets, hash in the repro bundle; `place(cell)` bit-exact on 1 and N threads, invariant across faces and radii, area-true, no grid; no cover in lakes or on ledges; edit locality per the ADR; build ms per cell | open |
 | O2 | Bench and draw path | lighting O3 needs the cost and a foliage contract | `instancing-bench`, synthetic density; f32 cull parity, stable order, repeat-run pixels; indirect equals a per-draw fallback; ms per M triangles and fragments, overdraw with and without a prepass, alpha test against coverage, layer-1 upsample on grass, backlit blades; base gap measured; instance view | open |
-| O3 | Real load | the path on terrain | O1's cells on the 4 regions; base gap within bound at every LOD and at 1 m far from the origin; VRAM, RAM and upload caps by count | in S-Instancing-2 |
+| O3 | Real load | the path on terrain | O1's cells on the 4 regions; base gap within bound at every LOD and at 1 m far from the origin; VRAM, RAM and upload caps by count | open |
 | O4 | LOD, handover, assets | cost follows triangles | LOD ladders, far cards; the dense pose in budget; handover against the ground pack within 5 % per range bin; procedural and CI packs | open |
 | O5 | Shadows | contact and sunset shadows | layer 2 cascades, texel-snapped, faded into layer 1, `min`; one REND-020 delta with lighting O3; caster passes counted; a 3 m shrub; 2-degree sun cost | open |
 | O6 | Lit world, sign-off | the stack on real terrain | lighting's receivers incl. foliage; flights at four times of day; budgets; debug views; the owner's look | open |
@@ -35,3 +35,4 @@ Exit signal: the bench and the 4-region flight from 1.8 m to 2 km, orbit and 300
 - 2026-12-11..18 | draft, reviews
 - 2026-12-21, 22 | S-Instancing-1 | opened on O1, O2; + O7; closed (owner)
 - 2026-12-22 | S-Instancing-2 | opened on O1, O3 (owner)
+- 2026-12-23 | S-Instancing-2 | O1 open (ADR 0145, 0147 and `place(cell)` on main; the kind-table hash in the repro bundle and grass over evenly spaced rocks remain, owner); O3 open (piedmont drawn, look pass; 3 regions remain); closed (owner)

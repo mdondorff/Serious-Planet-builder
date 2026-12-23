@@ -1,5 +1,5 @@
 # S-Instancing-2: the cover placement field in production, drawn on one real region
-Status: active (owner, 2026-12-22)
+Status: closed (owner, 2026-12-23)
 Opened: 2026-12-22   Closes by: 2026-12-24   Owner look: 2026-12-23   R&D lane: lead subagents
 Objective: Rocks and grass placed by the production cover field (ADR 0145, distribution terms per the cover-distribution ADR) are drawn through the instancing path on one real region, off by default, bit-exact on 1 and N threads, with the carried costs measured.
 Out of scope:
@@ -27,3 +27,4 @@ Sprint views: none
 | S2 | X1 low notes (`cover_density` on an empty table: radius and table checks, liquid before height; GEN-241/242 clauses: radius, largest-cell cap, finite height) and a test that the kind-table hash reaches the repro bundle | status.md Tracked; instancing O1 | no, because cover is off by default: no stage, golden or look | done (PR 2146) |
 ## Changes
 ## Close
+Closed 2026-12-23 (owner, `decision: close S-Instancing-2`): R1 parked, P2 promoted, X1 and X2 done, P1 carried; report `S-Instancing-2-report.md`.
