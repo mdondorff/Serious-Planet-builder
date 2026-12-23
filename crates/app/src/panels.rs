@@ -7082,8 +7082,7 @@ mod tests {
         let left = rig.st.covered.iter().find(|r| (r.width() - layout.left_width).abs() < 2.0).expect("left panel");
         assert!((left.width() - layout.left_width).abs() < 2.0);
         // Valid VIEW-018 boundary widths (e.g. 160 px and 700 px) are honored unclamped.
-        let mut narrow_layout = Layout::default();
-        narrow_layout.left_width = 160.0;
+        let narrow_layout = Layout { left_width: 160.0, ..Layout::default() };
         let mut narrow_h = held(&f, narrow_layout.clone());
         narrow_h.materials = h.materials.clone();
         let mut narrow_rig = Rig::new(&narrow_layout);
