@@ -9,7 +9,7 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 ## Index of open and planned spikes
 | Id | Title | Status | Results |
 |---|---|---|---|
-| SPIKE-169 | Relief-aware material term on today's slope (S-Instancing-2 R1) | closed 2026-12-23, park proposed: the term removes single-facet flips (alpine 30 m 0.179 % -> 0.042 %) but the noise-carried part mottles the piedmont and bare ground rises 13 % -> 38-45 %; 168 regs, 0 local; owner look open | `spikes/material-relief-term/results/README.md` |
+| SPIKE-169 | Relief-aware material term on today's slope (S-Instancing-2 R1) | closed 2026-12-23, parked (owner; term to ground-textures O6): the term removes single-facet flips (alpine 30 m 0.179 % -> 0.042 %) but the noise-carried part mottles the piedmont and bare ground rises 13 % -> 38-45 %; 168 regs, 0 local | `spikes/material-relief-term/results/README.md` |
 | SPIKE-168 | Cover distribution: clump mask, affinity ring, marks, blue-noise table (S-Instancing-2 P2) | open 2026-12-23: revised after the independent challenge (`spike/cover-distribution` ffdfa75db): ensemble mean within 0.07 of neutral per kind (draft bound), seeded masks, committed blue table, refused caps, a border rule (beta 0.6, 4.4 % strip dip); tier A 12 pass; rocks clump, grass and scree weak; owner look and D2 open | `spikes/cover-distribution/results/README.md` |
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
 

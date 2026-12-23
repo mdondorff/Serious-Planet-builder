@@ -10,7 +10,7 @@ Directions:
 - measurable look requirements set before O4: stretch on flat ground, repetition, the rock/grass edge, cost;
 - BC7 sets in `SeriousPlanetData/library/` with a sha256 manifest; one tiny committed pack for CI;
 - painted layers: seams reserved, not built.
-- individually testable (owner, 2026-12-07; components C1-C9: `docs/design/ground-textures-testability.md`): P1 each interface's requirements (IDs, tiers) before its code; P2 a tier A/B oracle before the code passes (f64 twin, compute-entry run or a property); P3 every new WGSL function has a compute-entry oracle with a declared bound, none tested only through a picture; P4 a defect is reproduced at the cheapest tier first; a picture-only one gets a lower-tier test before its fix; P5 the look gate judges appearance only.
+- individually testable: principles P1-P5 (requirements before code, a lower-tier oracle per WGSL function, look gate for appearance only) and components C1-C9 in `docs/design/ground-textures-testability.md` (owner, 2026-12-07).
 Non-goals: packs beyond rock and grass; virtual texturing; displacement, POM, cliff meshes; instancing; the sunset-ambient change.
 Exit signal: rock and grass on the material bench and the 4-region flight, no level-step seam over the spec bound, far views to 300 km without a regression or a visible handover, the budget met on Rasierklinge, the owner's look.
 
@@ -22,6 +22,7 @@ Exit signal: rock and grass on the material bench and the 4-region flight, no le
 | O3 | Surface material, new material system | shading is hard-coded and view-dependent | world table (own hash), substrates with ordered overlays, CPU point query, GPU twin in its bound; off until the owner's look | done (S-GroundTex-4) |
 | O4 | Spike: rock + grass | projection and tiling decide the look | P on `spike/*`: methods judged against the O4 requirements, incl. hex fetch cost, frame flips at crests, bedded rock under rotation; the owner picks | done (S-GroundTex-4) |
 | O5 | Port, world, sign-off | the winner reaches the product | X port; regions with the driver channels; 4-region flight and far views; budget; the owner's look | open |
+| O6 | Relief-aware material term (SPIKE-169) | relief facets flip single triangles between grass and rock | flips fall with no coverage shift and no pattern of its own; the owner's look; drop weighed at the epic's close (owner, 2026-12-23) | open |
 
 ## Open tensions and guardrails
 - O1-O5 run on synthetic fixtures and the four-region bench `worlds/s9-bench-c1`; landform-erosion O8 (the planet bake) is the later gate before planet-wide use (owner, 2026-12-10).
@@ -33,7 +34,7 @@ Exit signal: rock and grass on the material bench and the 4-region flight, no le
 ## Sprint steering log
 - 2026-12-05..13 | S-GroundTex-1 to 6 | draft 12-05; O1, O2 done (S2, 3); O3, O4 done (S4); O5 open, material default on (S5, 6)
 - 2026-12-15 | S-GroundTex-7 | E1+E2 port and v5 (#2049); E3 parked (#2047); O5 open for flight sign-off
-- 2026-12-16 | S-GroundTex-8 | opened on O5
-- 2026-12-17 | S-GroundTex-8 | E1 4-region flight signed off (owner); O5 open for the alpine budget (E2 carried)
+- 2026-12-16..17 | S-GroundTex-8 | opened on O5; E1 flight signed off; O5 open for the alpine budget
 - 2026-12-17 | S-Erosion-10 | opened on O5: alpine shader levers as a stretch row
 - 2026-12-21 | S-Erosion-10 | closed; E3 parked 12-20, O5 open
+- 2026-12-23 | S-Instancing-2 | R1 parked; its term added as O6 (owner)
