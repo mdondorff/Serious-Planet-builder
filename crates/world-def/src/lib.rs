@@ -7,6 +7,7 @@
 //! are read and written as TOML (`toml_io`, WDEF-002).
 
 pub mod cells;
+pub mod cover;
 pub mod footprint;
 pub mod item;
 pub mod item_id;
