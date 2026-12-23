@@ -544,7 +544,7 @@ impl DistTable {
                     sum += a / (h.spacing_m * h.spacing_m);
                 }
                 let f = 1.0 - libm::exp(-sum);
-                if !(f <= F_MAX) {
+                if f.is_nan() || f > F_MAX {
                     return Err(format!("footprint share {f:.3} summed over {} higher tiers can exceed F_max {F_MAX}", t.higher.len()));
                 }
             }
