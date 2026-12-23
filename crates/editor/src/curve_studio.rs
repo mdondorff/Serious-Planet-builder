@@ -371,6 +371,12 @@ impl MaterialCurveStudio {
         self.dirty = false;
     }
 
+    /// Replaces the active table after validating `WDEF-021` invariants, preserving `baseline`
+    /// and updating `dirty` (used by Material CRUD and Undo / Redo).
+    pub fn replace_table(&mut self, table: SurfaceMaterialTable) -> Result<(), String> {
+        self.commit_candidate(table)
+    }
+
     fn commit_candidate(&mut self, candidate: SurfaceMaterialTable) -> Result<(), String> {
         if let Some(why) = candidate.refusal() {
             return Err(why);
