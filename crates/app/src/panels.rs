@@ -179,7 +179,9 @@ pub enum Event {
     CurveMaterialReset,
     /// Atomically save `[surface_material.0]` to the active `--world` TOML file (`CON-05`).
     CurveMaterialSaveWorld,
-    /// Load the validated sample `[relief.0]` recipe table into Curve Studio (`WDEF-023`).
+    /// Load the shipped Earth preset `[relief.0]` recipe table into `Tab::Relief` (`GEN-238`, `WDEF-023`).
+    CurveReliefLoadEarth,
+    /// Load the validated sample `[relief.0]` recipe table into `Tab::Relief` (`WDEF-023`).
     CurveReliefLoadSample,
     /// Update `[relief.0]` `blend_power` in `1..=4` (`WDEF-023`).
     CurveReliefSetBlendPower(u32),
@@ -194,12 +196,49 @@ pub enum Event {
         recipe_idx: usize,
         driver: String,
     },
+    /// Set or clear (`0.0`) a `when_breakup` gain (`GEN-239`) on a relief recipe driver.
+    CurveReliefSetWhenBreakup {
+        recipe_idx: usize,
+        driver: &'static str,
+        gain: f64,
+    },
+    /// Set or clear `response_slope_deg` on a relief recipe (`WDEF-023`).
+    CurveReliefSetResponseSlope {
+        recipe_idx: usize,
+        at: Option<[f64; 4]>,
+    },
+    /// Set or clear `response_height_over_sea_m` on a relief recipe (`WDEF-023`).
+    CurveReliefSetResponseHeight {
+        recipe_idx: usize,
+        at: Option<[f64; 4]>,
+    },
+    /// Set `response_slope_breakup` and `response_height_breakup` (`GEN-239`) on a relief recipe.
+    CurveReliefSetResponseBreakup {
+        recipe_idx: usize,
+        slope_breakup: f64,
+        height_breakup: f64,
+    },
     /// Update `slope_floor`, `amplitude_m`, and `slope_max_deg` on a relief recipe (`WDEF-023`).
     CurveReliefSetParams {
         recipe_idx: usize,
         slope_floor: f64,
         amplitude_m: f64,
         slope_max_deg: f64,
+    },
+    /// Update `NoiseTerms` on a `Method::Noise` relief recipe (`WDEF-023`).
+    CurveReliefSetNoiseTerms {
+        recipe_idx: usize,
+        terms: planet_world_def::relief::NoiseTerms,
+    },
+    /// Update `StampTerms` on a `Method::Stamps` relief recipe (`WDEF-023`).
+    CurveReliefSetStampTerms {
+        recipe_idx: usize,
+        terms: planet_world_def::relief::StampTerms,
+    },
+    /// Switch a relief recipe between `Noise` and `Stamps` (`WDEF-023`).
+    CurveReliefSetMethod {
+        recipe_idx: usize,
+        method: planet_world_def::relief::Method,
     },
     /// Reset relief curves back to baseline.
     CurveReliefReset,
@@ -280,17 +319,16 @@ pub const HELP_KEYS: [(&str, &str); 18] = [
     ("F1  ?", "this list"),
 ];
 
-/// Focused sub-view of the Sites tab (VIEW-075, VIEW-077): show every section or focus one shelf to avoid clutter.
+/// Focused sub-view of the Sites tab (VIEW-075): show every section or focus Bookmarks / Repros.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SitesSection {
     #[default]
     All,
-    Regions,
     Bookmarks,
     Repros,
 }
 
-/// Optional derived-state filter for the Regions shelf inside the Sites tab (VIEW-077).
+/// Optional derived-state filter for the Regions shelf inside `Tab::World -> Regions` (VIEW-077).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RegionStateFilter {
     #[default]
@@ -300,7 +338,7 @@ pub enum RegionStateFilter {
     Unbaked,
 }
 
-/// Sub-view of the Materials tab (`Tab::Materials`): live probe & look editor, visual trapezoid Curve Studio (`WDEF-021`, `WDEF-023`), or Region `SurfaceTypeRule` authoring (`WDEF-021`).
+/// Sub-view of the Materials tab (`Tab::Materials`): live probe & look editor, visual trapezoid Curve Studio (`WDEF-021`), or Region `SurfaceTypeRule` authoring (`WDEF-021`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MaterialsSection {
     #[default]
@@ -309,20 +347,24 @@ pub enum MaterialsSection {
     RegionRules,
 }
 
-/// Active trapezoid domain inside the Curve Studio sub-view of `Tab::Materials`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CurveDomain {
-    #[default]
-    SurfaceMaterial,
-    Relief,
-}
-
-/// Sub-view of `Tab::World`: interactive Seed & Map Explorer or World Def & Region Status Inspector (`1G`).
+/// Sub-view of `Tab::World`: interactive Seed & Map Explorer, Regions bake manager (`VIEW-077`), or World Def & Region Status Inspector (`1G`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WorldSection {
     #[default]
     Explorer,
+    Regions,
     Inspector,
+}
+
+/// Explicit invalidation-contract badge shown on every editable section (`docs/design/world-authoring.md` §3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvalidationBadge {
+    /// Instant GPU uniform update (`*.look.toml`, `[surface_material.0]`, mode-0 region).
+    Live,
+    /// Live incremental visible-tile rebuild (`[relief.0]`, local height items); zero erosion re-bake.
+    TileReload,
+    /// Moves `base_hash` (`world.toml` base parameters); requires `cargo xtask bake-region` + reopen.
+    NeedsBake,
 }
 
 type Drivers = [f64; planet_editor::curve_studio::MATERIAL_AXIS_COUNT];
@@ -408,6 +450,8 @@ pub struct PanelState {
     pub sites_open_bookmarks: bool,
     pub sites_open_regions: bool,
     pub sites_open_repros: bool,
+    /// Live case-insensitive filter in `Tab::World -> Regions`.
+    pub world_regions_query: String,
     /// Optional state filter applied to the Regions list.
     pub region_filter: RegionStateFilter,
     /// Material id selected in `Tab::Materials` for look editing and response inspection.
@@ -416,10 +460,8 @@ pub struct PanelState {
     pub materials_open_probe: bool,
     pub materials_open_drivers: bool,
     pub materials_open_look: bool,
-    /// Active sub-view inside `Tab::Materials` (`Probe & Look` vs `Curve Studio`).
+    /// Active sub-view inside `Tab::Materials` (`Probe & Look` vs `Curve Studio` vs `Region Rules`).
     pub materials_section: MaterialsSection,
-    /// Active domain inside Curve Studio (`Surface Materials` vs `Relief Recipes`).
-    pub curve_domain: CurveDomain,
     /// Swept X driver channel index (`0..11`) for surface-material curves (`slope_cos` default).
     pub curve_mat_axis: usize,
     /// Secondary Y driver channel index (`0..11`) for the 2D surface-material swatch (`height_m` default).
@@ -436,6 +478,8 @@ pub struct PanelState {
     pub curve_relief_y_axis: usize,
     /// Selected relief recipe index inside `ReliefTable::recipes`.
     pub curve_relief_recipe: usize,
+    /// Buffered stamp-id text input `(recipe_idx, synced_orig, buf)` for `Method::Stamps` in `Tab::Relief`.
+    pub relief_stamp_text: Option<(usize, String, String)>,
     /// When true and a live cursor probe exists, hold non-swept drivers at the probed cursor values.
     pub curve_use_probe_drivers: bool,
     /// Disclosure state of the collapsible 2D synthetic blend swatch.
@@ -483,13 +527,13 @@ impl PanelState {
             sites_open_bookmarks: true,
             sites_open_regions: true,
             sites_open_repros: true,
+            world_regions_query: String::new(),
             region_filter: RegionStateFilter::All,
             selected_material: None,
             materials_open_probe: true,
             materials_open_drivers: false,
             materials_open_look: true,
             materials_section: MaterialsSection::ProbeLook,
-            curve_domain: CurveDomain::SurfaceMaterial,
             curve_mat_axis: 0,
             curve_mat_y_axis: 1,
             curve_mat_list: planet_editor::curve_studio::MaterialListKind::Substrate,
@@ -498,6 +542,7 @@ impl PanelState {
             curve_relief_axis: 0,
             curve_relief_y_axis: 2,
             curve_relief_recipe: 0,
+            relief_stamp_text: None,
             curve_use_probe_drivers: true,
             curve_show_swatch: true,
             curve_memo: CurveMemo::default(),
@@ -920,6 +965,7 @@ fn left_panel(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Ve
         Tab::Problems => problems_tab(ui, st, d, ev),
         Tab::Sites => sites_tab(ui, st, d, ev),
         Tab::Materials => materials_tab(ui, st, d, ev),
+        Tab::Relief => relief_tab(ui, st, d, ev),
         Tab::World => world_tab(ui, st, d, ev),
         Tab::Keys => keys_tab(ui, st, d),
         Tab::Graph => {
@@ -975,15 +1021,25 @@ fn sites_section_header(
     !collapsible || *open
 }
 
-/// The Sites tab (VIEW-075, VIEW-077): sub-view switcher, unified filter, collapsible Camera & Jump, Bookmarks, Regions, and F9 Repro Shelf.
+/// Draws a color-coded invalidation-contract pill (`Live` / `Tile Reload` / `Needs Bake`) with hover tooltip.
+fn invalidation_badge(ui: &mut egui::Ui, st: &mut PanelState, mark_key: &str, kind: InvalidationBadge) {
+    let (label, color, tip) = match kind {
+        InvalidationBadge::Live => ("Live", GREEN, "Instant GPU uniform update · zero tile rebuild · zero bake invalidation"),
+        InvalidationBadge::TileReload => ("Tile Reload", TEAL, "Rebuilds visible tiles incrementally in viewport · zero erosion re-bake"),
+        InvalidationBadge::NeedsBake => ("Needs Bake", AMBER, "Moves base_hash · run cargo xtask bake-region and reopen editor"),
+    };
+    let r = ui.label(egui::RichText::new(format!("[{label}]")).small().strong().color(color)).on_hover_text(tip);
+    st.marks.push((mark_key.to_string(), r.rect));
+}
+
+/// The Sites tab (VIEW-075): sub-view switcher, unified filter, collapsible Camera & Jump, Bookmarks, and F9 Repro Shelf.
 fn sites_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
     use planet_editor::repro_shelf::ReproCompatibility;
 
-    // Compact sub-view switcher so Regions and Bookmarks/Repros do not clutter each other.
+    // Compact sub-view switcher for Bookmarks & Repros; Regions live under World -> Regions (VIEW-077).
     ui.horizontal_wrapped(|ui| {
         let sections = [
             (SitesSection::All, "all", "All".to_string()),
-            (SitesSection::Regions, "regions", format!("Regions ({})", d.regions.rows.len())),
             (SitesSection::Bookmarks, "bookmarks", format!("Bookmarks ({})", d.sites.bookmarks.len())),
             (SitesSection::Repros, "repros", format!("Repros ({})", d.sites.repros.len())),
         ];
@@ -991,13 +1047,19 @@ fn sites_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
             let r = ui.selectable_value(&mut st.sites_section, sec, label);
             st.marks.push((format!("sites:section:{key}"), r.rect));
         }
+        let go_reg =
+            ui.small_button(format!("Regions ({}) →", d.regions.rows.len())).on_hover_text("Manage region bake boxes in World → Regions");
+        st.marks.push(("sites:goto_world_regions".to_string(), go_reg.rect));
+        if go_reg.clicked() {
+            st.tab = Tab::World;
+            st.world_section = WorldSection::Regions;
+        }
     });
 
-    // Unified live filter across Regions, Bookmarks, and F9 Repros.
+    // Unified live filter across Bookmarks and F9 Repros.
     ui.horizontal(|ui| {
         let filter_w = if st.sites_query.is_empty() { ui.available_width() } else { (ui.available_width() - 28.0).max(80.0) };
-        let fr =
-            ui.add(egui::TextEdit::singleline(&mut st.sites_query).hint_text("Filter regions, bookmarks, repros…").desired_width(filter_w));
+        let fr = ui.add(egui::TextEdit::singleline(&mut st.sites_query).hint_text("Filter bookmarks, repros…").desired_width(filter_w));
         st.marks.push(("sites:filter".to_string(), fr.rect));
         if !st.sites_query.is_empty() {
             let clr = ui.small_button("×").on_hover_text("Clear Sites filter");
@@ -1134,11 +1196,6 @@ fn sites_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
         }
     }
 
-    if all_view || st.sites_section == SitesSection::Regions {
-        ui.separator();
-        regions_section(ui, st, d, ev, &query, all_view);
-    }
-
     if all_view || st.sites_section == SitesSection::Repros {
         ui.separator();
         let matched_repros: Vec<&ReproRow> =
@@ -1266,23 +1323,24 @@ fn materials_section_header(
     *open
 }
 
-/// The Materials tab (GEN-221, LOOK-015, LOOK-016, WDEF-021, WDEF-023): sub-view switcher between live probe + `.look.toml` editor and interactive trapezoid Curve Studio.
+/// The Materials tab (GEN-221, LOOK-015, LOOK-016, WDEF-021): live probe + `.look.toml` editor, interactive surface-material Curve Studio, and Region Rules.
 fn materials_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
     use planet_editor::material_probe::{EntryRole, ResponseState};
 
     let m = d.materials;
     ui.spacing_mut().slider_width = 128.0;
 
-    // Compact 3-button sub-view switcher keeping Tab::Materials uncluttered (VIEW-057).
+    // Compact 3-button sub-view switcher + Live invalidation badge (VIEW-057, world-authoring O3).
     ui.horizontal_wrapped(|ui| {
         let probe_r = ui.selectable_value(&mut st.materials_section, MaterialsSection::ProbeLook, "Probe & Look");
         st.marks.push(("materials:section:probe".to_string(), probe_r.rect));
-        let curves_label = if m.material_curves_dirty || m.relief_curves_dirty { "Curve Studio *" } else { "Curve Studio" };
+        let curves_label = if m.material_curves_dirty { "Curve Studio *" } else { "Curve Studio" };
         let curves_r = ui.selectable_value(&mut st.materials_section, MaterialsSection::CurveStudio, curves_label);
         st.marks.push(("materials:section:curves".to_string(), curves_r.rect));
         let rules_label = if m.material_curves_dirty { "Region Rules *" } else { "Region Rules" };
         let rules_r = ui.selectable_value(&mut st.materials_section, MaterialsSection::RegionRules, rules_label);
         st.marks.push(("materials:section:rules".to_string(), rules_r.rect));
+        invalidation_badge(ui, st, "badge:live:materials", InvalidationBadge::Live);
     });
     ui.separator();
 
@@ -1914,20 +1972,9 @@ fn dead_zone_badge(ui: &mut egui::Ui, st: &mut PanelState, mark: &str, zones: &[
     }
 }
 
-/// Interactive visual trapezoid Curve Studio inside `Tab::Materials` (`WDEF-021` surface materials & `WDEF-023` relief recipes).
+/// Interactive visual trapezoid Curve Studio inside `Tab::Materials` (`WDEF-021` surface materials).
 fn curve_studio_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
-    ui.horizontal_wrapped(|ui| {
-        let mat_r = ui.selectable_value(&mut st.curve_domain, CurveDomain::SurfaceMaterial, "Surface Materials (WDEF-021)");
-        st.marks.push(("curves:domain:material".to_string(), mat_r.rect));
-        let rel_r = ui.selectable_value(&mut st.curve_domain, CurveDomain::Relief, "Relief Recipes (WDEF-023)");
-        st.marks.push(("curves:domain:relief".to_string(), rel_r.rect));
-    });
-    ui.separator();
-
-    match st.curve_domain {
-        CurveDomain::SurfaceMaterial => curve_studio_materials(ui, st, d, ev),
-        CurveDomain::Relief => curve_studio_relief(ui, st, d, ev),
-    }
+    curve_studio_materials(ui, st, d, ev);
 
     if !d.materials.curve_status.is_empty() {
         ui.add_space(3.0);
@@ -2363,24 +2410,99 @@ fn curve_studio_materials(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData,
     });
 }
 
+/// Dedicated `Tab::Relief` (`WDEF-023`, `GEN-232`, `GEN-238`, `GEN-239`, world-authoring O3):
+/// full `[relief.0]` recipe authoring with live incremental visible-tile reload (no reopen).
+fn relief_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
+    ui.horizontal_wrapped(|ui| {
+        let heading = if d.materials.relief_curves_dirty { "Local Relief *" } else { "Local Relief" };
+        ui.strong(heading);
+        invalidation_badge(ui, st, "badge:tile_reload:relief", InvalidationBadge::TileReload);
+    });
+    ui.separator();
+    curve_studio_relief(ui, st, d, ev);
+    if !d.materials.curve_status.is_empty() {
+        ui.add_space(3.0);
+        let r = ui.label(egui::RichText::new(&d.materials.curve_status).small());
+        st.marks.push(("relief:status".to_string(), r.rect));
+    }
+}
+
+fn relief_trapezoid_grid(ui: &mut egui::Ui, id: &str, at: &mut [f64; 4], step: f64) -> bool {
+    let mut changed = false;
+    egui::Grid::new(id).num_columns(4).spacing([4.0, 2.0]).show(ui, |ui| {
+        for (c_idx, lbl) in ["a", "b", "c", "d"].into_iter().enumerate() {
+            ui.small(lbl);
+            let r = ui.add(egui::DragValue::new(&mut at[c_idx]).speed(step).max_decimals(3));
+            if r.changed() {
+                for prev in (0..c_idx).rev() {
+                    if at[prev] > at[prev + 1] {
+                        at[prev] = at[prev + 1];
+                    }
+                }
+                for next in (c_idx + 1)..4 {
+                    if at[next] < at[next - 1] {
+                        at[next] = at[next - 1];
+                    }
+                }
+                changed = true;
+            }
+            if c_idx == 1 || c_idx == 3 {
+                ui.end_row();
+            }
+        }
+    });
+    changed
+}
+
 fn curve_studio_relief(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
-    use planet_editor::curve_studio::{relief_axis_index, relief_axis_spec, ReliefCurveStudio, RELIEF_AXIS_COUNT};
+    use planet_editor::curve_studio::{
+        default_noise_terms, default_stamp_terms, relief_axis_index, relief_axis_spec, ReliefCurveStudio, RELIEF_AXIS_COUNT,
+    };
+    use planet_world_def::relief::{Basis, Method};
 
     let m = d.materials;
     let Some(table) = &m.relief_table else {
         ui.weak("This world defines no [relief.0] recipe table yet.");
         ui.add_space(4.0);
-        let load_r = ui.button("Load sample relief table");
-        st.marks.push(("curves:relief:load_sample".to_string(), load_r.rect));
-        if load_r.clicked() {
-            ev.push(Event::CurveReliefLoadSample);
-        }
+        ui.horizontal_wrapped(|ui| {
+            let earth_r = ui.button("Load Earth defaults");
+            st.marks.push(("relief:load_earth".to_string(), earth_r.rect));
+            if earth_r.clicked() {
+                ev.push(Event::CurveReliefLoadEarth);
+            }
+            let load_r = ui.button("Load sample relief table");
+            st.marks.push(("curves:relief:load_sample".to_string(), load_r.rect));
+            if load_r.clicked() {
+                ev.push(Event::CurveReliefLoadSample);
+            }
+        });
         return;
     };
 
     if m.relief_is_sample {
-        ui.colored_label(TEAL, egui::RichText::new("Sample [relief.0] table (save to write into world.toml)").small());
+        ui.colored_label(TEAL, egui::RichText::new("Sample [relief.0] table active live (Save writes to world.toml)").small());
     }
+
+    // Pinned action bar at top of Tab::Relief so Save / Copy TOML / Reset are always reachable without scrolling.
+    ui.horizontal_wrapped(|ui| {
+        let reset_r = ui.add_enabled(m.relief_curves_dirty, egui::Button::new("Reset"));
+        st.marks.push(("curves:relief:reset".to_string(), reset_r.rect));
+        if reset_r.clicked() {
+            ev.push(Event::CurveReliefReset);
+        }
+        let copy_r = ui.button("Copy TOML");
+        st.marks.push(("curves:relief:copy".to_string(), copy_r.rect));
+        if copy_r.clicked() {
+            ui.ctx().copy_text(ReliefCurveStudio::new(table.clone()).to_toml_section(planet_world_def::BodyId::PLANET));
+        }
+        let save_r = ui.add_enabled(m.world_path.is_some(), egui::Button::new("Save to world.toml"));
+        st.marks.push(("curves:relief:save".to_string(), save_r.rect));
+        if save_r.clicked() {
+            ev.push(Event::CurveReliefSaveWorld);
+        }
+    });
+    ui.label(egui::RichText::new("Edits reload visible tiles live; Save persists [relief.0] to world.toml.").small().weak());
+    ui.separator();
 
     // Blend power selector (1..=4).
     ui.horizontal_wrapped(|ui| {
@@ -2527,6 +2649,231 @@ fn curve_studio_relief(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev
             ev.push(Event::CurveReliefSetParams { recipe_idx, slope_floor, amplitude_m, slope_max_deg });
         }
 
+        // Method switcher & full WDEF-023 NoiseTerms / StampTerms controls.
+        ui.add_space(3.0);
+        let is_noise = matches!(recipe.method, Method::Noise(_));
+        ui.horizontal_wrapped(|ui| {
+            ui.small("Method");
+            let noise_r = ui.selectable_label(is_noise, "Noise");
+            st.marks.push(("relief:method:noise".to_string(), noise_r.rect));
+            if noise_r.clicked() && !is_noise {
+                ev.push(Event::CurveReliefSetMethod { recipe_idx, method: Method::Noise(default_noise_terms()) });
+            }
+            let stamps_r = ui.selectable_label(!is_noise, "Stamps");
+            st.marks.push(("relief:method:stamps".to_string(), stamps_r.rect));
+            if stamps_r.clicked() && is_noise {
+                ev.push(Event::CurveReliefSetMethod { recipe_idx, method: Method::Stamps(default_stamp_terms()) });
+            }
+        });
+
+        match &recipe.method {
+            Method::Noise(orig) => {
+                let mut t = orig.clone();
+                let mut changed = false;
+                egui::Grid::new(("relief-noise-terms", recipe_idx)).num_columns(2).spacing([6.0, 2.0]).show(ui, |ui| {
+                    ui.small("basis");
+                    let combo =
+                        egui::ComboBox::from_id_salt(("relief-noise-basis", recipe_idx)).selected_text(t.basis.name()).show_ui(ui, |ui| {
+                            for b in [Basis::Perlin, Basis::Billow, Basis::Ridged] {
+                                let r = ui.selectable_value(&mut t.basis, b, b.name());
+                                st.marks.push((format!("relief:noise:basis:{}", b.name()), r.rect));
+                                changed |= r.clicked();
+                            }
+                        });
+                    st.marks.push(("relief:noise:basis".to_string(), combo.response.rect));
+                    ui.end_row();
+
+                    ui.small("wavelength_m");
+                    let r = ui.add(egui::DragValue::new(&mut t.wavelength_m).speed(1.0).range(0.5..=10_000.0).max_decimals(2));
+                    st.marks.push(("relief:noise:wavelength_m".to_string(), r.rect));
+                    if r.changed() {
+                        if t.min_wavelength_m > t.wavelength_m {
+                            t.min_wavelength_m = t.wavelength_m;
+                        }
+                        changed = true;
+                    }
+                    ui.end_row();
+
+                    ui.small("min_wavelength_m");
+                    let max_min = t.wavelength_m.max(0.1);
+                    let r = ui.add(egui::DragValue::new(&mut t.min_wavelength_m).speed(0.1).range(0.1..=max_min).max_decimals(2));
+                    st.marks.push(("relief:noise:min_wavelength_m".to_string(), r.rect));
+                    changed |= r.changed();
+                    ui.end_row();
+
+                    ui.small("lacunarity");
+                    let r = ui.add(egui::DragValue::new(&mut t.lacunarity).speed(0.02).range(1.05..=4.0).max_decimals(3));
+                    st.marks.push(("relief:noise:lacunarity".to_string(), r.rect));
+                    changed |= r.changed();
+                    ui.end_row();
+
+                    ui.small("gain");
+                    let r = ui.add(egui::DragValue::new(&mut t.gain).speed(0.01).range(0.01..=1.0).max_decimals(3));
+                    st.marks.push(("relief:noise:gain".to_string(), r.rect));
+                    changed |= r.changed();
+                    ui.end_row();
+
+                    ui.small("damping");
+                    let r = ui.add(egui::DragValue::new(&mut t.damping).speed(0.01).range(0.0..=2.0).max_decimals(3));
+                    st.marks.push(("relief:noise:damping".to_string(), r.rect));
+                    changed |= r.changed();
+                    ui.end_row();
+
+                    ui.small("warp_m");
+                    let r = ui.add(egui::DragValue::new(&mut t.warp_m).speed(0.5).range(0.0..=2_000.0).max_decimals(2));
+                    st.marks.push(("relief:noise:warp_m".to_string(), r.rect));
+                    changed |= r.changed();
+                    ui.end_row();
+
+                    ui.small("warp_wavelength_m");
+                    let r = ui.add(egui::DragValue::new(&mut t.warp_wavelength_m).speed(1.0).range(1.0..=10_000.0).max_decimals(2));
+                    st.marks.push(("relief:noise:warp_wavelength_m".to_string(), r.rect));
+                    changed |= r.changed();
+                    ui.end_row();
+
+                    ui.small("gully_m");
+                    let r = ui.add(egui::DragValue::new(&mut t.gully_m).speed(0.1).range(0.0..=500.0).max_decimals(2));
+                    st.marks.push(("relief:noise:gully_m".to_string(), r.rect));
+                    changed |= r.changed();
+                    ui.end_row();
+
+                    ui.small("gully_wavelength_m");
+                    let r = ui.add(egui::DragValue::new(&mut t.gully_wavelength_m).speed(1.0).range(1.0..=5_000.0).max_decimals(2));
+                    st.marks.push(("relief:noise:gully_wavelength_m".to_string(), r.rect));
+                    changed |= r.changed();
+                    ui.end_row();
+
+                    ui.small("gully_octaves");
+                    let r = ui.add(egui::DragValue::new(&mut t.gully_octaves).speed(0.1).range(1..=4));
+                    st.marks.push(("relief:noise:gully_octaves".to_string(), r.rect));
+                    changed |= r.changed();
+                    ui.end_row();
+
+                    ui.small("gully_slope_deg");
+                    ui.horizontal(|ui| {
+                        let r0 = ui.add(egui::DragValue::new(&mut t.gully_slope_deg[0]).speed(0.5).range(0.5..=88.0).max_decimals(1));
+                        let r1 = ui.add(egui::DragValue::new(&mut t.gully_slope_deg[1]).speed(0.5).range(1.0..=90.0).max_decimals(1));
+                        st.marks.push(("relief:noise:gully_slope_0".to_string(), r0.rect));
+                        st.marks.push(("relief:noise:gully_slope_1".to_string(), r1.rect));
+                        if r0.changed() || r1.changed() {
+                            if t.gully_slope_deg[1] <= t.gully_slope_deg[0] {
+                                t.gully_slope_deg[1] = (t.gully_slope_deg[0] + 0.5).min(90.0);
+                            }
+                            changed = true;
+                        }
+                    });
+                    ui.end_row();
+                });
+                if changed {
+                    ev.push(Event::CurveReliefSetNoiseTerms { recipe_idx, terms: t });
+                }
+            }
+            Method::Stamps(orig) => {
+                let mut t = orig.clone();
+                let mut changed = false;
+                let (synced_orig, stamp_buf) = match &mut st.relief_stamp_text {
+                    Some((idx, synced, text)) if *idx == recipe_idx => (synced, text),
+                    slot => {
+                        *slot = Some((recipe_idx, orig.stamp.clone(), orig.stamp.clone()));
+                        let (_, synced, text) = slot.as_mut().unwrap();
+                        (synced, text)
+                    }
+                };
+                if *synced_orig != orig.stamp && *stamp_buf == *synced_orig {
+                    *synced_orig = orig.stamp.clone();
+                    *stamp_buf = orig.stamp.clone();
+                }
+                egui::Grid::new(("relief-stamp-terms", recipe_idx)).num_columns(2).spacing([6.0, 2.0]).show(ui, |ui| {
+                    ui.small("stamp");
+                    let r = ui.add(egui::TextEdit::singleline(stamp_buf).desired_width(110.0));
+                    st.marks.push(("relief:stamps:stamp".to_string(), r.rect));
+                    if !r.has_focus() && *synced_orig != orig.stamp {
+                        *synced_orig = orig.stamp.clone();
+                        *stamp_buf = orig.stamp.clone();
+                    }
+                    let enter = r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if (r.lost_focus() || enter) && stamp_buf.trim() != orig.stamp && !stamp_buf.trim().is_empty() {
+                        t.stamp = stamp_buf.trim().to_string();
+                        changed = true;
+                    }
+                    ui.end_row();
+
+                    ui.small("cell_m");
+                    let r = ui.add(egui::DragValue::new(&mut t.cell_m).speed(1.0).range(1.0..=10_000.0).max_decimals(2));
+                    st.marks.push(("relief:stamps:cell_m".to_string(), r.rect));
+                    changed |= r.changed();
+                    ui.end_row();
+
+                    ui.small("texel_m");
+                    let r = ui.add(egui::DragValue::new(&mut t.texel_m).speed(0.1).range(0.05..=500.0).max_decimals(2));
+                    st.marks.push(("relief:stamps:texel_m".to_string(), r.rect));
+                    changed |= r.changed();
+                    ui.end_row();
+                });
+                if changed {
+                    ev.push(Event::CurveReliefSetStampTerms { recipe_idx, terms: t });
+                }
+            }
+        }
+
+        // Amplitude response trapezoids & GEN-239 breakup gains.
+        ui.add_space(3.0);
+        egui::CollapsingHeader::new(egui::RichText::new("Amplitude responses & break-up").small().strong())
+            .id_salt(("relief-responses", recipe_idx))
+            .default_open(false)
+            .show(ui, |ui| {
+                // response_slope_deg
+                let mut has_slope = recipe.response_slope_deg.is_some();
+                let slope_chk = ui.checkbox(&mut has_slope, "response_slope_deg");
+                st.marks.push(("relief:resp_slope:toggle".to_string(), slope_chk.rect));
+                if slope_chk.changed() {
+                    ev.push(Event::CurveReliefSetResponseSlope { recipe_idx, at: has_slope.then_some([10.0, 30.0, 90.0, 91.0]) });
+                }
+                if let Some(mut at) = recipe.response_slope_deg {
+                    if relief_trapezoid_grid(ui, "relief-resp-slope-grid", &mut at, 0.5) {
+                        ev.push(Event::CurveReliefSetResponseSlope { recipe_idx, at: Some(at) });
+                    }
+                }
+
+                // response_height_over_sea_m
+                let mut has_height = recipe.response_height_over_sea_m.is_some();
+                let height_chk = ui.checkbox(&mut has_height, "response_height_over_sea_m");
+                st.marks.push(("relief:resp_height:toggle".to_string(), height_chk.rect));
+                if height_chk.changed() {
+                    ev.push(Event::CurveReliefSetResponseHeight { recipe_idx, at: has_height.then_some([0.0, 500.0, 4000.0, 6000.0]) });
+                }
+                if let Some(mut at) = recipe.response_height_over_sea_m {
+                    if relief_trapezoid_grid(ui, "relief-resp-height-grid", &mut at, 10.0) {
+                        ev.push(Event::CurveReliefSetResponseHeight { recipe_idx, at: Some(at) });
+                    }
+                }
+
+                let mut sb = recipe.response_slope_breakup;
+                let mut hb = recipe.response_height_breakup;
+                let mut bu_changed = false;
+                egui::Grid::new(("relief-resp-breakup", recipe_idx)).num_columns(2).spacing([6.0, 2.0]).show(ui, |ui| {
+                    ui.small("resp_slope_breakup");
+                    let r = ui.add_enabled(
+                        recipe.response_slope_deg.is_some(),
+                        egui::DragValue::new(&mut sb).speed(0.1).range(0.0..=90.0).max_decimals(2),
+                    );
+                    st.marks.push(("relief:resp_slope_breakup".to_string(), r.rect));
+                    bu_changed |= r.changed();
+                    ui.end_row();
+                    ui.small("resp_height_breakup");
+                    let r = ui.add_enabled(
+                        recipe.response_height_over_sea_m.is_some(),
+                        egui::DragValue::new(&mut hb).speed(5.0).range(0.0..=5000.0).max_decimals(1),
+                    );
+                    st.marks.push(("relief:resp_height_breakup".to_string(), r.rect));
+                    bu_changed |= r.changed();
+                    ui.end_row();
+                });
+                if bu_changed {
+                    ev.push(Event::CurveReliefSetResponseBreakup { recipe_idx, slope_breakup: sb, height_breakup: hb });
+                }
+            });
+
         ui.add_space(3.0);
         if recipe.fallback {
             ui.small("Fallback recipe activates where other recipes sum below 1.0.");
@@ -2551,6 +2898,9 @@ fn curve_studio_relief(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev
                 let step = ((d_spec.default_range[1] - d_spec.default_range[0]) / 200.0).max(0.001);
                 let mut at = orig_at;
                 let mut changed = false;
+                let orig_bu = recipe.when_breakup.iter().find(|(d, _)| *d == driver_name).map_or(0.0, |(_, k)| *k);
+                let mut bu = orig_bu;
+                let mut bu_changed = false;
                 ui.push_id((recipe_idx, driver_name), |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.small(driver_name);
@@ -2560,31 +2910,19 @@ fn curve_studio_relief(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev
                             ev.push(Event::CurveReliefRemoveWhen { recipe_idx, driver: driver_name.to_string() });
                         }
                     });
-                    egui::Grid::new("when-corners").num_columns(4).spacing([4.0, 2.0]).show(ui, |ui| {
-                        for (c_idx, lbl) in ["a", "b", "c", "d"].into_iter().enumerate() {
-                            ui.small(lbl);
-                            let r = ui.add(egui::DragValue::new(&mut at[c_idx]).speed(step).max_decimals(2));
-                            if r.changed() {
-                                for prev in (0..c_idx).rev() {
-                                    if at[prev] > at[prev + 1] {
-                                        at[prev] = at[prev + 1];
-                                    }
-                                }
-                                for next in (c_idx + 1)..4 {
-                                    if at[next] < at[next - 1] {
-                                        at[next] = at[next - 1];
-                                    }
-                                }
-                                changed = true;
-                            }
-                            if c_idx == 1 || c_idx == 3 {
-                                ui.end_row();
-                            }
-                        }
+                    changed = relief_trapezoid_grid(ui, "when-corners", &mut at, step);
+                    ui.horizontal(|ui| {
+                        ui.small("breakup k");
+                        let r = ui.add(egui::DragValue::new(&mut bu).speed(step).range(0.0..=5000.0).max_decimals(3));
+                        st.marks.push((format!("curves:relief:when_breakup:{driver_name}"), r.rect));
+                        bu_changed = r.changed();
                     });
                 });
                 if changed {
                     ev.push(Event::CurveReliefSetWhen { recipe_idx, driver: driver_name, at });
+                }
+                if bu_changed {
+                    ev.push(Event::CurveReliefSetWhenBreakup { recipe_idx, driver: driver_name, gain: bu });
                 }
             }
         }
@@ -2648,27 +2986,7 @@ fn curve_studio_relief(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev
     }
 
     ui.separator();
-
-    // Export / Save footer.
     ui.label(egui::RichText::new(m.world_path.as_deref().unwrap_or("no --world file (use Copy TOML)")).small().weak());
-    ui.horizontal_wrapped(|ui| {
-        let reset_r = ui.add_enabled(m.relief_curves_dirty, egui::Button::new("Reset"));
-        st.marks.push(("curves:relief:reset".to_string(), reset_r.rect));
-        if reset_r.clicked() {
-            ev.push(Event::CurveReliefReset);
-        }
-        let copy_r = ui.button("Copy TOML");
-        st.marks.push(("curves:relief:copy".to_string(), copy_r.rect));
-        if copy_r.clicked() {
-            ui.ctx().copy_text(ReliefCurveStudio::new(table.clone()).to_toml_section(planet_world_def::BodyId::PLANET));
-        }
-        let save_r = ui.add_enabled(m.world_path.is_some(), egui::Button::new("Save to world.toml"));
-        st.marks.push(("curves:relief:save".to_string(), save_r.rect));
-        if save_r.clicked() {
-            ev.push(Event::CurveReliefSaveWorld);
-        }
-    });
-    ui.label(egui::RichText::new("(reopen to apply relief changes to terrain)").small().weak());
 }
 
 fn rule_bias_step_and_default(channel: usize) -> (f64, f64, [f64; 2]) {
@@ -3034,11 +3352,15 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
 
     let w = d.world;
 
-    // Compact 2-button sub-view switcher (Explorer | Inspector), keeping Tab::World uncluttered (VIEW-057).
+    // Compact 3-button sub-view switcher (Explorer | Regions | Inspector), single home for Regions (VIEW-077, O3).
     ui.horizontal_wrapped(|ui| {
         let exp_label = if w.dirty { "Explorer *" } else { "Explorer" };
         let exp_r = ui.selectable_value(&mut st.world_section, WorldSection::Explorer, exp_label);
         st.marks.push(("world:section:explorer".to_string(), exp_r.rect));
+
+        let reg_label = format!("Regions ({})", d.regions.rows.len());
+        let reg_r = ui.selectable_value(&mut st.world_section, WorldSection::Regions, reg_label);
+        st.marks.push(("world:section:regions".to_string(), reg_r.rect));
 
         let pending = w.regions_summary.pending_count();
         let warns = w.summary.warning_count();
@@ -3060,13 +3382,40 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
     });
     ui.separator();
 
-    if st.world_section == WorldSection::Inspector {
-        world_inspector_tab(ui, st, w, ev);
-        return;
+    match st.world_section {
+        WorldSection::Regions => {
+            ui.horizontal(|ui| {
+                let filter_w =
+                    if st.world_regions_query.is_empty() { ui.available_width() } else { (ui.available_width() - 28.0).max(80.0) };
+                let fr =
+                    ui.add(egui::TextEdit::singleline(&mut st.world_regions_query).hint_text("Filter regions…").desired_width(filter_w));
+                st.marks.push(("world:regions:filter".to_string(), fr.rect));
+                if !st.world_regions_query.is_empty() {
+                    let clr = ui.small_button("×").on_hover_text("Clear Regions filter");
+                    st.marks.push(("world:regions:filter-clear".to_string(), clr.rect));
+                    if clr.clicked() {
+                        st.world_regions_query.clear();
+                    }
+                }
+            });
+            ui.add_space(2.0);
+            let q = st.world_regions_query.clone();
+            regions_section(ui, st, d, ev, &q, false);
+            return;
+        }
+        WorldSection::Inspector => {
+            world_inspector_tab(ui, st, w, ev);
+            return;
+        }
+        WorldSection::Explorer => {}
     }
 
-    // 1. Seed & Base Parameters Card
+    // 1. Seed & Base Parameters Card (Needs Bake badge)
     ui.group(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Base Parameters");
+            invalidation_badge(ui, st, "badge:needs_bake:world", InvalidationBadge::NeedsBake);
+        });
         if st.world_seed_synced != Some(w.draft.seed) {
             st.world_seed_text = w.draft.seed.to_string();
             st.world_seed_synced = Some(w.draft.seed);
@@ -3638,7 +3987,7 @@ fn world_inspector_tab(ui: &mut egui::Ui, st: &mut PanelState, w: &WorldView, ev
                 });
             }
         } else {
-            ui.weak("No region boxes defined yet (place them in the Sites tab).");
+            ui.weak("No region boxes defined yet (place them in World → Regions).");
         }
     });
 }
@@ -3950,7 +4299,17 @@ fn inspector(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
         ui.label("Nothing selected. Click an edit on the planet or pick one from the list. Choose a stamp tool on the left and click the planet to place one.");
         return;
     };
-    ui.weak(format!("{} · {}", i.kind, i.layer));
+    ui.horizontal_wrapped(|ui| {
+        ui.weak(format!("{} · {}", i.kind, i.layer));
+        // Per ADR 0138 Maintained erratum: only mode-0 regions leave height tiles untouched (`Live`);
+        // mode-2 clipping regions (`clips_inside`) cut heights (`TileReload`).
+        let (mark, badge) = if i.region.as_ref().is_some_and(|r| !r.clips_inside) {
+            ("badge:inspector:live", InvalidationBadge::Live)
+        } else {
+            ("badge:inspector:tile_reload", InvalidationBadge::TileReload)
+        };
+        invalidation_badge(ui, st, mark, badge);
+    });
     if let Some(w) = &i.warning {
         let r = ui.colored_label(AMBER, format!("⚠ {w}"));
         st.marks.push(("steep-warning".to_string(), r.rect));
@@ -4746,6 +5105,7 @@ mod tests {
         let mut rig = Rig::new(&layout);
         rig.settle(&data(&h));
         assert!(rig.st.mark("surface-type").is_some() && rig.st.mark("mask-inside").is_some());
+        assert!(rig.st.mark("badge:inspector:live").is_some(), "mode-0 region displays Live badge");
         assert!(rig.st.mark("mask-layer").is_none(), "no layer to choose while it clips nothing");
         // Switching the mask on picks the first other layer.
         let p = rig.mark("mask-inside");
@@ -4754,6 +5114,7 @@ mod tests {
         h.inspector.as_mut().unwrap().region = Some(rows(true, Some("water")));
         rig.settle(&data(&h));
         assert!(rig.st.mark("mask-layer").is_some());
+        assert!(rig.st.mark("badge:inspector:tile_reload").is_some(), "mode-2 clipping region displays Tile Reload badge");
         let p = rig.mark("mask-inside");
         assert_eq!(rig.click(&data(&h), p), vec![Event::Mask { inside: false, layer: Some("water".into()) }]);
         // The surface type combo opens on a click and offers every type.
@@ -5380,7 +5741,9 @@ mod tests {
         };
         let mut rig = Rig::new(&layout);
         rig.settle(&data(&h));
-        rig.click(&data(&h), rig.mark("tab:sites"));
+        rig.click(&data(&h), rig.mark("tab:world"));
+        rig.settle(&data(&h));
+        rig.click(&data(&h), rig.mark("world:section:regions"));
         rig.settle(&data(&h));
 
         rig.click(&data(&h), rig.mark("region:new-name"));
@@ -5622,14 +5985,15 @@ mod tests {
         rig.click(&data(&h), p);
         assert_eq!(rig.copied.last().map(String::as_str), Some("--site 47.20000,8.55000"));
 
-        // Sub-view switcher isolates Regions from Bookmarks and Repros.
-        let p = rig.mark("sites:section:regions");
+        // Sites tab provides a direct jump button to World -> Regions (single Regions home, O3).
+        let p = rig.mark("sites:goto_world_regions");
         rig.click(&data(&h), p);
         rig.settle(&data(&h));
-        assert_eq!(rig.st.sites_section, SitesSection::Regions);
+        assert_eq!(rig.st.tab, Tab::World);
+        assert_eq!(rig.st.world_section, WorldSection::Regions);
         assert!(rig.st.mark("region:select:alpine").is_some());
-        assert!(rig.st.mark("bookmark:jump:1").is_none(), "bookmarks hidden in Regions view");
-        assert!(rig.st.mark("repro:jump:frame-99").is_none(), "repros hidden in Regions view");
+        assert!(rig.st.mark("bookmark:jump:1").is_none(), "bookmarks hidden in World -> Regions view");
+        assert!(rig.st.mark("repro:jump:frame-99").is_none(), "repros hidden in World -> Regions view");
 
         // FlyToRegion emits Event::FlyToRegion.
         let p = rig.mark("region:fly:alpine");
@@ -5647,24 +6011,35 @@ mod tests {
         rig.settle(&data(&h));
         assert!(rig.st.mark("region:select:alpine").is_some() && rig.st.mark("region:select:coast").is_some());
 
-        // Repros view isolates repro shelf and copies replay command.
+        // Filter Regions inside World -> Regions.
+        rig.click(&data(&h), rig.mark("world:regions:filter"));
+        rig.pass(&data(&h), vec![Raw::Text("alpine".into())]);
+        rig.settle(&data(&h));
+        assert!(rig.st.mark("region:select:alpine").is_some());
+        assert!(rig.st.mark("region:select:hills").is_none());
+        let p = rig.mark("world:regions:filter-clear");
+        rig.click(&data(&h), p);
+        rig.settle(&data(&h));
+        assert!(rig.st.world_regions_query.is_empty());
+
+        // Switch back to Sites -> Repros view isolates repro shelf and copies replay command.
+        rig.click(&data(&h), rig.mark("tab:sites"));
+        rig.settle(&data(&h));
         let p = rig.mark("sites:section:repros");
         rig.click(&data(&h), p);
         rig.settle(&data(&h));
-        assert!(rig.st.mark("region:select:alpine").is_none());
+        assert!(rig.st.mark("bookmark:jump:1").is_none());
         let p = rig.mark("repro:copy:frame-99");
         rig.click(&data(&h), p);
         assert_eq!(rig.copied.last().map(String::as_str), Some("cargo xtask repro target/review/frame-99-path.txt --window"));
 
-        // Return to All view, verify unified search filters across all shelves and clear restores.
+        // Return to All view, verify unified search filters Bookmarks & Repros and clear restores.
         let p = rig.mark("sites:section:all");
         rig.click(&data(&h), p);
         rig.settle(&data(&h));
         rig.click(&data(&h), rig.mark("sites:filter"));
         rig.pass(&data(&h), vec![Raw::Text("alpine".into())]);
         rig.settle(&data(&h));
-        assert!(rig.st.mark("region:select:alpine").is_some());
-        assert!(rig.st.mark("region:select:hills").is_none());
         assert!(rig.st.mark("bookmark:jump:1").is_some());
         assert!(rig.st.mark("bookmark:jump:2").is_none());
         assert!(rig.st.mark("repro:jump:frame-99").is_some());
@@ -5903,12 +6278,12 @@ mod tests {
         rig.settle(&data(&h));
         assert_eq!(rig.st.materials_section, MaterialsSection::ProbeLook);
 
-        // Switch into Curve Studio sub-view.
+        // Switch into Curve Studio sub-view (Surface Materials only + Live badge).
         let p = rig.mark("materials:section:curves");
         rig.click(&data(&h), p);
         rig.settle(&data(&h));
         assert_eq!(rig.st.materials_section, MaterialsSection::CurveStudio);
-        assert_eq!(rig.st.curve_domain, CurveDomain::SurfaceMaterial);
+        assert!(rig.st.mark("badge:live:materials").is_some(), "Materials tab shows Live invalidation badge");
 
         // 1D material curve plot, dead-zone badge, and 2D swatch render.
         assert!(rig.st.mark("curves:mat:plot").is_some(), "1D material curve plot rendered");
@@ -5938,15 +6313,19 @@ mod tests {
         let p = rig.mark("curves:mat:save");
         assert_eq!(rig.click(&data(&h), p), vec![Event::CurveMaterialSaveWorld]);
 
-        // Switch to Relief Recipes domain: empty state offers "Load sample relief table".
-        let p = rig.mark("curves:domain:relief");
+        // Switch to dedicated Tab::Relief: Tile Reload badge + Load Earth defaults / Load sample relief table.
+        assert!(layout.tabs.contains(&Tab::Relief), "Relief tab is in default layout");
+        let p = rig.mark("tab:relief");
         rig.click(&data(&h), p);
         rig.settle(&data(&h));
-        assert_eq!(rig.st.curve_domain, CurveDomain::Relief);
+        assert_eq!(rig.st.tab, Tab::Relief);
+        assert!(rig.st.mark("badge:tile_reload:relief").is_some(), "Relief tab shows Tile Reload invalidation badge");
+        let p = rig.mark("relief:load_earth");
+        assert_eq!(rig.click(&data(&h), p), vec![Event::CurveReliefLoadEarth]);
         let p = rig.mark("curves:relief:load_sample");
         assert_eq!(rig.click(&data(&h), p), vec![Event::CurveReliefLoadSample]);
 
-        // Populate relief table and verify 1D relief plot, 2D relief swatch, Copy TOML, Reset, and Save.
+        // Populate relief table and verify 1D plot, WDEF-023 method/noise knobs, 2D swatch, Copy TOML, Reset, and Save.
         h.materials.relief_table = Some(sample_relief_table());
         h.materials.relief_curves_dirty = true;
         h.materials.relief_is_sample = true;
@@ -5954,6 +6333,19 @@ mod tests {
         assert!(rig.st.mark("curves:relief:plot").is_some(), "1D relief plot rendered");
         assert!(rig.st.mark("curves:relief:deadzones").is_some(), "relief dead-zone badge rendered");
         assert!(rig.st.mark("curves:relief:swatch").is_some(), "2D relief swatch rendered");
+        assert!(rig.st.mark("relief:noise:wavelength_m").is_some(), "WDEF-023 noise wavelength knob rendered");
+        assert!(rig.st.mark("relief:noise:min_wavelength_m").is_some(), "WDEF-023 min_wavelength knob rendered");
+        assert!(rig.st.mark("relief:noise:gain").is_some(), "WDEF-023 gain knob rendered");
+        assert!(rig.st.mark("relief:noise:gully_m").is_some(), "WDEF-023 gully knob rendered");
+        let p = rig.mark("relief:method:stamps");
+        let ev_method = rig.click(&data(&h), p);
+        assert!(
+            matches!(
+                ev_method.as_slice(),
+                [Event::CurveReliefSetMethod { recipe_idx: 0, method: planet_world_def::relief::Method::Stamps(_) }]
+            ),
+            "switching method emits CurveReliefSetMethod: {ev_method:?}"
+        );
 
         let p = rig.mark("curves:relief:copy");
         rig.click(&data(&h), p);
@@ -5962,6 +6354,11 @@ mod tests {
         assert_eq!(rig.click(&data(&h), p), vec![Event::CurveReliefReset]);
         let p = rig.mark("curves:relief:save");
         assert_eq!(rig.click(&data(&h), p), vec![Event::CurveReliefSaveWorld]);
+
+        // Verify World -> Explorer displays Needs Bake invalidation badge.
+        rig.click(&data(&h), rig.mark("tab:world"));
+        rig.settle(&data(&h));
+        assert!(rig.st.mark("badge:needs_bake:world").is_some(), "World Explorer shows Needs Bake badge");
     }
 
     // spec: WDEF-021, WDEF-022, GEN-221

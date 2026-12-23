@@ -561,6 +561,8 @@ struct App<'w> {
     field: Arc<dyn HeightField>,
     /// What the world's field was built from ([`WorldTerrain::field_stage`]); a change builds `field` and the plan's height bound again.
     field_stage: Option<planet_generators::coupled::CoupledLens>,
+    /// The world's last seen [`WorldTerrain::geometry_epoch`]; moves on live `[relief.0]` reloads too so `field` stays in sync.
+    geometry_epoch: u64,
     /// The plan parameters: the configured ones, with the height bound raised to the field's maximum when the stamps lift it (VIEW-022).
     lod: LodParams,
     cameras: &'w [Camera],
@@ -946,8 +948,9 @@ impl App<'_> {
         Ok(())
     }
 
-    /// Poll the `--world` file watcher and apply `[surface_material.*]` edits live with zero tile re-bake.
-    /// `[relief.*]` and base generator changes leave resident tiles untouched and notify the user to reopen.
+    /// Poll the `--world` file watcher and apply `[surface_material.*]` edits live with zero tile re-bake
+    /// and `[relief.*]` edits live via incremental tile refresh (`WDEF-022`, `WDEF-023`). Base generator
+    /// changes leave resident tiles untouched and notify the user to reopen.
     fn reload_world(&self, st: &mut Running, now_ms: u64) -> Result<(), String> {
         let Some(found) = st.world_watch.as_mut().and_then(|w| w.poll(now_ms)) else { return Ok(()) };
         let path = st.world_watch.as_ref().map(|w| w.path().display().to_string()).unwrap_or_default();
@@ -967,21 +970,70 @@ impl App<'_> {
                         format!("world reloaded: {path} (surface_material updated, zero re-bake)")
                     }
                     crate::worldload::WorldChange::ReliefChanged { surface_material_changed } => {
-                        if let Some(e) = st.edit.as_mut() {
-                            e.sync_external_relief(def.relief(body).cloned());
-                        }
-                        if surface_material_changed {
-                            let table = def.surface_material(body).into_owned();
-                            let updated = crate::worldload::apply_surface_material_preserving_items(&current, table.clone(), body)?;
-                            self.world.set_surface_material_only(Arc::new(updated))?;
-                            if let Some(e) = st.edit.as_mut() {
-                                let _ = e.sync_external_surface_material(table);
+                        let new_relief = def.relief(body).cloned();
+                        if let Some(relief_table) = new_relief {
+                            let mut updated = crate::worldload::apply_relief_preserving_items(&current, relief_table.clone(), body)?;
+                            let new_sm = surface_material_changed.then(|| def.surface_material(body).into_owned());
+                            if let Some(table) = new_sm.clone() {
+                                updated = crate::worldload::apply_surface_material_preserving_items(&updated, table, body)?;
                             }
-                            format!(
-                                "world reloaded: {path} (surface_material updated, zero re-bake; [relief] changed on disk, reopen to rebuild terrain relief)"
-                            )
+                            let flood_before = self.world.flood_revision();
+                            match self.world.try_set_relief_definition(Arc::new(updated)) {
+                                Ok(()) => {
+                                    if self.world.flood_revision() != flood_before {
+                                        st.water_cache.forget_answers();
+                                    }
+                                    if let Some(e) = st.edit.as_mut() {
+                                        e.sync_external_relief(Some(relief_table));
+                                        if let Some(table) = new_sm {
+                                            let _ = e.sync_external_surface_material(table);
+                                        }
+                                    }
+                                    let tiles = st.rig.managed.edit_candidates();
+                                    st.rig.managed.edit(&tiles);
+                                    st.water_cache.forget(&tiles);
+                                    st.water_cache.forget_heights();
+                                    if surface_material_changed {
+                                        format!(
+                                            "world reloaded: {path} (surface_material + [relief] updated live; visible tiles rebuilding)"
+                                        )
+                                    } else {
+                                        format!("world reloaded: {path} ([relief] updated live; visible tiles rebuilding)")
+                                    }
+                                }
+                                Err(why) => {
+                                    if let Some(table) = new_sm {
+                                        let sm_only =
+                                            crate::worldload::apply_surface_material_preserving_items(&current, table.clone(), body)?;
+                                        self.world.set_surface_material_only(Arc::new(sm_only))?;
+                                        if let Some(e) = st.edit.as_mut() {
+                                            let _ = e.sync_external_surface_material(table);
+                                        }
+                                        format!(
+                                            "world reloaded: {path} (surface_material updated; [relief] refused: {why}; previous terrain stays)"
+                                        )
+                                    } else {
+                                        format!("world reload refused [relief] in {path}: {why}; previous terrain stays")
+                                    }
+                                }
+                            }
                         } else {
-                            format!("world changed: {path} ([relief] changed on disk; reopen to rebuild terrain relief)")
+                            if let Some(e) = st.edit.as_mut() {
+                                e.sync_external_relief(None);
+                            }
+                            if surface_material_changed {
+                                let table = def.surface_material(body).into_owned();
+                                let updated = crate::worldload::apply_surface_material_preserving_items(&current, table.clone(), body)?;
+                                self.world.set_surface_material_only(Arc::new(updated))?;
+                                if let Some(e) = st.edit.as_mut() {
+                                    let _ = e.sync_external_surface_material(table);
+                                }
+                                format!(
+                                    "world reloaded: {path} (surface_material updated, zero re-bake; [relief] removed on disk, reopen to clear terrain relief)"
+                                )
+                            } else {
+                                format!("world changed: {path} ([relief] removed on disk; reopen to clear terrain relief)")
+                            }
                         }
                     }
                     crate::worldload::WorldChange::BaseChanged { changed_keys } => {
@@ -1118,6 +1170,31 @@ impl App<'_> {
                         }
                     }
                 }
+                if let Some(table) = e.take_live_relief_table() {
+                    let body = planet_world_def::BodyId::PLANET;
+                    let flood_before = self.world.flood_revision();
+                    match crate::worldload::apply_relief_preserving_items(&self.world.definition(), table.clone(), body)
+                        .and_then(|updated| self.world.try_set_relief_definition(Arc::new(updated)))
+                    {
+                        Ok(()) => {
+                            e.confirm_live_relief_applied(table);
+                            if self.world.flood_revision() != flood_before {
+                                st.water_cache.forget_answers();
+                            }
+                            let tiles = st.rig.managed.edit_candidates();
+                            st.rig.managed.edit(&tiles);
+                            st.water_cache.forget(&tiles);
+                            st.water_cache.forget_heights();
+                            republished = true;
+                        }
+                        Err(why) => {
+                            e.stats.refused += 1;
+                            let msg = format!("relief refused (GEN-232): {why}");
+                            e.note_relief_refused(msg.clone());
+                            st.notice = Some((msg, now_ms + NOTICE_MS));
+                        }
+                    }
+                }
             }
         }
         if let Some(st) = self.state.as_mut() {
@@ -1129,10 +1206,12 @@ impl App<'_> {
                 st.rig.managed.set_transient_preview(stamps);
             }
         }
-        // The coupled lens changes what the world's field reads, as an edit does.
+        // The coupled lens or a live `[relief.0]` reload changes what the world's field reads, as an edit does.
         let stage = self.world.field_stage();
-        if republished || stage != self.field_stage {
+        let geom_epoch = self.world.geometry_epoch();
+        if republished || stage != self.field_stage || geom_epoch != self.geometry_epoch {
             self.field_stage = stage;
+            self.geometry_epoch = geom_epoch;
             let world = self.world;
             // The world's one shared field of this revision (the cached `Arc`): the edit's republish told the plan cache of the same one.
             self.field = crate::framestep::timed_field(world)?;
@@ -2769,6 +2848,7 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         world: &world,
         field,
         field_stage: world.field_stage(),
+        geometry_epoch: world.geometry_epoch(),
         lod: cfg.lod.clone(),
         cameras: &cameras,
         size: cfg.size,

@@ -22,6 +22,8 @@ mod material_drag;
 mod material_rules;
 #[path = "real_store.rs"]
 mod real_store;
+#[path = "relief_live_reload.rs"]
+mod relief_live_reload;
 #[path = "residency_headroom.rs"]
 mod residency_headroom;
 #[path = "river_flight.rs"]

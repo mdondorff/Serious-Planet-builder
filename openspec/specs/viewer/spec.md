@@ -603,7 +603,7 @@ Source: owner (M6 step U3, 2026-10-19), VIEW-003, VIEW-010, VIEW-011, VIEW-017, 
 
 #### Scenario: Region boxes start the mode
 - **WHEN** the editor starts with `--regions F`, or with `--world W` and a `regions.toml` beside it, outside a smoke run
-- **THEN** the mode is on at the first frame: the Sites tab and the boxes show without Tab
+- **THEN** the mode is on at the first frame: the editor panel (`World → Regions`) and the boxes show without Tab
 
 #### Scenario: The mode on and off
 - **WHEN** keys and presses come while the mode is off, the mode is turned on, a stamp is placed, its move handle is held and dragged, and the mode is turned off
@@ -1534,8 +1534,8 @@ Source: companion backlog 1A (2026-11-22), ADR 0091, CON-05, CON-11, CON-14, CON
 
 ### Requirement: VIEW-077 The editor places, resizes and deletes region boxes and reopens a baked one
 `planet editor` SHALL edit a regions file's boxes (WDEF-019): `--regions FILE`, else the `regions.toml` beside `--world F`.
-The Sites tab SHALL list each box with its derived state.
-Place and Move SHALL put a box of 2 to 4 L tiles a side where a click hits the ground, snapped to whole tiles and clamped into the allowed tiles; Resize and Delete SHALL change it.
+The World tab's Regions view SHALL list each box with its derived state.
+Place and Move SHALL put a 2 to 4 L-tile box where a click hits the ground, snapped to whole tiles and clamped into the allowed tiles; Resize and Delete SHALL change it.
 Every box put SHALL pass `check_box`; a refused one leaves the file unchanged.
 The file SHALL be rewritten after each change, outside `WorldDefinition`.
 The window SHALL draw the boxes by state, the placement box and the face-edge margin on the ground.
@@ -1543,7 +1543,7 @@ Open on a `ready` box SHALL copy the open line (VIEW-079) to the clipboard.
 
 Verify: A
 Status: active
-Source: owner 2026-11-28 (S-Region-Authoring E2), WDEF-019, BUILD-078, VIEW-052, VIEW-069, VIEW-075
+Source: owner 2026-11-28 (S-Region-Authoring E2), ag2 companion `wa-o3-relief-ui` (2026-12-23: consolidated single `World -> Regions` home per `docs/epics/world-authoring.md` O3), WDEF-019, BUILD-078, VIEW-052, VIEW-069, VIEW-075
 
 #### Scenario: Placing at a face edge
 - **WHEN** a 2x2 box is placed with the cursor on the first tile of a face
