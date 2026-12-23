@@ -180,6 +180,18 @@ pub fn apply_surface_material_preserving_items(
     Ok(updated)
 }
 
+/// Returns a clone of `current` with `body`'s [`ReliefTable`] replaced by `table`, preserving every
+/// authored item, region, node, chunk stage, and surface-material table while asserting neither `base_hash`
+/// nor `hash` changes (`WDEF-023`, O3 live relief reload).
+pub fn apply_relief_preserving_items(current: &WorldDefinition, table: ReliefTable, body: BodyId) -> Result<WorldDefinition, String> {
+    let mut updated = current.clone();
+    updated.set_relief(body, table);
+    if updated.base_hash() != current.base_hash() || updated.hash() != current.hash() {
+        return Err("internal error: relief swap unexpectedly mutated world definition hash".to_string());
+    }
+    Ok(updated)
+}
+
 fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -270,6 +282,36 @@ mod tests {
         let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
         let now = f.metadata().unwrap().modified().unwrap();
         f.set_modified(now + std::time::Duration::from_secs(secs)).unwrap();
+    }
+
+    // spec: WDEF-023
+    #[test]
+    fn apply_relief_preserving_items_updates_relief_only_and_keeps_hashes_and_items() {
+        let mut def = base_world_def();
+        let spec = ItemSpec {
+            id: 1,
+            layer: "terrain".into(),
+            priority: 0,
+            dir: Vec3::new(1.0, 0.0, 0.0),
+            content_hash: 0,
+            reach_m: 1_000.0,
+            max_delta_m: 300.0,
+            stamp: None,
+        }
+        .with_stamp(Stamp::new(StampKind::Hill, [200.0, 0.0, 0.0]));
+        def.put_item_spec(BodyId::PLANET, spec).unwrap();
+        let hash_before = def.hash();
+        let base_before = def.base_hash();
+        let sm_before = def.surface_material(BodyId::PLANET).into_owned();
+
+        let table = sample_relief_table(32.0);
+        let updated = apply_relief_preserving_items(&def, table.clone(), BodyId::PLANET).expect("apply relief");
+        assert_eq!(updated.base_hash(), base_before);
+        assert_eq!(updated.hash(), hash_before);
+        assert_eq!(updated.item_ids(BodyId::PLANET).len(), 1);
+        assert_eq!(updated.surface_material(BodyId::PLANET).as_ref(), &sm_before);
+        assert_eq!(updated.relief(BodyId::PLANET), Some(&table));
+        assert_ne!(updated.relief_canonical_bytes(BodyId::PLANET), def.relief_canonical_bytes(BodyId::PLANET));
     }
 
     fn base_world_def() -> WorldDefinition {

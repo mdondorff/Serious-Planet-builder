@@ -10,7 +10,7 @@
 use std::fmt::Write as _;
 
 use planet_world_def::region::SURFACE_TYPES;
-use planet_world_def::relief::{driver_names, ReliefTable, Trapezoid, NODE_DRIVERS, POINT_DRIVERS};
+use planet_world_def::relief::{driver_names, Basis, Method, NoiseTerms, ReliefTable, StampTerms, Trapezoid, NODE_DRIVERS, POINT_DRIVERS};
 use planet_world_def::surface_material::{Entry, Response, SurfaceMaterialTable, SurfaceTypeRule, BREAKUP_CHANNEL, DRIVER_CHANNELS};
 use planet_world_def::BodyId;
 
@@ -794,6 +794,34 @@ impl MaterialCurveStudio {
     }
 }
 
+/// Returns the shipped Earth preset [`ReliefTable`] (`GEN-238`, `WDEF-023`).
+pub fn earth_relief_table() -> ReliefTable {
+    ReliefTable::earth()
+}
+
+/// Default validated [`NoiseTerms`] used when switching a relief recipe to `Method::Noise`.
+pub fn default_noise_terms() -> NoiseTerms {
+    NoiseTerms {
+        basis: Basis::Perlin,
+        wavelength_m: 48.0,
+        min_wavelength_m: 1.5,
+        lacunarity: 2.0,
+        gain: 0.55,
+        damping: 0.0,
+        warp_m: 15.0,
+        warp_wavelength_m: 120.0,
+        gully_m: 0.0,
+        gully_wavelength_m: 56.0,
+        gully_octaves: 1,
+        gully_slope_deg: [6.0, 25.0],
+    }
+}
+
+/// Default validated [`StampTerms`] used when switching a relief recipe to `Method::Stamps`.
+pub fn default_stamp_terms() -> StampTerms {
+    StampTerms { stamp: "rock".to_string(), cell_m: 112.0, texel_m: 2.0 }
+}
+
 /// Returns a validated sample [`ReliefTable`] (`WDEF-023`) with three noise recipes (`alpine_rock`,
 /// `foothills`, and `meadow` fallback) so authors can explore relief curves even on worlds that
 /// do not yet define `[relief.<body>]`.
@@ -873,6 +901,77 @@ gully_slope_deg = [8.0, 30.0]
     let doc: toml::Table = SAMPLE_TOML.parse().expect("sample relief table TOML parses");
     let body_val = &doc["relief"]["0"];
     ReliefTable::from_value("0", body_val).expect("sample relief table validates under WDEF-023")
+}
+
+fn validate_noise_terms(t: &NoiseTerms) -> Result<(), String> {
+    if !t.wavelength_m.is_finite() || t.wavelength_m <= 0.0 {
+        return Err(format!("wavelength_m must be finite and > 0, got {}", t.wavelength_m));
+    }
+    if !t.min_wavelength_m.is_finite() || t.min_wavelength_m <= 0.0 || t.min_wavelength_m > t.wavelength_m {
+        return Err(format!("min_wavelength_m must be in (0, wavelength_m], got {}", t.min_wavelength_m));
+    }
+    if !t.lacunarity.is_finite() || t.lacunarity <= 1.0 {
+        return Err(format!("lacunarity must be finite and > 1, got {}", t.lacunarity));
+    }
+    if !t.gain.is_finite() || t.gain <= 0.0 {
+        return Err(format!("gain must be finite and > 0, got {}", t.gain));
+    }
+    if !t.damping.is_finite() || t.damping < 0.0 {
+        return Err(format!("damping must be finite and >= 0, got {}", t.damping));
+    }
+    if !t.warp_m.is_finite() || t.warp_m < 0.0 {
+        return Err(format!("warp_m must be finite and >= 0, got {}", t.warp_m));
+    }
+    if !t.warp_wavelength_m.is_finite() || t.warp_wavelength_m <= 0.0 {
+        return Err(format!("warp_wavelength_m must be finite and > 0, got {}", t.warp_wavelength_m));
+    }
+    if !t.gully_m.is_finite() || t.gully_m < 0.0 {
+        return Err(format!("gully_m must be finite and >= 0, got {}", t.gully_m));
+    }
+    if !t.gully_wavelength_m.is_finite() || t.gully_wavelength_m <= 0.0 {
+        return Err(format!("gully_wavelength_m must be finite and > 0, got {}", t.gully_wavelength_m));
+    }
+    if !(1..=4).contains(&t.gully_octaves) {
+        return Err(format!("gully_octaves must be in 1..=4, got {}", t.gully_octaves));
+    }
+    if !t.gully_slope_deg[0].is_finite()
+        || !t.gully_slope_deg[1].is_finite()
+        || t.gully_slope_deg[0] <= 0.0
+        || t.gully_slope_deg[1] <= t.gully_slope_deg[0]
+    {
+        return Err(format!("gully_slope_deg must satisfy 0 < a < b, got {:?}", t.gully_slope_deg));
+    }
+    Ok(())
+}
+
+fn clean_noise_terms(t: NoiseTerms) -> NoiseTerms {
+    NoiseTerms {
+        basis: t.basis,
+        wavelength_m: clean_zero(t.wavelength_m),
+        min_wavelength_m: clean_zero(t.min_wavelength_m),
+        lacunarity: clean_zero(t.lacunarity),
+        gain: clean_zero(t.gain),
+        damping: clean_zero(t.damping),
+        warp_m: clean_zero(t.warp_m),
+        warp_wavelength_m: clean_zero(t.warp_wavelength_m),
+        gully_m: clean_zero(t.gully_m),
+        gully_wavelength_m: clean_zero(t.gully_wavelength_m),
+        gully_octaves: t.gully_octaves,
+        gully_slope_deg: [clean_zero(t.gully_slope_deg[0]), clean_zero(t.gully_slope_deg[1])],
+    }
+}
+
+fn validate_stamp_terms(t: &StampTerms) -> Result<(), String> {
+    if t.stamp.is_empty() || !t.stamp.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        return Err(format!("stamp id must be non-empty ASCII alphanumeric, - or _, got `{}`", t.stamp));
+    }
+    if !t.cell_m.is_finite() || t.cell_m <= 0.0 {
+        return Err(format!("cell_m must be finite and > 0, got {}", t.cell_m));
+    }
+    if !t.texel_m.is_finite() || t.texel_m <= 0.0 {
+        return Err(format!("texel_m must be finite and > 0, got {}", t.texel_m));
+    }
+    Ok(())
 }
 
 fn validate_relief_trapezoid(label: &str, at: Trapezoid) -> Result<Trapezoid, String> {
@@ -1074,6 +1173,7 @@ impl ReliefCurveStudio {
             .position(|(d, _)| *d == driver_name)
             .ok_or_else(|| format!("recipe `{}` has no `when` trapezoid for `{driver_name}`", recipe.name))?;
         recipe.when.remove(pos);
+        recipe.when_breakup.retain(|(d, _)| *d != driver_name);
         self.commit_candidate(candidate)
     }
 
@@ -1085,6 +1185,9 @@ impl ReliefCurveStudio {
         let recipe =
             candidate.recipes.get_mut(recipe_idx).ok_or_else(|| format!("recipe index {recipe_idx} is out of range (len {len})"))?;
         recipe.response_slope_deg = cleaned;
+        if cleaned.is_none() {
+            recipe.response_slope_breakup = 0.0;
+        }
         self.commit_candidate(candidate)
     }
 
@@ -1096,6 +1199,9 @@ impl ReliefCurveStudio {
         let recipe =
             candidate.recipes.get_mut(recipe_idx).ok_or_else(|| format!("recipe index {recipe_idx} is out of range (len {len})"))?;
         recipe.response_height_over_sea_m = cleaned;
+        if cleaned.is_none() {
+            recipe.response_height_breakup = 0.0;
+        }
         self.commit_candidate(candidate)
     }
 
@@ -1118,6 +1224,77 @@ impl ReliefCurveStudio {
         recipe.amplitude_m = clean_zero(amplitude_m);
         recipe.slope_max_deg = clean_zero(slope_max_deg);
         self.commit_candidate(candidate)
+    }
+
+    /// Sets or clears the `GEN-239` `when_breakup` gain `k >= 0` for `driver_name` on `recipe_idx`.
+    /// Passing `0.0` removes the entry; entries stay in canonical [`driver_names`] order.
+    pub fn set_when_breakup(&mut self, recipe_idx: usize, driver_name: &'static str, gain: f64) -> Result<(), String> {
+        let canonical_name = driver_names().find(|&d| d == driver_name).ok_or_else(|| format!("unknown relief driver `{driver_name}`"))?;
+        if !gain.is_finite() || gain < 0.0 {
+            return Err(format!("when_breakup.{canonical_name} must be finite and >= 0, got {gain}"));
+        }
+        let mut candidate = self.current.clone();
+        let len = candidate.recipes.len();
+        let recipe =
+            candidate.recipes.get_mut(recipe_idx).ok_or_else(|| format!("recipe index {recipe_idx} is out of range (len {len})"))?;
+        let cleaned = clean_zero(gain);
+        if cleaned == 0.0 {
+            recipe.when_breakup.retain(|(d, _)| *d != canonical_name);
+        } else if let Some((_, existing)) = recipe.when_breakup.iter_mut().find(|(d, _)| *d == canonical_name) {
+            *existing = cleaned;
+        } else {
+            recipe.when_breakup.push((canonical_name, cleaned));
+            recipe.when_breakup.sort_by_key(|(d, _)| relief_axis_index(d).unwrap_or(usize::MAX));
+        }
+        self.commit_candidate(candidate)
+    }
+
+    /// Updates `response_slope_breakup` (`>= 0`) and `response_height_breakup` (`>= 0`) on `recipe_idx` (`GEN-239`).
+    pub fn set_response_breakup(&mut self, recipe_idx: usize, slope_breakup: f64, height_breakup: f64) -> Result<(), String> {
+        if !slope_breakup.is_finite() || slope_breakup < 0.0 {
+            return Err(format!("response_slope_breakup must be finite and >= 0, got {slope_breakup}"));
+        }
+        if !height_breakup.is_finite() || height_breakup < 0.0 {
+            return Err(format!("response_height_breakup must be finite and >= 0, got {height_breakup}"));
+        }
+        let mut candidate = self.current.clone();
+        let len = candidate.recipes.len();
+        let recipe =
+            candidate.recipes.get_mut(recipe_idx).ok_or_else(|| format!("recipe index {recipe_idx} is out of range (len {len})"))?;
+        recipe.response_slope_breakup = clean_zero(slope_breakup);
+        recipe.response_height_breakup = clean_zero(height_breakup);
+        self.commit_candidate(candidate)
+    }
+
+    /// Updates all [`NoiseTerms`] fields on a `Method::Noise` recipe (`WDEF-023`).
+    pub fn set_noise_terms(&mut self, recipe_idx: usize, terms: NoiseTerms) -> Result<(), String> {
+        validate_noise_terms(&terms)?;
+        let mut candidate = self.current.clone();
+        let len = candidate.recipes.len();
+        let recipe =
+            candidate.recipes.get_mut(recipe_idx).ok_or_else(|| format!("recipe index {recipe_idx} is out of range (len {len})"))?;
+        recipe.method = Method::Noise(clean_noise_terms(terms));
+        self.commit_candidate(candidate)
+    }
+
+    /// Updates all [`StampTerms`] fields on a `Method::Stamps` recipe (`WDEF-023`).
+    pub fn set_stamp_terms(&mut self, recipe_idx: usize, terms: StampTerms) -> Result<(), String> {
+        validate_stamp_terms(&terms)?;
+        let mut candidate = self.current.clone();
+        let len = candidate.recipes.len();
+        let recipe =
+            candidate.recipes.get_mut(recipe_idx).ok_or_else(|| format!("recipe index {recipe_idx} is out of range (len {len})"))?;
+        recipe.method =
+            Method::Stamps(StampTerms { stamp: terms.stamp, cell_m: clean_zero(terms.cell_m), texel_m: clean_zero(terms.texel_m) });
+        self.commit_candidate(candidate)
+    }
+
+    /// Switches a recipe's [`Method`] (`Noise` or `Stamps`) with validated terms (`WDEF-023`).
+    pub fn set_recipe_method(&mut self, recipe_idx: usize, method: Method) -> Result<(), String> {
+        match method {
+            Method::Noise(terms) => self.set_noise_terms(recipe_idx, terms),
+            Method::Stamps(terms) => self.set_stamp_terms(recipe_idx, terms),
+        }
     }
 
     /// Evaluates a 1D sweep over relief driver `driver_index` across `[range[0], range[1]]`,

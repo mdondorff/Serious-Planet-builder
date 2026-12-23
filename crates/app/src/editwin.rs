@@ -8,7 +8,7 @@ use crate::worldpreview::{PreviewRequest, WorldPreviewWorker, DEFAULT_PREVIEW_HE
 use planet_core::{PlanetFixed, TileId, Vec3};
 use planet_editor::bookmarks::{parse_jump_target, Bookmark, BookmarkShelf, CameraReadout, MIN_ALTITUDE_M};
 use planet_editor::commands::{Affected, Editor};
-use planet_editor::curve_studio::{material_axis_spec, sample_relief_table, MaterialCurveStudio, ReliefCurveStudio};
+use planet_editor::curve_studio::{earth_relief_table, material_axis_spec, sample_relief_table, MaterialCurveStudio, ReliefCurveStudio};
 use planet_editor::ids::IdMaker;
 use planet_editor::interaction::{Interaction, PointerView, Pressed};
 use planet_editor::layout::{Layout, Tab};
@@ -262,6 +262,8 @@ pub struct EditRuntime {
     curve_status: String,
     /// Pending live `SurfaceMaterialTable` hot-swap for `window.rs` (zero terrain re-bake).
     live_surface_material_changed: Option<planet_world_def::surface_material::SurfaceMaterialTable>,
+    /// Pending live `ReliefTable` swap for `window.rs` (incremental visible-tile reload, zero erosion re-bake).
+    live_relief_changed: Option<planet_world_def::relief::ReliefTable>,
     /// Pending self-save signal so `WorldWatcher::note_saved()` suppresses a redundant self-reload.
     world_saved: bool,
     /// Interactive World Generator & Seed Explorer draft state (`Tab::World`, never mutates live `WorldDefinition`).
@@ -444,6 +446,7 @@ impl EditRuntime {
             relief_is_sample: false,
             curve_status: String::new(),
             live_surface_material_changed: None,
+            live_relief_changed: None,
             world_saved: false,
             world_explorer,
             world_preview_worker: WorldPreviewWorker::new(),
@@ -827,7 +830,43 @@ impl EditRuntime {
         } else {
             self.relief_curves = None;
         }
+        self.live_relief_changed = None;
         self.relief_is_sample = false;
+        self.rebuild_materials_view();
+        self.rebuild_world_view();
+    }
+
+    /// Queues a validated Relief tab (`WDEF-023`) edit for live `GEN-232` compilation and
+    /// incremental visible-tile reload without mutating `session.editor()` until the terrain
+    /// accepts it (`confirm_live_relief_applied`).
+    fn apply_live_relief_change(&mut self, notice: Option<String>) {
+        if let Some(table) = self.relief_curves.as_ref().map(|r| r.table().clone()) {
+            self.live_relief_changed = Some(table);
+            self.curve_status = notice.unwrap_or_default();
+        }
+        self.rebuild_materials_view();
+    }
+
+    /// Consumes a pending live `ReliefTable` edit once for incremental visible-tile reload.
+    pub fn take_live_relief_table(&mut self) -> Option<planet_world_def::relief::ReliefTable> {
+        self.live_relief_changed.take()
+    }
+
+    /// Commits a live `ReliefTable` edit into `session.editor()` only after
+    /// `WorldTerrain::try_set_relief_definition` has compiled and accepted it (`GEN-232`, `CON-05`).
+    pub fn confirm_live_relief_applied(&mut self, table: planet_world_def::relief::ReliefTable) {
+        let was_synced = self.published == self.session.editor().revision();
+        self.session.editor_mut().set_relief(BodyId::PLANET, table);
+        if was_synced {
+            self.published = self.session.editor().revision();
+        }
+        self.rebuild_world_view();
+    }
+
+    /// Surfaces a `GEN-232` relief-compilation refusal in `Tab::Relief` and the editor status line.
+    pub fn note_relief_refused(&mut self, msg: String) {
+        self.curve_status = msg.clone();
+        self.session.set_status(msg);
         self.rebuild_materials_view();
     }
 
@@ -2028,59 +2067,168 @@ impl EditRuntime {
                     }
                     self.rebuild_materials_view();
                 }
+                Event::CurveReliefLoadEarth => {
+                    self.relief_curves = Some(ReliefCurveStudio::new(earth_relief_table()));
+                    self.relief_is_sample = false;
+                    self.panels.curve_relief_recipe = 0;
+                    self.apply_live_relief_change(Some("loaded Earth [relief.0] defaults (rebuilding visible tiles)".to_string()));
+                }
                 Event::CurveReliefLoadSample => {
                     self.relief_curves = Some(ReliefCurveStudio::new(sample_relief_table()));
                     self.relief_is_sample = true;
                     self.panels.curve_relief_recipe = 0;
-                    self.curve_status = "loaded sample [relief.0] table".to_string();
-                    self.rebuild_materials_view();
+                    self.apply_live_relief_change(Some("loaded sample [relief.0] table (rebuilding visible tiles)".to_string()));
                 }
-                Event::CurveReliefSetBlendPower(power) => {
-                    match self.relief_curves.as_mut() {
-                        Some(studio) => match studio.set_blend_power(power) {
-                            Ok(()) => self.curve_status.clear(),
-                            Err(msg) => self.curve_status = msg,
-                        },
-                        None => self.curve_status = "no relief table loaded".to_string(),
+                Event::CurveReliefSetBlendPower(power) => match self.relief_curves.as_mut() {
+                    Some(studio) => match studio.set_blend_power(power) {
+                        Ok(()) => self.apply_live_relief_change(None),
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    },
+                    None => {
+                        self.curve_status = "no relief table loaded".to_string();
+                        self.rebuild_materials_view();
                     }
-                    self.rebuild_materials_view();
-                }
-                Event::CurveReliefSetWhen { recipe_idx, driver, at } => {
-                    match self.relief_curves.as_mut() {
-                        Some(studio) => match studio.set_when_trapezoid(recipe_idx, driver, at) {
-                            Ok(()) => self.curve_status.clear(),
-                            Err(msg) => self.curve_status = msg,
-                        },
-                        None => self.curve_status = "no relief table loaded".to_string(),
+                },
+                Event::CurveReliefSetWhen { recipe_idx, driver, at } => match self.relief_curves.as_mut() {
+                    Some(studio) => match studio.set_when_trapezoid(recipe_idx, driver, at) {
+                        Ok(()) => self.apply_live_relief_change(None),
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    },
+                    None => {
+                        self.curve_status = "no relief table loaded".to_string();
+                        self.rebuild_materials_view();
                     }
-                    self.rebuild_materials_view();
-                }
-                Event::CurveReliefRemoveWhen { recipe_idx, driver } => {
-                    match self.relief_curves.as_mut() {
-                        Some(studio) => match studio.remove_when_trapezoid(recipe_idx, &driver) {
-                            Ok(()) => self.curve_status.clear(),
-                            Err(msg) => self.curve_status = msg,
-                        },
-                        None => self.curve_status = "no relief table loaded".to_string(),
+                },
+                Event::CurveReliefRemoveWhen { recipe_idx, driver } => match self.relief_curves.as_mut() {
+                    Some(studio) => match studio.remove_when_trapezoid(recipe_idx, &driver) {
+                        Ok(()) => self.apply_live_relief_change(None),
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    },
+                    None => {
+                        self.curve_status = "no relief table loaded".to_string();
+                        self.rebuild_materials_view();
                     }
-                    self.rebuild_materials_view();
-                }
-                Event::CurveReliefSetParams { recipe_idx, slope_floor, amplitude_m, slope_max_deg } => {
-                    match self.relief_curves.as_mut() {
-                        Some(studio) => match studio.set_recipe_params(recipe_idx, slope_floor, amplitude_m, slope_max_deg) {
-                            Ok(()) => self.curve_status.clear(),
-                            Err(msg) => self.curve_status = msg,
-                        },
-                        None => self.curve_status = "no relief table loaded".to_string(),
+                },
+                Event::CurveReliefSetWhenBreakup { recipe_idx, driver, gain } => match self.relief_curves.as_mut() {
+                    Some(studio) => match studio.set_when_breakup(recipe_idx, driver, gain) {
+                        Ok(()) => self.apply_live_relief_change(None),
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    },
+                    None => {
+                        self.curve_status = "no relief table loaded".to_string();
+                        self.rebuild_materials_view();
                     }
-                    self.rebuild_materials_view();
-                }
+                },
+                Event::CurveReliefSetResponseSlope { recipe_idx, at } => match self.relief_curves.as_mut() {
+                    Some(studio) => match studio.set_response_slope(recipe_idx, at) {
+                        Ok(()) => self.apply_live_relief_change(None),
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    },
+                    None => {
+                        self.curve_status = "no relief table loaded".to_string();
+                        self.rebuild_materials_view();
+                    }
+                },
+                Event::CurveReliefSetResponseHeight { recipe_idx, at } => match self.relief_curves.as_mut() {
+                    Some(studio) => match studio.set_response_height(recipe_idx, at) {
+                        Ok(()) => self.apply_live_relief_change(None),
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    },
+                    None => {
+                        self.curve_status = "no relief table loaded".to_string();
+                        self.rebuild_materials_view();
+                    }
+                },
+                Event::CurveReliefSetResponseBreakup { recipe_idx, slope_breakup, height_breakup } => match self.relief_curves.as_mut() {
+                    Some(studio) => match studio.set_response_breakup(recipe_idx, slope_breakup, height_breakup) {
+                        Ok(()) => self.apply_live_relief_change(None),
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    },
+                    None => {
+                        self.curve_status = "no relief table loaded".to_string();
+                        self.rebuild_materials_view();
+                    }
+                },
+                Event::CurveReliefSetParams { recipe_idx, slope_floor, amplitude_m, slope_max_deg } => match self.relief_curves.as_mut() {
+                    Some(studio) => match studio.set_recipe_params(recipe_idx, slope_floor, amplitude_m, slope_max_deg) {
+                        Ok(()) => self.apply_live_relief_change(None),
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    },
+                    None => {
+                        self.curve_status = "no relief table loaded".to_string();
+                        self.rebuild_materials_view();
+                    }
+                },
+                Event::CurveReliefSetNoiseTerms { recipe_idx, terms } => match self.relief_curves.as_mut() {
+                    Some(studio) => match studio.set_noise_terms(recipe_idx, terms) {
+                        Ok(()) => self.apply_live_relief_change(None),
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    },
+                    None => {
+                        self.curve_status = "no relief table loaded".to_string();
+                        self.rebuild_materials_view();
+                    }
+                },
+                Event::CurveReliefSetStampTerms { recipe_idx, terms } => match self.relief_curves.as_mut() {
+                    Some(studio) => match studio.set_stamp_terms(recipe_idx, terms) {
+                        Ok(()) => self.apply_live_relief_change(None),
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    },
+                    None => {
+                        self.curve_status = "no relief table loaded".to_string();
+                        self.rebuild_materials_view();
+                    }
+                },
+                Event::CurveReliefSetMethod { recipe_idx, method } => match self.relief_curves.as_mut() {
+                    Some(studio) => match studio.set_recipe_method(recipe_idx, method) {
+                        Ok(()) => self.apply_live_relief_change(None),
+                        Err(msg) => {
+                            self.curve_status = msg;
+                            self.rebuild_materials_view();
+                        }
+                    },
+                    None => {
+                        self.curve_status = "no relief table loaded".to_string();
+                        self.rebuild_materials_view();
+                    }
+                },
                 Event::CurveReliefReset => {
                     if let Some(studio) = self.relief_curves.as_mut() {
                         studio.reset();
-                        self.curve_status.clear();
+                        self.apply_live_relief_change(None);
+                    } else {
+                        self.rebuild_materials_view();
                     }
-                    self.rebuild_materials_view();
                 }
                 Event::CurveReliefSaveWorld => {
                     match (self.world_path.clone(), self.relief_curves.as_mut()) {
@@ -2091,8 +2239,7 @@ impl EditRuntime {
                                     studio.sync_external(table);
                                     self.world_saved = true;
                                     self.relief_is_sample = false;
-                                    self.curve_status =
-                                        format!("saved [relief.0] to {} (reopen to apply relief changes to terrain)", path.display());
+                                    self.curve_status = format!("saved [relief.0] to {} (live terrain updated)", path.display());
                                     self.session.set_status(self.curve_status.clone());
                                 }
                                 Err(msg) => self.curve_status = msg,
@@ -4012,15 +4159,25 @@ mod tests {
         assert_eq!(parsed_after_sm.surface_material(BodyId::PLANET).substrates[0].responses[0].at, edited_at);
         assert_eq!(parsed_after_sm.base_hash(), base_hash_before);
 
-        // Load sample relief table, edit blend_power + params + when trapezoid, save atomically to world.toml.
+        // Load sample relief table, edit blend_power + params + when trapezoid + noise/breakup, save atomically.
         e.apply(vec![
             Event::CurveReliefLoadSample,
             Event::CurveReliefSetBlendPower(3),
             Event::CurveReliefSetParams { recipe_idx: 0, slope_floor: 0.25, amplitude_m: 52.0, slope_max_deg: 72.0 },
             Event::CurveReliefSetWhen { recipe_idx: 0, driver: "slope_deg", at: [18.0, 32.0, 90.0, 90.0] },
+            Event::CurveReliefSetWhenBreakup { recipe_idx: 0, driver: "slope_deg", gain: 4.5 },
         ]);
-        assert!(e.take_changed_definition().is_none(), "relief curve edits must not trigger tile rebuilds");
+        assert!(e.take_changed_definition().is_none(), "relief curve edits use live relief slot, not item republish");
         assert!(e.take_live_surface_material_table().is_none());
+        let live_relief = e.take_live_relief_table().expect("live relief table emitted for incremental tile reload");
+        assert!(e.take_live_relief_table().is_none(), "live relief swap consumed once");
+        assert_eq!(live_relief.blend_power, 3);
+        assert_eq!(live_relief.recipes[0].amplitude_m, 52.0);
+        assert_eq!(live_relief.recipes[0].when_breakup, vec![("slope_deg", 4.5)]);
+        assert_eq!(e.session.editor().definition().relief(BodyId::PLANET), None, "editor def stays unmutated until world accepts relief");
+        e.confirm_live_relief_applied(live_relief.clone());
+        assert_eq!(e.session.editor().definition().relief(BodyId::PLANET), Some(&live_relief));
+        assert!(e.take_changed_definition().is_none(), "confirm_live_relief_applied keeps published synced");
         assert!(e.panel_data("").materials.relief_curves_dirty);
         assert!(e.panel_data("").materials.relief_is_sample);
 
@@ -4268,5 +4425,30 @@ mod tests {
         assert!(e.take_jump_pose(&|_| 0.0).is_some(), "FlyToRegion queues jump pose");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // spec: GEN-232, CON-05
+    #[test]
+    fn refused_live_relief_leaves_editor_definition_unchanged() {
+        let mut e = runtime(None);
+        let initial_hash = e.session.editor().definition().hash();
+        assert!(e.session.editor().definition().relief(BodyId::PLANET).is_none());
+
+        e.apply(vec![Event::CurveReliefLoadSample]);
+        let candidate = e.take_live_relief_table().expect("live relief queued");
+        assert_eq!(e.session.editor().definition().hash(), initial_hash, "queuing does not mutate editor def");
+        assert!(e.session.editor().definition().relief(BodyId::PLANET).is_none());
+
+        // Simulate GEN-232 refusal from WorldTerrain::try_set_relief_definition.
+        e.note_relief_refused("relief refused (GEN-232): slope bound exceeded".to_string());
+        assert_eq!(e.session.editor().definition().hash(), initial_hash, "refusal leaves editor def intact");
+        assert!(e.session.editor().definition().relief(BodyId::PLANET).is_none());
+        assert!(e.panel_data("").materials.curve_status.contains("GEN-232"));
+        assert!(e.take_changed_definition().is_none());
+
+        // Only after WorldTerrain accepts does confirm_live_relief_applied commit it.
+        e.confirm_live_relief_applied(candidate.clone());
+        assert_eq!(e.session.editor().definition().relief(BodyId::PLANET), Some(&candidate));
+        assert!(e.take_changed_definition().is_none());
     }
 }
