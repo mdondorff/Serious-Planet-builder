@@ -22,5 +22,5 @@ Model: clump masks (own, group, complement x own), factor `c = 1 - g + g m/phi`;
 - Cost: a production grass cell builds in 76-88 ms on 3 tiers on a flank (#2144 body; spike, synthetic: 159.8 ms; X2: 75 ms); budgets stay open (ADR 0147 Consequences).
 
 ## What stays
-- Main: ADR 0147 terms in `place(cell)` and the Earth kind table (#2144); the default Earth world holds that table (fix 2026-12-23).
+- Main: ADR 0147 terms in `place(cell)` and the Earth kind table (#2144); the default Earth world holds that table (#2149).
 - The branch and package stay as reference.

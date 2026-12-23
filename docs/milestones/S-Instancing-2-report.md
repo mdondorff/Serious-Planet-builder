@@ -34,7 +34,7 @@ Perf window: none requested; P1 carried again.
 - Relay outcomes, not progress: the lead passed on every lane turn note (owner, 2026-12-23); lanes report a merge, a failure or a decision.
 - A review's reviewer figures are estimates until measured: the challenge's 82 %, 15 % and 22 % border figures were not borne out (measured 4.0 %, 9.0 %, 6.0 %).
 - A side-track row names the files it may touch, so it never collides with a parallel companion task.
-- A schema step that moves a preset into world data checks the seed-only default world too: #2144 left it without a kind table, so `--cover on` drew nothing until the re-render showed it (fixed 2026-12-23, `default_world`).
+- A schema step that moves a preset into world data checks the seed-only default world too: #2144 left it without a kind table, so `--cover on` drew nothing until the re-render showed it (fixed 2026-12-23, `default_world`, #2149).
 - Perf-gated cells: P1 carried twice; the next sprint either books a window on day 1 or drops the row.
 ## Next sprint
 none drafted (development pause from 2026-12-24)
