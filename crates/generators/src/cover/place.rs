@@ -17,7 +17,9 @@ use planet_world_def::surface_material::{SurfaceMaterialTable, BREAKUP_CHANNEL};
 use planet_world_def::{BodyId, WorldDefinition};
 
 use super::blue::{TableMap, BLUE_TABLE_HASH, BLUE_TABLE_SIZE};
-use super::kinds::{ring_normaliser, CoverClass, CoverKind, CoverKindTable, HigherDensity, MaskSource, RingMoments, ScaleMarks, Tier, F_MAX};
+use super::kinds::{
+    ring_normaliser, CoverClass, CoverKind, CoverKindTable, HigherDensity, MaskSource, RingMoments, ScaleMarks, Tier, F_MAX,
+};
 use super::mask::MaskSet;
 use crate::surface_material::{driver_vector, material_weights, slope_cos_at, trapezoid, MaterialSources};
 
@@ -508,7 +510,8 @@ impl<'a> Ev<'a> {
         let bound_m = [(s0, t0), (s1, t0), (s0, t1), (s1, t1)].iter().map(|&(s, t)| self.chord_m(centre, corner(s, t))).fold(0.0, f64::max);
         let (a, b, c, d) = (corner(s0, t0), corner(s1, t0), corner(s1, t1), corner(s0, t1));
         let planes = [a.cross(b).normalized(), b.cross(c).normalized(), c.cross(d).normalized(), d.cross(a).normalized()];
-        let info = Rc::new(CellInfo { face, s0, s1, t0, t1, centre, area_m2, edge_m: libm::sqrt(area_m2), bound_m, n, capped, spacing_m, planes });
+        let info =
+            Rc::new(CellInfo { face, s0, s1, t0, t1, centre, area_m2, edge_m: libm::sqrt(area_m2), bound_m, n, capped, spacing_m, planes });
         self.infos.borrow_mut().insert((tier, cell.raw()), info.clone());
         info
     }
@@ -614,7 +617,12 @@ impl<'a> Ev<'a> {
                 let es2 = self.p.table.scale_sq_of(k, ring.as_ref()).min(hi * hi);
                 out.push((
                     ht,
-                    HigherDensity { class: ht.class, lambda: uk / (info.spacing_m * info.spacing_m), er: k.footprint_m, er2: k.footprint_m * k.footprint_m * es2 },
+                    HigherDensity {
+                        class: ht.class,
+                        lambda: uk / (info.spacing_m * info.spacing_m),
+                        er: k.footprint_m,
+                        er2: k.footprint_m * k.footprint_m * es2,
+                    },
                 ));
             }
         }
@@ -1042,6 +1050,9 @@ pub fn cover_density(inputs: &dyn CoverInputs, params: CoverParams<'_>, d: Vec3)
 
 /// The directions of `tier`'s stencil in `cell`, in index order (candidate `i` has rank `(i + 0.5) / len`): what `place` tests.
 pub fn candidate_dirs(params: CoverParams<'_>, cell: TileId, tier: Tier) -> Vec<Vec3> {
+    if check_params(params, tier).is_err() {
+        return Vec::new();
+    }
     // The sources are not read by a stencil.
     struct Unread;
     impl CoverInputs for Unread {
@@ -1064,6 +1075,7 @@ pub fn candidate_dirs(params: CoverParams<'_>, cell: TileId, tier: Tier) -> Vec<
 /// The density lattice of `cell` for `tier`: `(LATTICE_INTERVALS + 1)^2` nodes in row order, each the `u_k` of the tier's kinds before the exact gates. Two cells
 /// that share an edge, across a cube face too, hold bit-identical nodes along it (ADR 0145 point 5).
 pub fn density_lattice(inputs: &dyn CoverInputs, params: CoverParams<'_>, cell: TileId, tier: Tier) -> Result<Vec<Vec<f64>>, String> {
+    check_params(params, tier)?;
     Ok(Ev::new(inputs, params).lattice(tier, cell)?.nodes.clone())
 }
 

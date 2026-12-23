@@ -7,7 +7,7 @@ Verify: A
 Status: active
 Source: CON-10, WDEF-021, WDEF-024, S-GroundTex-7 E2, S-Instancing-2 X1 schema step
 Detail:
-- version 6 since the cover kind table of a body (WDEF-024): a body without a table places no cover; the step from 5 writes the Earth cover table into every body of the file without one whose surface material table (explicit, else the Earth preset) names every material the Earth table uses, so a version-5 file keeps the cover it was drawn with; a file of version 5 or older that holds a `cover` table is refused;
+- version 6 since the cover kind table of a body (WDEF-024): a body without a table places no cover; the step from 5 writes the Earth cover table into every body of the file without one whose surface material table (explicit, else the Earth preset) names every material the Earth table uses, so a version-5 file keeps the cover it was drawn with; a file of version 5 or older that holds a `cover` table is refused; a version-3 file (its migrated preset has no `forest`) gets no cover table;
 - version 5 since the Earth preset of version 5 (WDEF-021: shallow-water overlap, sand break-up `k = 150`, `forest` surface-type rule targeting `forest` id 10): the step from 4 writes version 4's preset into every body of the file without a table (while leaving bodies that already carry an explicit table or version 3's migrated table untouched), so an older file means what it meant;
 - version 4 since the Earth preset of version 4 (WDEF-021): the step from 3 writes version 3's preset into every body of the file without a table, so a file means what it meant;
 - version 3 since the surface material table of a body (WDEF-021): a body without a table has the Earth preset, so the migration from version 2 is the identity;
@@ -15,7 +15,7 @@ Detail:
 
 #### Scenario: Old fixture
 - **WHEN** a fixture written by an older schema version is loaded
-- **THEN** it migrates and equals the current-version fixture of the same content (the version 1 fixture through the identity step to version 2, the version 2 fixture through the identity step to version 3, the version 3 fixture through the step that writes version 3's Earth preset to version 4 and keeps it through step 4 to version 5, and the version 4 fixture through the step that writes version 4's Earth preset to version 5; the engine is also tested with a synthetic three-version chain)
+- **THEN** it migrates and equals the current-version fixture of the same content (the version 1 fixture through the identity step to version 2, the version 2 fixture through the identity step to version 3, the version 3 fixture through the step that writes version 3's Earth preset to version 4 and keeps it through step 4 to version 5, the version 4 fixture through the step that writes version 4's Earth preset to version 5, and the version 4 and 5 fixtures through the step that writes the Earth cover table to version 6, which the version 3 fixture does not get because its material table has no `forest`; the engine is also tested with a synthetic three-version chain)
 
 #### Scenario: Unloadable file
 - **WHEN** the version is missing, newer than the build, or has no migration path, or a value cannot be stored exactly

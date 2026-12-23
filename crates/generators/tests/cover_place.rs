@@ -10,8 +10,8 @@ use planet_generators::cover::place::{
     cell_spherical_area_m2, placement_level_for_edge, stencil_uv, tier_level, BORDER_BETA, IMPLEMENTATION_ID, LATTICE_INTERVALS,
 };
 use planet_generators::cover::{
-    candidate_dirs, cover_density, density_lattice, instance_bits, place, thin_keep, CoverClass, CoverInputs,
-    CoverKind, CoverKindTable, CoverParams, PlacedCell, PlacedInstance, Tier,
+    candidate_dirs, cover_density, density_lattice, instance_bits, place, thin_keep, CoverClass, CoverInputs, CoverKind, CoverKindTable,
+    CoverParams, PlacedCell, PlacedInstance, Tier,
 };
 use planet_world_def::surface_material::{channel_index, Response, SurfaceMaterialTable};
 
@@ -75,7 +75,18 @@ pub fn kind(
     compat: BTreeMap<u16, f64>,
     responses: Vec<Response>,
 ) -> CoverKind {
-    CoverKind { id, name: name.into(), class, sub_tier: 0, spacing_m, footprint_m, slope_max_k, compat, responses, dist: Default::default() }
+    CoverKind {
+        id,
+        name: name.into(),
+        class,
+        sub_tier: 0,
+        spacing_m,
+        footprint_m,
+        slope_max_k,
+        compat,
+        responses,
+        dist: Default::default(),
+    }
 }
 
 fn cos_deg(d: f64) -> f64 {
@@ -461,7 +472,8 @@ fn the_density_lattice_is_bit_identical_along_a_shared_edge_inside_a_face_and_ac
     assert_ne!(across.face(), seam.face());
     let lvl6 = |c: TileId| {
         // The tier's level is not 6: the lattice is a function of the cell only, so ask with a table whose tier level is that of the cell.
-        let mut small = CoverKindTable { kinds: t.kinds_of(tr).into_iter().cloned().collect(), rules: BTreeMap::new(), ..Default::default() };
+        let mut small =
+            CoverKindTable { kinds: t.kinds_of(tr).into_iter().cloned().collect(), rules: BTreeMap::new(), ..Default::default() };
         small.kinds.iter_mut().for_each(|k| k.spacing_m = 1.0);
         density_lattice(&w, params(R, &mat, &small), c, tr).unwrap()
     };
@@ -815,7 +827,8 @@ fn no_lower_ranked_instance_stands_in_a_higher_footprint_and_point_evaluation_eq
     let mut checked = 0;
     for (cell, built) in grass_cells.iter().zip(&grass) {
         let dirs = candidate_dirs(p, cell.to_owned(), tg);
-        let kept: std::collections::HashSet<[u64; 3]> = built.instances.iter().map(|i| [i.dir.x.to_bits(), i.dir.y.to_bits(), i.dir.z.to_bits()]).collect();
+        let kept: std::collections::HashSet<[u64; 3]> =
+            built.instances.iter().map(|i| [i.dir.x.to_bits(), i.dir.y.to_bits(), i.dir.z.to_bits()]).collect();
         let edge = libm::sqrt(built.area_m2);
         for (i, d) in dirs.iter().enumerate() {
             let inside = r.iter().chain(s.iter()).any(|h| chord_m(*d, h.dir) < h.footprint_m);
@@ -841,7 +854,12 @@ fn no_lower_ranked_instance_stands_in_a_higher_footprint_and_point_evaluation_eq
         }
     }
     assert!(suppressed_total > 0 && checked > 100, "the oracle has no power: {suppressed_total} suppressed, {checked} checked");
-    eprintln!("class rank: {} rocks, {} shrubs, {} grass kept, {suppressed_total} candidates suppressed, {checked} checked", r.len(), s.len(), g.len());
+    eprintln!(
+        "class rank: {} rocks, {} shrubs, {} grass kept, {suppressed_total} candidates suppressed, {checked} checked",
+        r.len(),
+        s.len(),
+        g.len()
+    );
 }
 
 // ---- the cost

@@ -194,7 +194,7 @@ fn eliminate(pts: &[(f64, f64)], alive: &mut Vec<usize>, target: usize, first: b
 /// Generates the rank-ordered toroidal blue-noise table: `BLUE_TABLE_SIZE` points in `[0, 1)^2`; every prefix is a blue-noise
 /// set. 4x random points (integer hash), weighted sample elimination to the size, then progressive halvings (each stage's
 /// eliminated points take the upper ranks in reverse elimination order). Offline only: its quantised output is committed as
-/// [`BLUE_TABLE_BYTES`] (regenerate with the ignored test `p2_blue_table_regenerates`).
+/// [`BLUE_TABLE_BYTES`] (regenerate with the ignored test `blue_table_regenerates`).
 pub fn generate_blue_table() -> Vec<(f64, f64)> {
     {
         let n0 = 4 * BLUE_TABLE_SIZE;

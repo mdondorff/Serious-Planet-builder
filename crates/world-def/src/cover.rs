@@ -27,6 +27,9 @@ pub const PHI_MAX: f64 = 0.9;
 pub const PHI_MIN_EFFECTIVE: f64 = 0.05;
 /// The largest probability that the blob count cap truncates a cell's Poisson draw (the cap's mean-bias bound).
 pub const CAP_TAIL_MAX: f64 = 1e-9;
+/// The smallest and largest mask scale `L` in metres.
+pub const MIN_MASK_SCALE_M: f64 = 0.1;
+pub const MAX_MASK_SCALE_M: f64 = 10_000.0;
 /// The most blob centres one 3D mask cell holds.
 pub const BLOB_COUNT_CAP: u32 = 32;
 
@@ -174,6 +177,9 @@ impl MaskParams {
         for n in 1..=BLOB_COUNT_CAP {
             p *= mu / f64::from(n);
             cdf += p;
+        }
+        if cdf.is_nan() {
+            return f64::NAN;
         }
         (1.0 - cdf).max(0.0)
     }
@@ -469,7 +475,8 @@ impl CoverKindTable {
 
     /// Whether every kind of `tier` is neutral (no mask gain, no affinity) and no higher tier suppresses it: ADR 0145's placement, bit for bit.
     pub fn is_neutral_tier(&self, tier: Tier) -> bool {
-        !self.is_suppressed(tier) && self.kinds_of(tier).iter().all(|k| (k.dist.g == 0.0 || matches!(k.dist.mask, MaskSource::None)) && k.dist.affinity.is_none())
+        !self.is_suppressed(tier)
+            && self.kinds_of(tier).iter().all(|k| (k.dist.g == 0.0 || matches!(k.dist.mask, MaskSource::None)) && k.dist.affinity.is_none())
     }
 
     /// The first fault of the table, if any; `materials` also checks that every compatibility names a material of it.
@@ -553,8 +560,16 @@ impl CoverKindTable {
     /// The distribution faults of ADR 0147 that do not depend on the body's radius: fields, masks, salts, targets, footprints and the summed footprint share.
     fn distribution_refusal(&self, fin: impl Fn(f64) -> bool) -> Option<String> {
         let mask_ok = |p: &MaskParams| -> Option<String> {
-            if !(fin(p.phi) && p.phi > 0.0 && p.phi <= PHI_MAX) || !(fin(p.scale_m) && p.scale_m > 0.0) {
-                return Some(format!("mask {p:?}: phi outside (0, {PHI_MAX}] or scale not positive and finite"));
+            if !(fin(p.phi) && p.phi > 0.0 && p.phi <= PHI_MAX)
+                || !(fin(p.scale_m) && (MIN_MASK_SCALE_M..=MAX_MASK_SCALE_M).contains(&p.scale_m))
+            {
+                return Some(format!("mask {p:?}: phi outside (0, {PHI_MAX}] or scale outside [{MIN_MASK_SCALE_M}, {MAX_MASK_SCALE_M}] m"));
+            }
+            if p.salt > i64::MAX as u64 {
+                return Some(format!("mask {p:?}: the salt is above {} (a file holds signed 64-bit integers)", i64::MAX));
+            }
+            if !(p.lambda().is_finite() && p.mu().is_finite()) {
+                return Some(format!("mask {p:?}: the blob density is not finite"));
             }
             let t = p.cap_tail();
             if !(t <= CAP_TAIL_MAX) {
@@ -598,11 +613,22 @@ impl CoverKindTable {
                 return Some(at(format!("scale marks {sc:?} are not finite with 0 < lo <= 1 <= hi")));
             }
             if k.footprint_m * sc.hi > MAX_FOOTPRINT_M {
-                return Some(at(format!("the footprint reach {} m (footprint_m times the largest scale) is above {MAX_FOOTPRINT_M} m", k.footprint_m * sc.hi)));
+                return Some(at(format!(
+                    "the footprint reach {} m (footprint_m times the largest scale) is above {MAX_FOOTPRINT_M} m",
+                    k.footprint_m * sc.hi
+                )));
             }
             if let Some(a) = d.affinity {
+                if a.width_m > MAX_FOOTPRINT_M {
+                    return Some(at(format!(
+                        "the affinity width {} m is above {MAX_FOOTPRINT_M} m (it bounds the point evaluation's reach)",
+                        a.width_m
+                    )));
+                }
                 if !(fin(a.alpha) && a.alpha >= 0.0 && fin(a.width_m) && a.width_m >= 0.0) || a.targets == 0 || a.targets & !7 != 0 {
-                    return Some(at(format!("the affinity {a:?} needs a finite alpha and width of at least 0 and a non-empty set of classes")));
+                    return Some(at(format!(
+                        "the affinity {a:?} needs a finite alpha and width of at least 0 and a non-empty set of classes"
+                    )));
                 }
                 for t in CoverClass::ALL {
                     if a.targets & t.bit() != 0 && t.rank() >= k.class.rank() {
@@ -715,12 +741,35 @@ impl CoverKindTable {
         use crate::surface_material::channel_index;
         let ni = f64::NEG_INFINITY;
         let pi = f64::INFINITY;
-        let resp = |channel: &str, at: [f64; 4], breakup: f64| Response { channel: channel_index(channel).expect("a driver channel"), at, breakup };
+        let resp = |channel: &str, at: [f64; 4], breakup: f64| Response {
+            channel: channel_index(channel).expect("a driver channel"),
+            at,
+            breakup,
+        };
         let dry = resp("liquid_depth_m", [ni, ni, 0.0, 0.05], 0.0);
         let cos = |d: f64| libm::cos(d.to_radians());
         let marks = ScaleMarks { k_jitter: 0.25, k_mask: 0.5, k_ring: 0.0, lo: 0.5, hi: 1.6 };
-        let kind = |id: u16, name: &str, class: CoverClass, spacing_m: f64, footprint_m: f64, slope_max_k: f64, compat: &[(u16, f64)], responses: Vec<Response>, dist: KindDist| {
-            CoverKind { id, name: name.into(), class, sub_tier: 0, spacing_m, footprint_m, slope_max_k, compat: compat.iter().copied().collect(), responses, dist }
+        let kind = |id: u16,
+                    name: &str,
+                    class: CoverClass,
+                    spacing_m: f64,
+                    footprint_m: f64,
+                    slope_max_k: f64,
+                    compat: &[(u16, f64)],
+                    responses: Vec<Response>,
+                    dist: KindDist| {
+            CoverKind {
+                id,
+                name: name.into(),
+                class,
+                sub_tier: 0,
+                spacing_m,
+                footprint_m,
+                slope_max_k,
+                compat: compat.iter().copied().collect(),
+                responses,
+                dist,
+            }
         };
         CoverKindTable {
             kinds: vec![
@@ -744,7 +793,12 @@ impl CoverKindTable {
                     42.0,
                     &[(2, 1.0), (1, 0.8), (3, 0.2)],
                     vec![resp("slope_cos", [cos(42.0), cos(38.0), cos(33.0), cos(30.0)], 0.02), dry],
-                    KindDist { g: 0.9, mask: MaskSource::Own(MaskParams { scale_m: 15.0, phi: 0.30, salt: 0x7363 }), affinity: None, scale: marks },
+                    KindDist {
+                        g: 0.9,
+                        mask: MaskSource::Own(MaskParams { scale_m: 15.0, phi: 0.30, salt: 0x7363 }),
+                        affinity: None,
+                        scale: marks,
+                    },
                 ),
                 kind(
                     3,

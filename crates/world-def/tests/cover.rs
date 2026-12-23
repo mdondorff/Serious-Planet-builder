@@ -17,8 +17,16 @@ fn with_earth() -> WorldDefinition {
 fn the_earth_table_round_trips_through_the_file_bit_for_bit_and_a_barren_body_writes_nothing() {
     let d = with_earth();
     let text = to_toml(&d).unwrap();
-    assert!(text.starts_with(&format!("schema_version = {SCHEMA_VERSION}\n")) && text.contains("[cover.0]") && text.contains("[[cover.0.kind]]"), "{text}");
-    assert!(text.contains("name = \"rock_shrub\"") && text.contains("source = \"complement\"") && text.contains("targets = [\"rock\"]"), "{text}");
+    assert!(
+        text.starts_with(&format!("schema_version = {SCHEMA_VERSION}\n"))
+            && text.contains("[cover.0]")
+            && text.contains("[[cover.0.kind]]"),
+        "{text}"
+    );
+    assert!(
+        text.contains("name = \"rock_shrub\"") && text.contains("source = \"complement\"") && text.contains("targets = [\"rock\"]"),
+        "{text}"
+    );
     let back = parse_definition(&text).unwrap();
     assert_eq!(back, d, "the table reads back equal");
     assert_eq!(back.explicit_cover(BodyId::PLANET).unwrap().words(), CoverKindTable::earth().words(), "bit for bit");
@@ -48,7 +56,11 @@ fn the_earth_preset_is_pinned_and_the_table_moves_no_node_and_no_hash() {
 fn a_version_5_file_gets_the_earth_cover_where_its_materials_have_the_names_and_none_where_they_do_not() {
     let v5 = "schema_version = 5\n[world]\nseed = 42\n[body.0]\nradius_m = 6371000.0\n";
     let d = parse_definition(v5).unwrap();
-    assert_eq!(d.explicit_cover(BodyId::PLANET), Some(&CoverKindTable::earth()), "a body without a materials table has the Earth preset's names");
+    assert_eq!(
+        d.explicit_cover(BodyId::PLANET),
+        Some(&CoverKindTable::earth()),
+        "a body without a materials table has the Earth preset's names"
+    );
     // A body whose own materials table lacks `forest` (the cover table names it) gets none.
     let mut materials = planet_world_def::surface_material::SurfaceMaterialTable::earth();
     materials.materials.retain(|(_, n)| n != "forest");
@@ -97,6 +109,9 @@ fn a_table_that_cannot_be_one_is_refused_naming_the_body_the_kind_and_the_fault(
     assert!(e.contains("cover.0") && e.contains("grass_clump"), "{e}");
     assert!(def.explicit_cover(BodyId::PLANET).is_none(), "a refused table changes nothing");
     let mut t = CoverKindTable::earth();
-    t.kinds[1].dist.mask = MaskSource::Own(match t.kinds[1].dist.mask { MaskSource::Own(p) => planet_world_def::cover::MaskParams { salt: 0x7273, ..p }, _ => unreachable!() });
+    t.kinds[1].dist.mask = MaskSource::Own(match t.kinds[1].dist.mask {
+        MaskSource::Own(p) => planet_world_def::cover::MaskParams { salt: 0x7273, ..p },
+        _ => unreachable!(),
+    });
     assert!(def.set_cover(BodyId::PLANET, t).unwrap_err().contains("share a salt"));
 }

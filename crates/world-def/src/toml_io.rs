@@ -318,7 +318,11 @@ pub fn parse_with(text: &str, current: u32, migrations: &[Migration]) -> Result<
         }
     }
     if let Some(value) = covers {
-        let bodies = value.as_table().ok_or(LoadError::WrongType { path: COVER_KEY.into(), expected: "a table of bodies", found: value.type_str() })?;
+        let bodies = value.as_table().ok_or(LoadError::WrongType {
+            path: COVER_KEY.into(),
+            expected: "a table of bodies",
+            found: value.type_str(),
+        })?;
         for (body, v) in bodies {
             let path = format!("{COVER_KEY}.{body}");
             let index: u32 = body
@@ -328,7 +332,8 @@ pub fn parse_with(text: &str, current: u32, migrations: &[Migration]) -> Result<
                 .ok_or(LoadError::BadPath { path: path.clone(), why: "a body index (a whole number without leading zeros)" })?;
             let id = crate::BodyId(index);
             let materials = def.surface_material(id).into_owned();
-            let t = crate::cover::CoverKindTable::from_value(body, v, &materials).map_err(|why| LoadError::Cover { path: path.clone(), why })?;
+            let t = crate::cover::CoverKindTable::from_value(body, v, &materials)
+                .map_err(|why| LoadError::Cover { path: path.clone(), why })?;
             def.set_cover(id, t).map_err(|why| LoadError::Cover { path: path.clone(), why })?;
         }
     }

@@ -4,9 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::cover::{
-    Affinity, CoverClass, CoverKind, CoverKindTable, KindDist, MaskParams, MaskSource, ScaleMarks, MAX_REGION_KIND_SCALE,
-};
+use crate::cover::{Affinity, CoverClass, CoverKind, CoverKindTable, KindDist, MaskParams, MaskSource, ScaleMarks, MAX_REGION_KIND_SCALE};
 use crate::region::SURFACE_TYPES;
 use crate::surface_material::{channel_index, Response, SurfaceMaterialTable, DRIVER_CHANNELS};
 
@@ -41,7 +39,8 @@ impl CoverKindTable {
             let mut compat: Vec<(String, f64)> =
                 k.compat.iter().map(|(m, v)| (materials.name(*m).map_or_else(|| format!("m{m}"), str::to_string), *v)).collect();
             compat.sort_by(|a, b| a.0.cmp(&b.0));
-            let _ = writeln!(out, "compat = {{ {} }}", compat.iter().map(|(n, v)| format!("{n} = {}", f(*v))).collect::<Vec<_>>().join(", "));
+            let _ =
+                writeln!(out, "compat = {{ {} }}", compat.iter().map(|(n, v)| format!("{n} = {}", f(*v))).collect::<Vec<_>>().join(", "));
             let responses: Vec<String> = k
                 .responses
                 .iter()
@@ -69,12 +68,20 @@ impl CoverKindTable {
                     let _ = writeln!(out, "mask = {{ source = \"group\", group = \"{}\" }}", self.groups[*i].0);
                 }
                 MaskSource::ComplementTimesOwn { group, own } => {
-                    let _ = writeln!(out, "mask = {{ source = \"complement\", group = \"{}\", {} }}", self.groups[*group].0, mask_inline(own));
+                    let _ =
+                        writeln!(out, "mask = {{ source = \"complement\", group = \"{}\", {} }}", self.groups[*group].0, mask_inline(own));
                 }
             }
             if let Some(a) = d.affinity {
-                let targets: Vec<String> = CoverClass::ALL.iter().filter(|c| a.targets & c.bit() != 0).map(|c| format!("\"{}\"", c.name())).collect();
-                let _ = writeln!(out, "affinity = {{ alpha = {}, width_m = {}, targets = [{}] }}", f(a.alpha), f(a.width_m), targets.join(", "));
+                let targets: Vec<String> =
+                    CoverClass::ALL.iter().filter(|c| a.targets & c.bit() != 0).map(|c| format!("\"{}\"", c.name())).collect();
+                let _ = writeln!(
+                    out,
+                    "affinity = {{ alpha = {}, width_m = {}, targets = [{}] }}",
+                    f(a.alpha),
+                    f(a.width_m),
+                    targets.join(", ")
+                );
             }
             let s = &d.scale;
             if *s != ScaleMarks::NONE {
@@ -97,7 +104,8 @@ impl CoverKindTable {
                 rule.iter().map(|(id, v)| (self.kind(*id).map_or_else(|| format!("k{id}"), |k| k.name.clone()), *v)).collect();
             scales.sort_by(|a, b| a.0.cmp(&b.0));
             let _ = writeln!(out, "\n[cover.{body}.surface_type.{ty}]");
-            let _ = writeln!(out, "scale = {{ {} }}", scales.iter().map(|(n, v)| format!("{n} = {}", f(*v))).collect::<Vec<_>>().join(", "));
+            let _ =
+                writeln!(out, "scale = {{ {} }}", scales.iter().map(|(n, v)| format!("{n} = {}", f(*v))).collect::<Vec<_>>().join(", "));
         }
         out
     }
@@ -121,7 +129,9 @@ impl CoverKindTable {
         let tables = |key: &str| -> Result<Vec<&toml::Table>, String> {
             match t.get(key) {
                 None => Ok(Vec::new()),
-                Some(toml::Value::Array(a)) => a.iter().map(|v| v.as_table().ok_or_else(|| at(format!("`{key}` holds an entry that is not a table")))).collect(),
+                Some(toml::Value::Array(a)) => {
+                    a.iter().map(|v| v.as_table().ok_or_else(|| at(format!("`{key}` holds an entry that is not a table")))).collect()
+                }
                 Some(_) => Err(at(format!("`{key}` is not an array of tables"))),
             }
         };
@@ -159,7 +169,19 @@ impl CoverKindTable {
             check_keys(
                 k,
                 &[
-                    "id", "name", "class", "sub_tier", "spacing_m", "footprint_m", "slope_max_k", "compat", "response", "g", "mask", "affinity", "scale",
+                    "id",
+                    "name",
+                    "class",
+                    "sub_tier",
+                    "spacing_m",
+                    "footprint_m",
+                    "slope_max_k",
+                    "compat",
+                    "response",
+                    "g",
+                    "mask",
+                    "affinity",
+                    "scale",
                 ],
                 &what,
             )?;
@@ -171,16 +193,21 @@ impl CoverKindTable {
                 .and_then(|v| u16::try_from(v).ok())
                 .ok_or_else(|| at(format!("{what}: `id` is not a whole number in 1 to 65535")))?;
             let cname = k.get("class").and_then(|v| v.as_str()).ok_or_else(|| at(format!("{what}: `class` is not a string")))?;
-            let class = CoverClass::from_name(cname).ok_or_else(|| at(format!("{what}: the class `{cname}` is not rock, shrub or ground_cover")))?;
+            let class = CoverClass::from_name(cname)
+                .ok_or_else(|| at(format!("{what}: the class `{cname}` is not rock, shrub or ground_cover")))?;
             let sub_tier = match k.get("sub_tier") {
                 None => 0,
-                Some(v) => v.as_integer().and_then(|v| u8::try_from(v).ok()).ok_or_else(|| at(format!("{what}: `sub_tier` is not a small whole number")))?,
+                Some(v) => v
+                    .as_integer()
+                    .and_then(|v| u8::try_from(v).ok())
+                    .ok_or_else(|| at(format!("{what}: `sub_tier` is not a small whole number")))?,
             };
             let mut compat = BTreeMap::new();
             if let Some(c) = k.get("compat") {
                 let c = c.as_table().ok_or_else(|| at(format!("{what}: `compat` is not a table")))?;
                 for (m, v) in c {
-                    let mid = materials.id(m).ok_or_else(|| at(format!("{what}: compat names `{m}`, not a surface material of the body")))?;
+                    let mid =
+                        materials.id(m).ok_or_else(|| at(format!("{what}: compat names `{m}`, not a surface material of the body")))?;
                     compat.insert(mid, number(v).ok_or_else(|| at(format!("{what}: compat `{m}` is not a number")))?);
                 }
             }
@@ -190,7 +217,10 @@ impl CoverKindTable {
                 for (j, rv) in list.iter().enumerate() {
                     let rt = rv.as_table().ok_or_else(|| at(format!("{what}, response {j}: not a table")))?;
                     check_keys(rt, &["channel", "at", "breakup"], &format!("{what}, response {j}"))?;
-                    let cname = rt.get("channel").and_then(|v| v.as_str()).ok_or_else(|| at(format!("{what}, response {j}: `channel` is not a string")))?;
+                    let cname = rt
+                        .get("channel")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| at(format!("{what}, response {j}: `channel` is not a string")))?;
                     let channel = channel_index(cname).ok_or_else(|| at(format!("{what}, response {j}: unknown channel `{cname}`")))?;
                     let corners = rt
                         .get("at")
@@ -216,7 +246,8 @@ impl CoverKindTable {
                 None => MaskSource::None,
                 Some(v) => {
                     let m = v.as_table().ok_or_else(|| at(format!("{what}: `mask` is not a table")))?;
-                    let source = m.get("source").and_then(|v| v.as_str()).ok_or_else(|| at(format!("{what}: `mask.source` is not a string")))?;
+                    let source =
+                        m.get("source").and_then(|v| v.as_str()).ok_or_else(|| at(format!("{what}: `mask.source` is not a string")))?;
                     let mw = format!("{what}: mask");
                     match source {
                         "own" => {
@@ -225,12 +256,14 @@ impl CoverKindTable {
                         }
                         "group" => {
                             check_keys(m, &["source", "group"], &mw)?;
-                            let gname = m.get("group").and_then(|v| v.as_str()).ok_or_else(|| at(format!("{mw}: `group` is not a string")))?;
+                            let gname =
+                                m.get("group").and_then(|v| v.as_str()).ok_or_else(|| at(format!("{mw}: `group` is not a string")))?;
                             MaskSource::Group(group_index(gname, &mw)?)
                         }
                         "complement" => {
                             check_keys(m, &["source", "group", "scale_m", "phi", "salt"], &mw)?;
-                            let gname = m.get("group").and_then(|v| v.as_str()).ok_or_else(|| at(format!("{mw}: `group` is not a string")))?;
+                            let gname =
+                                m.get("group").and_then(|v| v.as_str()).ok_or_else(|| at(format!("{mw}: `group` is not a string")))?;
                             MaskSource::ComplementTimesOwn { group: group_index(gname, &mw)?, own: mask_params(m, &mw)? }
                         }
                         other => return Err(at(format!("{mw}: the source `{other}` is not own, group or complement"))),
@@ -285,7 +318,10 @@ impl CoverKindTable {
         if let Some(st) = t.get("surface_type") {
             let st = st.as_table().ok_or_else(|| at("`surface_type` is not a table".into()))?;
             for (ty, rv) in st {
-                let index = SURFACE_TYPES.iter().position(|s| s.name == ty).ok_or_else(|| at(format!("surface type `{ty}` is not in WDEF-012's table")))?;
+                let index = SURFACE_TYPES
+                    .iter()
+                    .position(|s| s.name == ty)
+                    .ok_or_else(|| at(format!("surface type `{ty}` is not in WDEF-012's table")))?;
                 let rt = rv.as_table().ok_or_else(|| at(format!("surface type `{ty}`: not a table")))?;
                 check_keys(rt, &["scale"], &format!("surface type `{ty}`"))?;
                 let mut rule = BTreeMap::new();
@@ -299,7 +335,9 @@ impl CoverKindTable {
                             .ok_or_else(|| at(format!("surface type `{ty}`: a scale of `{kn}`, not a kind of the table")))?;
                         let x = number(x).ok_or_else(|| at(format!("surface type `{ty}`: the scale of `{kn}` is not a number")))?;
                         if !(x.is_finite() && (0.0..=MAX_REGION_KIND_SCALE).contains(&x)) {
-                            return Err(at(format!("surface type `{ty}`: the scale {x} of `{kn}` is outside [0, {MAX_REGION_KIND_SCALE}]")));
+                            return Err(at(format!(
+                                "surface type `{ty}`: the scale {x} of `{kn}` is outside [0, {MAX_REGION_KIND_SCALE}]"
+                            )));
                         }
                         rule.insert(id, x);
                     }

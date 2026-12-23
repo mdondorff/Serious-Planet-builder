@@ -9,6 +9,10 @@
 - The app's cover feed reads the body's table through `WorldTerrain::with_cover_inputs` (the temporary Earth-only table is gone); a body without a table draws nothing.
 - Measurements recorded in TEST-254: the production ensemble per kind with two and three tiers, grass over evenly spaced rocks (open, not loosened), the cost of a cell and of a cold `cover_density` with three tiers.
 
+## Deviations from ADR 0147's spec delta
+- Footprint moments are derived from the constant `footprint_m`; the border factor is a placement constant in the key words; the effective-`phi` floor of 0.05 applies to kinds with `g > 0` only (a neutral kind never reads `phi`).
+- Grass over evenly spaced rocks stays outside the 0.05 bound (1.0736 in production); it is a recorded measurement, the owner's open case in ADR 0147.
+
 ## Out of scope
 - Hot reload of the table (world authoring), the slope-aspect and curvature orientation, parent-offspring clusters, elongated blobs (ADR 0147 point 10), the drawn scale of the marks beyond the footprint (the feed already sizes a mesh by the footprint), a compensated border rule, the look of the result (the owner's look at the maps and flight).
 
