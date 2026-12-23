@@ -299,8 +299,10 @@ pub enum Event {
     WorldSetSite(Option<(f64, f64)>),
     /// Reset all draft world generator fields back to the baseline definition (`Tab::World`).
     WorldReset,
-    /// Force a fresh off-thread global preview render (`Tab::World`).
+    /// Force a fresh off-thread global or zoomed preview render (`Tab::World`).
     WorldRefreshPreview,
+    /// Set the active geographic viewport for the 2D preview in `Tab::World` (`world-authoring` O6).
+    WorldSetViewport(planet_editor::world_explorer::MapViewport),
     /// Atomically save the draft world generator parameters to `world.toml` (`CON-05`, `Tab::World`).
     WorldSave,
     /// Fly camera over the geographic coordinate clicked on the global preview map (`Tab::World`).
@@ -410,6 +412,16 @@ pub struct ReliefSweepKey {
 pub struct ReliefSwatchKey {
     sweep: ReliefSweepKey,
     y_axis: usize,
+}
+
+#[derive(Clone, PartialEq)]
+struct WorldMapTexKey {
+    preview_ticket: u64,
+    draft: planet_editor::world_explorer::WorldDraft,
+    viewport: planet_editor::world_explorer::MapViewport,
+    width: usize,
+    height: usize,
+    layer: planet_editor::world_explorer::WorldMapLayer,
 }
 
 /// The four answers the Curve Studio keeps between frames: a frame with the last frame's table, axes and drivers builds none of them again.
@@ -524,6 +536,10 @@ pub struct PanelState {
     pub world_seed_text: String,
     /// Last `draft.seed` synced into `world_seed_text`.
     world_seed_synced: Option<u64>,
+    /// Cached single-quad texture for the `Tab::World` 2D map preview (global `96×48` or zoomed `128×128`).
+    world_map_tex: Option<(WorldMapTexKey, egui::TextureHandle)>,
+    /// Number of times `world_map_tex` was uploaded (for cache hit / invalidation verification).
+    world_map_tex_uploads: u64,
 }
 
 impl PanelState {
@@ -580,6 +596,8 @@ impl PanelState {
             world_show_regions_on_map: true,
             world_seed_text: String::new(),
             world_seed_synced: None,
+            world_map_tex: None,
+            world_map_tex_uploads: 0,
         }
     }
 
@@ -658,8 +676,10 @@ pub struct MaterialsView {
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldView {
     pub draft: planet_editor::world_explorer::WorldDraft,
+    pub viewport: planet_editor::world_explorer::MapViewport,
     pub dirty: bool,
     pub preview: Option<planet_editor::world_explorer::WorldMapPreview>,
+    pub preview_ticket: u64,
     pub preview_busy: bool,
     pub preview_stale: bool,
     pub world_path: Option<String>,
@@ -683,8 +703,10 @@ impl Default for WorldView {
                 height_field: None,
                 site: None,
             },
+            viewport: planet_editor::world_explorer::MapViewport::GLOBAL,
             dirty: false,
             preview: None,
+            preview_ticket: 0,
             preview_busy: false,
             preview_stale: false,
             world_path: None,
@@ -3681,8 +3703,8 @@ fn region_bake_state_color(state: planet_editor::world_inspector::RegionBakeStat
 fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec<Event>) {
     use planet_editor::polyline::GeoPoint;
     use planet_editor::world_explorer::{
-        equirect_uv_to_geo, geo_to_equirect_uv, WorldMapLayer, MAX_RADIUS_M, MAX_RELIEF_SCALE, MAX_SEA_LEVEL_M, MAX_SEA_MIN_AREA_FRACTION,
-        MIN_RADIUS_M, MIN_RELIEF_SCALE, MIN_SEA_LEVEL_M, MIN_SEA_MIN_AREA_FRACTION, RELIEF_CLASS_NAMES,
+        geo_to_equirect_uv, preview_cli_command, MapViewport, WorldMapLayer, MAX_RADIUS_M, MAX_RELIEF_SCALE, MAX_SEA_LEVEL_M,
+        MAX_SEA_MIN_AREA_FRACTION, MIN_RADIUS_M, MIN_RELIEF_SCALE, MIN_SEA_LEVEL_M, MIN_SEA_MIN_AREA_FRACTION, RELIEF_CLASS_NAMES,
     };
 
     let w = d.world;
@@ -3889,89 +3911,169 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
             }
         });
 
-        let map_w = ui.available_width().clamp(160.0, 268.0);
-        let map_h = (map_w * 0.5).max(80.0);
+        // Region-Zoom toolbar (`world-authoring` O6): Global / + / - / Region / Site / Camera.
+        ui.horizontal_wrapped(|ui| {
+            let is_global = w.viewport.is_global();
+            let glob_btn = ui
+                .add_enabled(!is_global, egui::Button::new("Global").small())
+                .on_hover_text("Reset 2D map to full globe (96×48)");
+            st.marks.push(("world:zoom:global".to_string(), glob_btn.rect));
+            if glob_btn.clicked() {
+                ev.push(Event::WorldSetViewport(MapViewport::GLOBAL));
+            }
+            let zin_btn = ui.small_button("+").on_hover_text("Zoom in 2× around viewport center (128×128)");
+            st.marks.push(("world:zoom:in".to_string(), zin_btn.rect));
+            if zin_btn.clicked() {
+                ev.push(Event::WorldSetViewport(w.viewport.zoom_around(w.viewport.center(), 0.5)));
+            }
+            let zout_btn = ui.add_enabled(!is_global, egui::Button::new("−").small()).on_hover_text("Zoom out 2×");
+            st.marks.push(("world:zoom:out".to_string(), zout_btn.rect));
+            if zout_btn.clicked() {
+                ev.push(Event::WorldSetViewport(w.viewport.zoom_around(w.viewport.center(), 2.0)));
+            }
+            if let Some((lat, lon)) = w.draft.site {
+                let zsite = ui.small_button("Site").on_hover_text("Zoom 12°×12° around [world] site");
+                st.marks.push(("world:zoom:site".to_string(), zsite.rect));
+                if zsite.clicked() {
+                    let vp = MapViewport { lat_min_deg: -6.0, lat_max_deg: 6.0, lon_min_deg: -6.0, lon_span_deg: 12.0 }
+                        .zoom_around(GeoPoint::new(lat, lon), 1.0);
+                    ev.push(Event::WorldSetViewport(vp));
+                }
+            }
+            if let Some(cam) = w.camera_geo {
+                let zcam = ui.small_button("Cam").on_hover_text("Zoom 12°×12° around camera");
+                st.marks.push(("world:zoom:camera".to_string(), zcam.rect));
+                if zcam.clicked() {
+                    let vp = MapViewport { lat_min_deg: -6.0, lat_max_deg: 6.0, lon_min_deg: -6.0, lon_span_deg: 12.0 }
+                        .zoom_around(cam, 1.0);
+                    ev.push(Event::WorldSetViewport(vp));
+                }
+            }
+            if !w.regions_summary.footprints.is_empty() {
+                let active_label = w
+                    .regions_summary
+                    .footprints
+                    .iter()
+                    .find(|fp| fp.viewport == w.viewport)
+                    .map_or("Zoom region…", |fp| fp.name.as_str());
+                let combo = egui::ComboBox::from_id_salt("world-zoom-region").selected_text(active_label).show_ui(ui, |ui| {
+                    if ui.selectable_label(is_global, "Global (whole planet)").clicked() && !is_global {
+                        ev.push(Event::WorldSetViewport(MapViewport::GLOBAL));
+                    }
+                    for fp in &w.regions_summary.footprints {
+                        let sel = fp.viewport == w.viewport;
+                        let r = ui.selectable_label(sel, format!("{} ({})", fp.name, fp.tiles_label));
+                        st.marks.push((format!("world:zoom:region:{}", fp.name), r.rect));
+                        if r.clicked() {
+                            ev.push(Event::WorldSetViewport(fp.viewport));
+                        }
+                    }
+                });
+                st.marks.push(("world:zoom:region_combo".to_string(), combo.response.rect));
+            }
+        });
+
+        let map_w = ui.available_width().clamp(160.0, 720.0);
+        let map_h = if w.viewport.is_global() { (map_w * 0.5).max(80.0) } else { (map_w * 0.85).clamp(140.0, 360.0) };
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(map_w, map_h), egui::Sense::click_and_drag());
         st.marks.push(("world:map".to_string(), rect));
 
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 2.0, egui::Color32::from_rgb(16, 22, 34));
 
+        let mut hover_line: Option<String> = None;
         if let Some(preview) = &w.preview {
-            let rgb = preview.render_layer(st.world_layer);
-            let cw = rect.width() / preview.width as f32;
-            let ch = rect.height() / preview.height as f32;
-            for row in 0..preview.height {
-                let y0 = rect.min.y + row as f32 * ch;
-                let y1 = (y0 + ch + 0.5).min(rect.max.y);
-                let row_start = row * preview.width;
-                for col in 0..preview.width {
-                    let x0 = rect.min.x + col as f32 * cw;
-                    let x1 = (x0 + cw + 0.5).min(rect.max.x);
-                    let [r, g, b] = rgb[row_start + col];
-                    painter.rect_filled(
-                        egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1)),
-                        0.0,
-                        egui::Color32::from_rgb(r, g, b),
-                    );
+            let vp = preview.viewport;
+            // Render the sampled grid as one cached NEAREST texture quad (fast for both 96×48 and 128×128).
+            let tex_key = WorldMapTexKey {
+                preview_ticket: w.preview_ticket,
+                draft: preview.draft.clone(),
+                viewport: vp,
+                width: preview.width,
+                height: preview.height,
+                layer: st.world_layer,
+            };
+            let tex_id = match &mut st.world_map_tex {
+                Some((k, tex)) if *k == tex_key => tex.id(),
+                slot => {
+                    let rgb = preview.render_layer(st.world_layer);
+                    let pixels: Vec<egui::Color32> = rgb.into_iter().map(|[r, g, b]| egui::Color32::from_rgb(r, g, b)).collect();
+                    let image = egui::ColorImage::new([preview.width, preview.height], pixels);
+                    let handle = match slot.take() {
+                        Some((_, mut old)) if old.size() == image.size => {
+                            old.set(image, egui::TextureOptions::NEAREST);
+                            old
+                        }
+                        _ => ui.ctx().load_texture("world:map:tex", image, egui::TextureOptions::NEAREST),
+                    };
+                    let id = handle.id();
+                    *slot = Some((tex_key, handle));
+                    st.world_map_tex_uploads += 1;
+                    id
                 }
+            };
+            painter.image(tex_id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+
+            // Equator and prime meridian hairlines when inside the active viewport.
+            let grid_stroke = egui::Stroke::new(1.0, egui::Color32::from_white_alpha(48));
+            if let Some([_, eq_v]) = vp.geo_to_uv(GeoPoint::new(0.0, vp.center().lon_deg)) {
+                let y = rect.min.y + eq_v as f32 * rect.height();
+                painter.line_segment([egui::pos2(rect.min.x, y), egui::pos2(rect.max.x, y)], grid_stroke);
+            }
+            if let Some([pm_u, _]) = vp.geo_to_uv(GeoPoint::new(vp.center().lat_deg, 0.0)) {
+                let x = rect.min.x + pm_u as f32 * rect.width();
+                painter.line_segment([egui::pos2(x, rect.min.y), egui::pos2(x, rect.max.y)], grid_stroke);
             }
 
-            // Equator and prime meridian hairlines.
-            let grid_stroke = egui::Stroke::new(1.0, egui::Color32::from_white_alpha(48));
-            let mid_y = rect.center().y;
-            let mid_x = rect.center().x;
-            painter.line_segment([egui::pos2(rect.min.x, mid_y), egui::pos2(rect.max.x, mid_y)], grid_stroke);
-            painter.line_segment([egui::pos2(mid_x, rect.min.y), egui::pos2(mid_x, rect.max.y)], grid_stroke);
-
-            // Region box footprints overlay (`1G`), antimeridian-safe and color-coded by bake state.
+            // Region box footprints overlay (`1G`, O6), projected cleanly into `vp`.
             if st.world_show_regions_on_map {
                 for fp in &w.regions_summary.footprints {
                     let col = region_bake_state_color(fp.state);
                     let width = if fp.selected { 2.0 } else { 1.3 };
                     let stroke = egui::Stroke::new(width, col);
-                    for seg in fp.outline_segments_uv() {
+                    for seg in fp.outline_segments_in_viewport(vp) {
                         let pts: Vec<egui::Pos2> = seg
                             .iter()
                             .map(|[u, v]| egui::pos2(rect.min.x + *u as f32 * rect.width(), rect.min.y + *v as f32 * rect.height()))
                             .collect();
                         painter.add(egui::Shape::line(pts, stroke));
                     }
-                    let c = egui::pos2(
-                        rect.min.x + fp.centre_uv[0] as f32 * rect.width(),
-                        rect.min.y + fp.centre_uv[1] as f32 * rect.height(),
-                    );
-                    painter.circle_filled(c, if fp.selected { 2.8 } else { 2.0 }, col);
-                    if fp.selected {
-                        painter.text(
-                            c + egui::vec2(4.0, -4.0),
-                            egui::Align2::LEFT_BOTTOM,
-                            &fp.name,
-                            egui::FontId::proportional(9.5),
-                            col,
-                        );
+                    if let Some([cu, cv]) = vp.geo_to_uv(fp.centre) {
+                        let c = egui::pos2(rect.min.x + cu as f32 * rect.width(), rect.min.y + cv as f32 * rect.height());
+                        painter.circle_filled(c, if fp.selected { 2.8 } else { 2.0 }, col);
+                        if fp.selected || !vp.is_global() {
+                            painter.text(
+                                c + egui::vec2(4.0, -4.0),
+                                egui::Align2::LEFT_BOTTOM,
+                                &fp.name,
+                                egui::FontId::proportional(9.5),
+                                col,
+                            );
+                        }
                     }
                 }
             }
 
             // Descent site marker (amber diamond).
             if let Some((lat, lon)) = w.draft.site {
-                let [u, v] = geo_to_equirect_uv(GeoPoint::new(lat, lon));
-                let cx = rect.min.x + u as f32 * rect.width();
-                let cy = rect.min.y + v as f32 * rect.height();
-                let r = 4.0_f32;
-                let pts = vec![egui::pos2(cx, cy - r), egui::pos2(cx + r, cy), egui::pos2(cx, cy + r), egui::pos2(cx - r, cy)];
-                painter.add(egui::Shape::convex_polygon(pts, AMBER, egui::Stroke::new(1.2, egui::Color32::BLACK)));
+                if let Some([u, v]) = vp.geo_to_uv(GeoPoint::new(lat, lon)) {
+                    let cx = rect.min.x + u as f32 * rect.width();
+                    let cy = rect.min.y + v as f32 * rect.height();
+                    let r = 4.0_f32;
+                    let pts = vec![egui::pos2(cx, cy - r), egui::pos2(cx + r, cy), egui::pos2(cx, cy + r), egui::pos2(cx - r, cy)];
+                    painter.add(egui::Shape::convex_polygon(pts, AMBER, egui::Stroke::new(1.2, egui::Color32::BLACK)));
+                }
             }
 
             // Current camera position marker (cyan dot).
             if let Some(cam) = w.camera_geo {
-                let [u, v] = geo_to_equirect_uv(cam);
-                let pt = egui::pos2(rect.min.x + u as f32 * rect.width(), rect.min.y + v as f32 * rect.height());
-                painter.circle(pt, 3.8, TEAL, egui::Stroke::new(1.2, egui::Color32::BLACK));
+                if let Some([u, v]) = vp.geo_to_uv(cam) {
+                    let pt = egui::pos2(rect.min.x + u as f32 * rect.width(), rect.min.y + v as f32 * rect.height());
+                    painter.circle(pt, 3.8, TEAL, egui::Stroke::new(1.2, egui::Color32::BLACK));
+                }
             }
 
-            // Hover inspection tooltip.
+            // Hover inspection tooltip + inline readout bar.
             if let Some(pos) = resp.hover_pos() {
                 let u = f64::from((pos.x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
                 let v = f64::from((pos.y - rect.min.y) / rect.height()).clamp(0.0, 1.0);
@@ -3979,6 +4081,10 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
                     let cls_name = RELIEF_CLASS_NAMES[(cell.relief_class as usize).min(RELIEF_CLASS_NAMES.len() - 1)];
                     let mat_name = world_material_name(&w.material_names, cell.dominant_material_id);
                     let kind = if cell.is_land { "land" } else { "sea" };
+                    hover_line = Some(format!(
+                        "{:.2}°, {:.2}° · {:.0} m ({kind}) · {:.1} °C · {:.0} mm · {cls_name} · {mat_name}",
+                        geo.lat_deg, geo.lon_deg, cell.elevation_m, cell.temperature_c, cell.precipitation_mm,
+                    ));
                     let mut tip = format!(
                         "{:.2}°, {:.2}°  ({kind})\nElev: {:.0} m  |  Class: {cls_name}\nTemp: {:.1} °C  |  Rain: {:.0} mm/yr\nHardness: {:.2}  |  Uplift: {:.1}\nMaterial: {mat_name}",
                         geo.lat_deg,
@@ -3990,7 +4096,8 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
                         cell.uplift,
                     );
                     if st.world_show_regions_on_map {
-                        if let Some(fp) = w.regions_summary.footprint_near_uv(u, v, 0.035) {
+                        let [gu, gv] = geo_to_equirect_uv(geo);
+                        if let Some(fp) = w.regions_summary.footprint_near_uv(gu, gv, 0.035) {
                             tip.push_str(&format!("\nRegion: {} ({}, {})", fp.name, fp.state.label(), fp.tiles_label));
                         }
                     }
@@ -3998,12 +4105,12 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
                 }
             }
 
-            // Click-to-fly (or Shift+click to set descent site).
+            // Click-to-fly (or Shift+click to set descent site), mapped through the active viewport.
             if resp.clicked() {
                 if let Some(pos) = resp.interact_pointer_pos() {
                     let u = f64::from((pos.x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
                     let v = f64::from((pos.y - rect.min.y) / rect.height()).clamp(0.0, 1.0);
-                    let geo = equirect_uv_to_geo(u, v);
+                    let geo = vp.uv_to_geo(u, v);
                     if ui.input(|i| i.modifiers.shift) {
                         ev.push(Event::WorldSetSite(Some((geo.lat_deg, geo.lon_deg))));
                     } else {
@@ -4022,17 +4129,36 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
         }
 
         painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0, egui::Color32::from_gray(75)), egui::StrokeKind::Inside);
+        if let Some(line) = hover_line {
+            let hr = ui.label(egui::RichText::new(line).small());
+            st.marks.push(("world:map:hover".to_string(), hr.rect));
+        } else if !w.viewport.is_global() {
+            let c = w.viewport.center();
+            let vr = ui.label(
+                egui::RichText::new(format!(
+                    "Zoomed: {:.2}°, {:.2}° · span {:.2}°×{:.2}° (128×128)",
+                    c.lat_deg,
+                    c.lon_deg,
+                    w.viewport.lat_span_deg(),
+                    w.viewport.lon_span_deg
+                ))
+                .small()
+                .weak(),
+            );
+            st.marks.push(("world:map:viewport_info".to_string(), vr.rect));
+        }
         ui.label(egui::RichText::new("Click map to fly · Shift+click to set site").small().weak());
     });
 
-    // 3. Global Summary Stats
+    // 3. Global or Regional Summary Stats
     if let Some(preview) = &w.preview {
         let stats = &preview.stats;
         ui.group(|ui| {
+            let scope = if preview.viewport.is_global() { "Global" } else { "Region" };
             let mean_land = stats.mean_land_elevation_m.map_or_else(|| "—".to_string(), |m| format!("{m:.0} m"));
             let r = ui.label(
                 egui::RichText::new(format!(
-                    "Land {:.1}% · Elev {:.0}..{:.0} m (land avg {mean_land})",
+                    "{scope}: Land {:.1}% · Elev {:.0}..{:.0} m (land avg {mean_land})",
                     stats.land_fraction * 100.0,
                     stats.min_elevation_m,
                     stats.max_elevation_m
@@ -4067,7 +4193,7 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
         });
     }
 
-    // 4. Export / Save Footer
+    // 4. Export / Save Footer + 3D Unbaked Preview Launcher (`VIEW-069`)
     ui.group(|ui| {
         ui.horizontal_wrapped(|ui| {
             let reset_btn = ui.add_enabled(w.dirty, egui::Button::new("Reset"));
@@ -4084,6 +4210,14 @@ fn world_tab(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &mut Vec
             st.marks.push(("world:save".to_string(), save_btn.rect));
             if save_btn.clicked() {
                 ev.push(Event::WorldSave);
+            }
+            let preview_btn =
+                ui.button("Copy 3D preview CLI").on_hover_text("Copy planet editor command to preview this unbaked base in 3D (VIEW-069)");
+            st.marks.push(("world:copy_3d_preview".to_string(), preview_btn.rect));
+            if preview_btn.clicked() {
+                let focus = (!w.viewport.is_global()).then(|| w.viewport.center());
+                let cmd = preview_cli_command(w.world_path.as_deref().map(std::path::Path::new), &w.draft, focus);
+                ui.ctx().copy_text(cmd);
             }
         });
         match &w.world_path {
@@ -4309,6 +4443,14 @@ fn world_inspector_tab(ui: &mut egui::Ui, st: &mut PanelState, w: &WorldView, ev
                             st.marks.push((format!("world:inspector:region_sel:{}", fp.name), sel_r.rect));
                             if sel_r.clicked() {
                                 ev.push(Event::SelectRegion(fp.name.clone()));
+                            }
+                            let zoom_r = ui
+                                .small_button("Zoom 2D")
+                                .on_hover_text("Open Explorer zoomed 128×128 onto this region box (world-authoring O6)");
+                            st.marks.push((format!("world:inspector:region_zoom:{}", fp.name), zoom_r.rect));
+                            if zoom_r.clicked() {
+                                st.world_section = WorldSection::Explorer;
+                                ev.push(Event::WorldSetViewport(fp.viewport));
                             }
                             if let Some(cmd) = &fp.bake_command {
                                 let bake_r = ui.small_button("Copy bake").on_hover_text("Copy single-region bake-region command");
@@ -5079,6 +5221,14 @@ fn regions_section(ui: &mut egui::Ui, st: &mut PanelState, d: &PanelData, ev: &m
                     st.marks.push((format!("region:fly:{}", row.name), fly.rect));
                     if fly.clicked() {
                         ev.push(Event::FlyToRegion(row.name.clone()));
+                    }
+                    if let Some(fp) = d.world.regions_summary.footprints.iter().find(|f| f.name == row.name) {
+                        let zoom = ui.button("Zoom 2D").on_hover_text("Open World Explorer zoomed 128×128 onto this region box");
+                        st.marks.push((format!("world:regions:zoom:{}", row.name), zoom.rect));
+                        if zoom.clicked() {
+                            st.world_section = WorldSection::Explorer;
+                            ev.push(Event::WorldSetViewport(fp.viewport));
+                        }
                     }
                     let mv = ui.button("Move");
                     st.marks.push((format!("region:move:{}", row.name), mv.rect));
@@ -7136,5 +7286,138 @@ mod tests {
         assert!(rig.st.curve_popout);
         let win_rect = rig.st.mark("curves:mat:popout_window").expect("popout Curve Studio window rendered");
         assert!(rig.st.covered.contains(&win_rect));
+    }
+
+    // spec: VIEW-069, CON-14
+    #[test]
+    fn world_tab_region_zoom_controls_single_texture_and_3d_preview_cli() {
+        use std::path::Path;
+
+        use planet_editor::world_explorer::{MapViewport, WorldExplorer, WorldMapPreview, WorldSampleCell};
+        use planet_editor::world_inspector::{RegionBakeState, RegionBoxInput, RegionCommandContext, RegionStatusSummary, WorldDefSummary};
+        use planet_world_def::WorldDefinition;
+
+        let f = fixture();
+        let layout = Layout::default();
+        let def = WorldDefinition::single_planet(6_371_000.0, 14);
+        let explorer = WorldExplorer::from_definition(&def, BodyId::PLANET, Some("worlds/demo/world.toml".into())).unwrap();
+        let draft = explorer.draft().clone();
+        let summary = WorldDefSummary::from_definition(&def, BodyId::PLANET);
+        let boxes = vec![RegionBoxInput {
+            name: "alps".into(),
+            face: 0,
+            tiles_per_edge: 128,
+            i0: 60,
+            j0: 60,
+            i1: 62,
+            j1: 62,
+            state: RegionBakeState::Ready,
+            selected: true,
+        }];
+        let ctx = RegionCommandContext {
+            world: Some(Path::new("worlds/demo/world.toml")),
+            seed: 14,
+            regions_path: Some(Path::new("worlds/demo/regions.toml")),
+            items: None,
+            rivers_override: None,
+        };
+        let regions_summary = RegionStatusSummary::from_boxes(&boxes, 6_371_000.0, &ctx);
+        let alps_vp = regions_summary.footprints[0].viewport;
+
+        let cell = WorldSampleCell {
+            continent: 0.5,
+            elevation_m: 1200.0,
+            is_land: true,
+            temperature_c: 10.0,
+            precipitation_mm: 900.0,
+            relief_class: 3,
+            hardness: 0.7,
+            uplift: 40.0,
+            dominant_material_id: 1,
+            dominant_material_rgb: [120, 120, 120],
+        };
+        let preview = WorldMapPreview::from_cells_in_viewport(draft.clone(), alps_vp, 8, 8, vec![cell; 64]).unwrap();
+
+        let mut h = held(&f, layout.clone());
+        h.world = WorldView {
+            draft,
+            viewport: alps_vp,
+            preview: Some(preview),
+            preview_ticket: 1,
+            world_path: Some("worlds/demo/world.toml".into()),
+            world_toml: explorer.to_toml().unwrap(),
+            summary,
+            regions_summary,
+            ..WorldView::default()
+        };
+        h.regions.has_file = true;
+        h.regions.rows.push(crate::regionedit::RegionRow {
+            name: "alps".into(),
+            face: 0,
+            width: 3,
+            height: 3,
+            tiles: "60..=62 x 60..=62".into(),
+            state: planet_cache::regions_file::RegionState::Ready,
+            selected: true,
+            open_command: None,
+        });
+
+        let mut rig = Rig::new(&layout);
+        rig.settle(&data(&h));
+        rig.click(&data(&h), rig.mark("tab:world"));
+        rig.settle(&data(&h));
+
+        // Cached map texture uploads once across idle settles and invalidates when preview_ticket advances (material Refresh).
+        assert_eq!(rig.st.world_map_tex_uploads, 1, "single upload for unchanged preview");
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.world_map_tex_uploads, 1, "idle frames reuse cached texture");
+        h.world.preview_ticket = 2;
+        rig.settle(&data(&h));
+        assert_eq!(rig.st.world_map_tex_uploads, 2, "advancing preview_ticket re-uploads texture");
+
+        // Zoom controls emit WorldSetViewport events cleanly.
+        assert!(rig.st.mark("world:zoom:region_combo").is_some());
+        assert!(rig.st.mark("world:map:viewport_info").is_some());
+        let zoom_in = rig.click(&data(&h), rig.mark("world:zoom:in"));
+        assert!(matches!(zoom_in.as_slice(), [Event::WorldSetViewport(vp)] if vp.lat_span_deg() < alps_vp.lat_span_deg()));
+        let zoom_glob = rig.click(&data(&h), rig.mark("world:zoom:global"));
+        assert_eq!(zoom_glob, vec![Event::WorldSetViewport(MapViewport::GLOBAL)]);
+
+        // Clicking the center of the zoomed map emits WorldClickMap at the zoomed viewport's center (not 0°, 0°!).
+        let map_center = rig.mark("world:map");
+        let click_ev = rig.click(&data(&h), map_center);
+        let expected_c = alps_vp.center();
+        assert!(
+            matches!(
+                click_ev.as_slice(),
+                [Event::WorldClickMap { lat_deg, lon_deg }]
+                    if (lat_deg - expected_c.lat_deg).abs() < 0.5 && (lon_deg - expected_c.lon_deg).abs() < 0.5
+            ),
+            "expected zoomed click near {expected_c:?}, got {click_ev:?}"
+        );
+
+        // Copy 3D preview CLI copies the unbaked preview command focused on the zoomed viewport center.
+        rig.click(&data(&h), rig.mark("world:copy_3d_preview"));
+        assert!(
+            rig.copied
+                .last()
+                .is_some_and(|s| s.starts_with("cargo run --release -p planet -- editor --world worlds/demo/world.toml --site")),
+            "expected 3D preview CLI, got {:?}",
+            rig.copied
+        );
+
+        // Inspector "Zoom 2D" button switches back to Explorer and emits WorldSetViewport(alps_vp).
+        rig.click(&data(&h), rig.mark("world:section:inspector"));
+        rig.settle(&data(&h));
+        let insp_zoom = rig.click(&data(&h), rig.mark("world:inspector:region_zoom:alps"));
+        assert_eq!(insp_zoom, vec![Event::WorldSetViewport(alps_vp)]);
+        assert_eq!(rig.st.world_section, WorldSection::Explorer);
+
+        // World -> Regions "Zoom 2D" button also switches back to Explorer and emits WorldSetViewport(alps_vp).
+        rig.click(&data(&h), rig.mark("world:section:regions"));
+        rig.settle(&data(&h));
+        let reg_zoom = rig.click(&data(&h), rig.mark("world:regions:zoom:alps"));
+        assert_eq!(reg_zoom, vec![Event::WorldSetViewport(alps_vp)]);
+        assert_eq!(rig.st.world_section, WorldSection::Explorer);
     }
 }

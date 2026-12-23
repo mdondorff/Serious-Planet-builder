@@ -195,6 +195,7 @@ fn region_status_computes_counts_spherical_area_and_cli_commands() {
     assert_eq!(hit.map(|f| f.name.as_str()), Some("alps"));
 }
 
+// spec: VIEW-069, VIEW-077, CON-14
 #[test]
 fn antimeridian_crossing_box_splits_outline_without_cross_map_streak() {
     // Face 1 (-X) centre straddles ±180° longitude on the equirectangular projection.
@@ -225,5 +226,14 @@ fn antimeridian_crossing_box_splits_outline_without_cross_map_streak() {
             let du = (pair[1][0] - pair[0][0]).abs();
             assert!(du <= 0.5, "antimeridian jump not split: {:?} -> {:?}", pair[0], pair[1]);
         }
+    }
+
+    // Zoomed viewport framing an antimeridian box keeps it contiguous in one segment with zero wrap jump!
+    let vp = summary.footprints[0].viewport;
+    assert!(!vp.is_global() && vp.lon_span_deg < 20.0);
+    let zoomed_segs = summary.footprints[0].outline_segments_in_viewport(vp);
+    assert_eq!(zoomed_segs.len(), 1, "antimeridian box stays contiguous inside its own zoomed viewport");
+    for pair in zoomed_segs[0].windows(2) {
+        assert!((pair[1][0] - pair[0][0]).abs() <= 0.5);
     }
 }

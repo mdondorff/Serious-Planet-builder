@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use planet_core::Vec3;
 use planet_editor::polyline::GeoPoint;
 use planet_editor::world_explorer::{
-    equirect_direction, equirect_lat_lon, equirect_uv_to_geo, geo_to_equirect_uv, WorldDraft, WorldExplorer, WorldMapLayer,
-    WorldMapPreview, WorldSampleCell, MAX_PREVIEW_DIM, MAX_RADIUS_M, MAX_RELIEF_SCALE, MAX_SEA_LEVEL_M, MIN_RADIUS_M, MIN_RELIEF_SCALE,
-    MIN_SEA_LEVEL_M, RELIEF_CLASS_COLORS, RELIEF_CLASS_NAMES,
+    equirect_direction, equirect_lat_lon, equirect_uv_to_geo, geo_to_equirect_uv, preview_cli_command, MapViewport, WorldDraft,
+    WorldExplorer, WorldMapLayer, WorldMapPreview, WorldSampleCell, MAX_PREVIEW_DIM, MAX_RADIUS_M, MAX_RELIEF_SCALE, MAX_SEA_LEVEL_M,
+    MIN_RADIUS_M, MIN_RELIEF_SCALE, MIN_SEA_LEVEL_M, RELIEF_CLASS_COLORS, RELIEF_CLASS_NAMES,
 };
 use planet_world_def::relief::{Basis, Method, NoiseTerms, Recipe, ReliefTable};
 use planet_world_def::surface_material::SurfaceMaterialTable;
@@ -370,4 +370,70 @@ fn preview_stats_are_cosine_latitude_weighted_and_render_layer_is_deterministic(
     let mat_img = preview.render_layer(WorldMapLayer::DominantMaterial);
     assert_eq!(mat_img[0], [120, 150, 90]);
     assert_eq!(mat_img[w], [20, 40, 80]);
+}
+
+// spec: VIEW-069, CON-11, CON-14
+#[test]
+fn map_viewport_global_zoom_antimeridian_and_region_box_bounds() {
+    let global = MapViewport::GLOBAL;
+    assert!(global.is_global());
+    assert!(global.validate().is_ok());
+
+    // Global viewport matches equirect_lat_lon and equirect_direction bit-for-bit.
+    for &(col, row) in &[(0, 0), (15, 7), (31, 15)] {
+        assert_eq!(global.cell_lat_lon(col, row, 32, 16), equirect_lat_lon(col, row, 32, 16));
+        assert_eq!(global.cell_direction(col, row, 32, 16), equirect_direction(col, row, 32, 16));
+    }
+
+    // Antimeridian-crossing viewport [170°E .. 170°W] (lon_span = 20°): round-trips uv <-> geo cleanly.
+    let anti = MapViewport { lat_min_deg: -10.0, lat_max_deg: 10.0, lon_min_deg: 170.0, lon_span_deg: 20.0 };
+    assert!(!anti.is_global());
+    assert!(anti.validate().is_ok());
+    let mid = anti.uv_to_geo(0.5, 0.5);
+    assert!((mid.lat_deg - 0.0).abs() < 1e-12 && (mid.lon_deg.abs() - 180.0).abs() < 1e-12, "center on antimeridian: {mid:?}");
+    let east_side = GeoPoint::new(5.0, 175.0);
+    let west_side = GeoPoint::new(-5.0, -175.0);
+    let outside = GeoPoint::new(0.0, 0.0);
+    let uv_e = anti.geo_to_uv(east_side).expect("175E inside antimeridian viewport");
+    let uv_w = anti.geo_to_uv(west_side).expect("175W inside antimeridian viewport");
+    assert!((uv_e[0] - 0.25).abs() < 1e-12 && (uv_e[1] - 0.25).abs() < 1e-12);
+    assert!((uv_w[0] - 0.75).abs() < 1e-12 && (uv_w[1] - 0.75).abs() < 1e-12);
+    assert!(anti.geo_to_uv(outside).is_none());
+
+    // Zoom in around Alps and zoom back out to Global.
+    let alps = GeoPoint::new(46.5, 10.0);
+    let z1 = global.zoom_around(alps, 0.25);
+    assert!(!z1.is_global());
+    assert!((z1.lat_span_deg() - 45.0).abs() < 1e-9);
+    assert!((z1.lon_span_deg - 90.0).abs() < 1e-9);
+    assert!(z1.geo_to_uv(alps).is_some());
+    let z_back = z1.zoom_around(alps, 5.0);
+    assert!(z_back.is_global(), "zooming past 180/360 snaps cleanly to GLOBAL");
+
+    // Region box projection on equatorial face 0 and antimeridian face 1 (-X).
+    let eq_vp = MapViewport::from_region_box(0, 128, 60, 60, 64, 64, 0.25).expect("face 0 region box");
+    assert!(!eq_vp.is_global());
+    assert!(eq_vp.lat_span_deg() < 20.0 && eq_vp.lon_span_deg < 20.0);
+    let anti_vp = MapViewport::from_region_box(1, 128, 62, 62, 65, 65, 0.25).expect("face 1 antimeridian region box");
+    assert!(!anti_vp.is_global());
+    assert!(anti_vp.lon_span_deg < 20.0, "antimeridian box must not blow out to 360 deg: {anti_vp:?}");
+    // Polar face (face 4 = +Z) box straddling the North Pole spans all longitudes and snaps safely to GLOBAL.
+    let pole_vp = MapViewport::from_region_box(4, 128, 62, 62, 65, 65, 0.25).expect("face 4 polar region box");
+    assert!(pole_vp.validate().is_ok());
+    assert!(pole_vp.is_global(), "box straddling the pole snaps cleanly to GLOBAL: {pole_vp:?}");
+    assert!(MapViewport::from_region_box(9, 128, 0, 0, 1, 1, 0.2).is_err());
+
+    // Preview in zoomed viewport reports zoomed cell geo coordinates & CLI command builder.
+    let def = WorldDefinition::single_planet(6_371_000.0, 14);
+    let draft = WorldDraft::from_definition(&def, BodyId::PLANET).unwrap();
+    let preview =
+        WorldMapPreview::from_cells_in_viewport(draft.clone(), anti, 2, 2, vec![sample_cell(500.0, true, 2, 4, [80, 140, 60]); 4])
+            .expect("zoomed preview");
+    assert_eq!(preview.viewport, anti);
+    let (pt, _) = preview.cell_at_uv(0.25, 0.25).unwrap();
+    assert!((pt.lat_deg - 5.0).abs() < 1e-9 && (pt.lon_deg - 175.0).abs() < 1e-9);
+    let cmd_world = preview_cli_command(Some(std::path::Path::new("worlds/demo/world.toml")), &draft, Some(alps));
+    assert_eq!(cmd_world, "cargo run --release -p planet -- editor --world worlds/demo/world.toml --site 46.50000,10.00000");
+    let cmd_seed = preview_cli_command(None, &draft, Some(alps));
+    assert_eq!(cmd_seed, "cargo run --release -p planet -- editor --seed 14 --global-res 1024 --site 46.50000,10.00000");
 }

@@ -13,8 +13,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use planet_core::cube::face_to_direction;
 use planet_core::surface::DEG_TO_RAD;
-use planet_core::Vec3;
+use planet_core::{Face, TangentWarp, Vec3};
 use planet_world_def::toml_io::{parse_definition, to_toml};
 use planet_world_def::{
     body_radius_path, body_relief_scale_path, body_sea_level_path, body_sea_min_area_path, valid_implementation_id, BodyId, GenContext,
@@ -490,6 +491,291 @@ impl WorldMapLayer {
     }
 }
 
+/// Minimum allowed latitude/longitude span in degrees for a zoomed [`MapViewport`].
+pub const MIN_VIEWPORT_SPAN_DEG: f64 = 0.05;
+
+fn wrap_lon_deg(lon: f64) -> f64 {
+    let mut w = (lon + 180.0).rem_euclid(360.0) - 180.0;
+    if w == -180.0 && lon > 0.0 {
+        w = 180.0;
+    }
+    clean_zero(w)
+}
+
+/// Geographic bounding window for a global or region-zoomed 2D preview in `Tab::World` (`world-authoring` O6).
+///
+/// Longitude spans are stored as `[lon_min_deg, lon_min_deg + lon_span_deg]` with `lon_span_deg in (0, 360]`,
+/// so viewports crossing the ±180° antimeridian render seamlessly without splitting (`CON-11`, `CON-14`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MapViewport {
+    pub lat_min_deg: f64,
+    pub lat_max_deg: f64,
+    pub lon_min_deg: f64,
+    pub lon_span_deg: f64,
+}
+
+impl Default for MapViewport {
+    fn default() -> Self {
+        Self::GLOBAL
+    }
+}
+
+impl MapViewport {
+    /// Whole-planet equirectangular viewport (`[-90°, +90°] × [-180°, +180°]`).
+    pub const GLOBAL: MapViewport = MapViewport { lat_min_deg: -90.0, lat_max_deg: 90.0, lon_min_deg: -180.0, lon_span_deg: 360.0 };
+
+    /// Returns true when this viewport covers the entire globe.
+    pub fn is_global(&self) -> bool {
+        (self.lat_min_deg - (-90.0)).abs() < 1e-9
+            && (self.lat_max_deg - 90.0).abs() < 1e-9
+            && (self.lon_span_deg - 360.0).abs() < 1e-9
+            && (self.lon_min_deg - (-180.0)).abs() < 1e-9
+    }
+
+    /// Latitude span in degrees (`lat_max_deg - lat_min_deg`).
+    pub fn lat_span_deg(&self) -> f64 {
+        (self.lat_max_deg - self.lat_min_deg).max(0.0)
+    }
+
+    /// Validates that latitude/longitude bounds are finite and within allowed ranges.
+    pub fn validate(&self) -> Result<(), String> {
+        if !(self.lat_min_deg.is_finite() && self.lat_max_deg.is_finite() && self.lon_min_deg.is_finite() && self.lon_span_deg.is_finite())
+        {
+            return Err("viewport bounds must be finite".to_string());
+        }
+        if self.lat_min_deg < -90.0 - 1e-9 || self.lat_max_deg > 90.0 + 1e-9 {
+            return Err(format!("viewport latitude [{}, {}] outside [-90, 90]", self.lat_min_deg, self.lat_max_deg));
+        }
+        if self.lat_max_deg - self.lat_min_deg < MIN_VIEWPORT_SPAN_DEG - 1e-12 {
+            return Err(format!(
+                "viewport latitude span {} deg is below minimum {MIN_VIEWPORT_SPAN_DEG} deg",
+                self.lat_max_deg - self.lat_min_deg
+            ));
+        }
+        if self.lon_span_deg < MIN_VIEWPORT_SPAN_DEG - 1e-12 || self.lon_span_deg > 360.0 + 1e-9 {
+            return Err(format!("viewport longitude span {} deg outside [{MIN_VIEWPORT_SPAN_DEG}, 360]", self.lon_span_deg));
+        }
+        Ok(())
+    }
+
+    /// Canonical center coordinate of this viewport.
+    pub fn center(&self) -> GeoPoint {
+        let lat = ((self.lat_min_deg + self.lat_max_deg) * 0.5).clamp(-90.0, 90.0);
+        let lon = wrap_lon_deg(self.lon_min_deg + self.lon_span_deg * 0.5);
+        GeoPoint::new(lat, lon).canonical()
+    }
+
+    /// Returns `(lat_deg, lon_deg)` at the center of cell `(col, row)` in a `width × height` grid
+    /// spanning this viewport (north at `row = 0`, west at `col = 0`). Matches [`equirect_lat_lon`]
+    /// bit-for-bit when `*self == MapViewport::GLOBAL`.
+    pub fn cell_lat_lon(&self, col: usize, row: usize, width: usize, height: usize) -> (f64, f64) {
+        if self.is_global() {
+            return equirect_lat_lon(col, row, width, height);
+        }
+        if width == 0 || height == 0 {
+            return (0.0, 0.0);
+        }
+        let u = (col as f64 + 0.5) / width as f64;
+        let v = (row as f64 + 0.5) / height as f64;
+        let lat_deg = (self.lat_max_deg - v * self.lat_span_deg()).clamp(-90.0, 90.0);
+        let lon_deg = wrap_lon_deg(self.lon_min_deg + u * self.lon_span_deg);
+        (clean_zero(lat_deg), clean_zero(lon_deg))
+    }
+
+    /// Unit sphere direction for cell `(col, row)` in a `width × height` grid spanning this viewport (`CON-14`).
+    pub fn cell_direction(&self, col: usize, row: usize, width: usize, height: usize) -> Vec3 {
+        let (lat_deg, lon_deg) = self.cell_lat_lon(col, row, width, height);
+        let lat_rad = lat_deg * DEG_TO_RAD;
+        let lon_rad = lon_deg * DEG_TO_RAD;
+        let cos_lat = libm::cos(lat_rad);
+        Vec3::new(cos_lat * libm::cos(lon_rad), cos_lat * libm::sin(lon_rad), libm::sin(lat_rad))
+    }
+
+    /// Maps normalized `[0, 1]²` widget coordinates `(u, v)` to a canonical [`GeoPoint`] inside this viewport.
+    pub fn uv_to_geo(&self, u: f64, v: f64) -> GeoPoint {
+        if self.is_global() {
+            return equirect_uv_to_geo(u, v);
+        }
+        let uc = if u.is_finite() { u.clamp(0.0, 1.0) } else { 0.5 };
+        let vc = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.5 };
+        let lat_deg = (self.lat_max_deg - vc * self.lat_span_deg()).clamp(-90.0, 90.0);
+        let lon_deg = wrap_lon_deg(self.lon_min_deg + uc * self.lon_span_deg);
+        GeoPoint::new(lat_deg, lon_deg).canonical()
+    }
+
+    /// Inverse of [`Self::uv_to_geo`]: maps `point` to normalized `[u, v]` in `[0, 1]²` if inside this
+    /// viewport (antimeridian-safe), or `None` when outside.
+    pub fn geo_to_uv(&self, point: GeoPoint) -> Option<[f64; 2]> {
+        if !(point.lat_deg.is_finite() && point.lon_deg.is_finite()) {
+            return None;
+        }
+        if self.is_global() {
+            return Some(geo_to_equirect_uv(point));
+        }
+        let lat_span = self.lat_span_deg();
+        if lat_span <= 0.0 || self.lon_span_deg <= 0.0 {
+            return None;
+        }
+        if point.lat_deg < self.lat_min_deg - 1e-9 || point.lat_deg > self.lat_max_deg + 1e-9 {
+            return None;
+        }
+        let mut dlon = (point.lon_deg - self.lon_min_deg).rem_euclid(360.0);
+        if dlon > self.lon_span_deg + 1e-9 {
+            // Check small negative epsilon near west edge (wraps to ~360.0).
+            if (360.0 - dlon) <= 1e-9 {
+                dlon = 0.0;
+            } else {
+                return None;
+            }
+        }
+        let u = (dlon / self.lon_span_deg).clamp(0.0, 1.0);
+        let v = ((self.lat_max_deg - point.lat_deg) / lat_span).clamp(0.0, 1.0);
+        Some([clean_zero(u), clean_zero(v)])
+    }
+
+    /// Zooms this viewport around `center` by `factor` (`< 1.0` zooms in, `> 1.0` zooms out),
+    /// clamping to global bounds and snapping to [`Self::GLOBAL`] when full-globe.
+    pub fn zoom_around(&self, center: GeoPoint, factor: f64) -> MapViewport {
+        if !factor.is_finite() || factor <= 0.0 {
+            return *self;
+        }
+        let c = center.canonical();
+        let new_lat_span = (self.lat_span_deg() * factor).clamp(MIN_VIEWPORT_SPAN_DEG, 180.0);
+        let new_lon_span = (self.lon_span_deg * factor).clamp(MIN_VIEWPORT_SPAN_DEG, 360.0);
+        if new_lat_span >= 179.9 || new_lon_span >= 359.9 {
+            return Self::GLOBAL;
+        }
+        let mut lat_min = c.lat_deg - new_lat_span * 0.5;
+        let mut lat_max = c.lat_deg + new_lat_span * 0.5;
+        if lat_min < -90.0 {
+            lat_max = (-90.0 + new_lat_span).min(90.0);
+            lat_min = -90.0;
+        } else if lat_max > 90.0 {
+            lat_min = (90.0 - new_lat_span).max(-90.0);
+            lat_max = 90.0;
+        }
+        let lon_min = wrap_lon_deg(c.lon_deg - new_lon_span * 0.5);
+        MapViewport {
+            lat_min_deg: clean_zero(lat_min),
+            lat_max_deg: clean_zero(lat_max),
+            lon_min_deg: clean_zero(lon_min),
+            lon_span_deg: clean_zero(new_lon_span),
+        }
+    }
+
+    /// Builds a tight, antimeridian-safe geographic viewport framing a `regions.toml` cube-face box
+    /// `[i0..=i1] × [j0..=j1]` on `face` (`0..6`, `tiles_per_edge >= 1`) padded by `margin_frac`
+    /// (e.g. `0.25` adds 25% context around every side).
+    pub fn from_region_box(
+        face: u8,
+        tiles_per_edge: u32,
+        i0: u32,
+        j0: u32,
+        i1: u32,
+        j1: u32,
+        margin_frac: f64,
+    ) -> Result<MapViewport, String> {
+        if face >= 6 {
+            return Err(format!("invalid cube face {face} (expected 0..6)"));
+        }
+        if tiles_per_edge == 0 || i0 > i1 || j0 > j1 || i1 >= tiles_per_edge || j1 >= tiles_per_edge {
+            return Err(format!("invalid region box [{i0}..={i1}, {j0}..={j1}] on {tiles_per_edge} tiles/edge"));
+        }
+        let f = Face(face);
+        let edge = |k: u32| 2.0 * f64::from(k) / f64::from(tiles_per_edge) - 1.0;
+        let s0 = edge(i0);
+        let s1 = edge(i1 + 1);
+        let t0 = edge(j0);
+        let t1 = edge(j1 + 1);
+
+        const SAMPLES: usize = 16;
+        let mut lat_min = f64::INFINITY;
+        let mut lat_max = f64::NEG_INFINITY;
+        let mut lons = Vec::with_capacity((SAMPLES + 1) * (SAMPLES + 1));
+
+        for sj in 0..=SAMPLES {
+            let t = t0 + (t1 - t0) * (sj as f64 / SAMPLES as f64);
+            for si in 0..=SAMPLES {
+                let s = s0 + (s1 - s0) * (si as f64 / SAMPLES as f64);
+                let dir = face_to_direction(&TangentWarp, f, s, t);
+                let geo = GeoPoint::of_dir(dir).canonical();
+                lat_min = lat_min.min(geo.lat_deg);
+                lat_max = lat_max.max(geo.lat_deg);
+                // Store longitudes in [-180, 180) so circular gap detection is unambiguous.
+                let lon = if geo.lon_deg >= 180.0 { -180.0 } else { geo.lon_deg };
+                lons.push(lon);
+            }
+        }
+
+        // Shortest circular longitude arc enclosing all samples (handles antimeridian crossing cleanly).
+        lons.sort_by(f64::total_cmp);
+        let mut max_gap = -1.0_f64;
+        let mut gap_after_idx = 0usize;
+        for idx in 0..lons.len() {
+            let cur = lons[idx];
+            let next = if idx + 1 < lons.len() { lons[idx + 1] } else { lons[0] + 360.0 };
+            let gap = next - cur;
+            if gap > max_gap {
+                max_gap = gap;
+                gap_after_idx = idx;
+            }
+        }
+        let raw_lon_span = (360.0 - max_gap).clamp(MIN_VIEWPORT_SPAN_DEG, 360.0);
+        let raw_lon_min = lons[(gap_after_idx + 1) % lons.len()];
+        let raw_lat_span = (lat_max - lat_min).max(MIN_VIEWPORT_SPAN_DEG);
+
+        let pad = if margin_frac.is_finite() { margin_frac.clamp(0.0, 2.0) } else { 0.25 };
+        let padded_lat_span = (raw_lat_span * (1.0 + 2.0 * pad)).clamp(0.25, 180.0);
+        let padded_lon_span = (raw_lon_span * (1.0 + 2.0 * pad)).clamp(0.25, 360.0);
+        if padded_lat_span >= 179.9 || padded_lon_span >= 359.9 {
+            return Ok(Self::GLOBAL);
+        }
+
+        let center_lat = ((lat_min + lat_max) * 0.5).clamp(-90.0, 90.0);
+        let center_lon = wrap_lon_deg(raw_lon_min + raw_lon_span * 0.5);
+        let mut out_lat_min = center_lat - padded_lat_span * 0.5;
+        let mut out_lat_max = center_lat + padded_lat_span * 0.5;
+        if out_lat_min < -90.0 {
+            out_lat_max = (-90.0 + padded_lat_span).min(90.0);
+            out_lat_min = -90.0;
+        } else if out_lat_max > 90.0 {
+            out_lat_min = (90.0 - padded_lat_span).max(-90.0);
+            out_lat_max = 90.0;
+        }
+        let out_lon_min = wrap_lon_deg(center_lon - padded_lon_span * 0.5);
+        let vp = MapViewport {
+            lat_min_deg: clean_zero(out_lat_min),
+            lat_max_deg: clean_zero(out_lat_max),
+            lon_min_deg: clean_zero(out_lon_min),
+            lon_span_deg: clean_zero(padded_lon_span),
+        };
+        vp.validate()?;
+        Ok(vp)
+    }
+}
+
+/// Builds the exact CLI command to open an unbaked 3D preview (`VIEW-069`) for `draft` focused over `focus`.
+pub fn preview_cli_command(world_path: Option<&Path>, draft: &WorldDraft, focus: Option<GeoPoint>) -> String {
+    let mut parts = vec!["cargo run --release -p planet -- editor".to_string()];
+    if let Some(p) = world_path {
+        let s = p.to_string_lossy().replace('\\', "/");
+        if s.contains(' ') {
+            parts.push(format!("--world \"{s}\""));
+        } else {
+            parts.push(format!("--world {s}"));
+        }
+    } else {
+        parts.push(format!("--seed {} --global-res 1024", draft.seed));
+    }
+    if let Some(pt) = focus {
+        let c = pt.canonical();
+        parts.push(format!("--site {:.5},{:.5}", c.lat_deg, c.lon_deg));
+    } else if let Some((lat, lon)) = draft.site {
+        parts.push(format!("--site {:.5},{:.5}", lat, lon));
+    }
+    parts.join(" ")
+}
+
 /// Returns `(lat_deg, lon_deg)` at the center of cell `(col, row)` in a `width × height`
 /// equirectangular grid with north at the top (`row = 0`) and west at the left (`col = 0`).
 pub fn equirect_lat_lon(col: usize, row: usize, width: usize, height: usize) -> (f64, f64) {
@@ -563,11 +849,12 @@ pub struct WorldMapStats {
     pub top_materials: Vec<(u16, f64)>,
 }
 
-/// Sampled equirectangular global preview grid with area-weighted summary stats and pure-CPU
-/// colorization for all [`WorldMapLayer`] variants.
+/// Sampled equirectangular global or region-zoomed preview grid with area-weighted summary stats
+/// and pure-CPU colorization for all [`WorldMapLayer`] variants.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldMapPreview {
     pub draft: WorldDraft,
+    pub viewport: MapViewport,
     pub width: usize,
     pub height: usize,
     pub cells: Vec<WorldSampleCell>,
@@ -575,10 +862,23 @@ pub struct WorldMapPreview {
 }
 
 impl WorldMapPreview {
-    /// Builds a preview grid from row-major `cells` (length `width * height`, dimensions in
+    /// Builds a global preview grid from row-major `cells` (length `width * height`, dimensions in
     /// `1..=512`), computing cosine-latitude area-weighted [`WorldMapStats`].
     pub fn from_cells(draft: WorldDraft, width: usize, height: usize, cells: Vec<WorldSampleCell>) -> Result<Self, String> {
+        Self::from_cells_in_viewport(draft, MapViewport::GLOBAL, width, height, cells)
+    }
+
+    /// Builds a preview grid spanning `viewport` from row-major `cells` (length `width * height`),
+    /// computing cosine-latitude area-weighted [`WorldMapStats`] over that viewport.
+    pub fn from_cells_in_viewport(
+        draft: WorldDraft,
+        viewport: MapViewport,
+        width: usize,
+        height: usize,
+        cells: Vec<WorldSampleCell>,
+    ) -> Result<Self, String> {
         draft.validate()?;
+        viewport.validate()?;
         if !(1..=MAX_PREVIEW_DIM).contains(&width) || !(1..=MAX_PREVIEW_DIM).contains(&height) {
             return Err(format!("preview dimensions must be within 1..={MAX_PREVIEW_DIM}, got {width}x{height}"));
         }
@@ -586,8 +886,8 @@ impl WorldMapPreview {
         if cells.len() != expected {
             return Err(format!("expected {expected} cells for {width}x{height} preview, got {}", cells.len()));
         }
-        let stats = compute_stats(width, height, &cells);
-        Ok(Self { draft, width, height, cells, stats })
+        let stats = compute_stats_in_viewport(viewport, width, height, &cells);
+        Ok(Self { draft, viewport, width, height, cells, stats })
     }
 
     /// Deterministically renders `layer` into a row-major RGB buffer of length `width * height`.
@@ -604,12 +904,12 @@ impl WorldMapPreview {
         }
         let col = (libm::floor(u * self.width as f64) as usize).min(self.width - 1);
         let row = (libm::floor(v * self.height as f64) as usize).min(self.height - 1);
-        let geo = equirect_uv_to_geo(u, v);
+        let geo = self.viewport.uv_to_geo(u, v);
         Some((geo, self.cells[row * self.width + col]))
     }
 }
 
-fn compute_stats(width: usize, height: usize, cells: &[WorldSampleCell]) -> WorldMapStats {
+fn compute_stats_in_viewport(viewport: MapViewport, width: usize, height: usize, cells: &[WorldSampleCell]) -> WorldMapStats {
     let mut total_weight = 0.0;
     let mut land_weight = 0.0;
     let mut land_elev_sum = 0.0;
@@ -621,7 +921,7 @@ fn compute_stats(width: usize, height: usize, cells: &[WorldSampleCell]) -> Worl
     let mut material_weights: BTreeMap<u16, f64> = BTreeMap::new();
 
     for row in 0..height {
-        let (lat_deg, _) = equirect_lat_lon(0, row, width, height);
+        let (lat_deg, _) = viewport.cell_lat_lon(0, row, width, height);
         let w = libm::cos(lat_deg * DEG_TO_RAD).max(0.0);
         let row_start = row * width;
         for cell in &cells[row_start..row_start + width] {

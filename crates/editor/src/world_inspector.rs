@@ -20,7 +20,7 @@ use planet_world_def::{
 };
 
 use crate::polyline::GeoPoint;
-use crate::world_explorer::geo_to_equirect_uv;
+use crate::world_explorer::{equirect_uv_to_geo, geo_to_equirect_uv, MapViewport};
 
 /// Samples per L-tile edge when projecting a region box outline to equirectangular `[u, v]`.
 pub const MAP_SAMPLES_PER_TILE: usize = 4;
@@ -360,6 +360,8 @@ pub struct RegionFootprint {
     pub approx_area_km2: f64,
     /// Closed outline sampled along the 4 edges of the cube-face box in equirectangular `[u, v]`.
     pub outline_uv: Vec<[f64; 2]>,
+    /// Tight antimeridian-safe geographic viewport framing this region box with 25% context margin (`world-authoring` O6).
+    pub viewport: MapViewport,
     /// Per-region `cargo xtask bake-region ... --name <name>` command when a regions file is bound.
     pub bake_command: Option<String>,
 }
@@ -384,6 +386,48 @@ impl RegionFootprint {
                 current = vec![next];
             } else {
                 current.push(next);
+            }
+        }
+        if current.len() >= 2 {
+            segments.push(current);
+        }
+        segments
+    }
+
+    /// Projects [`outline_uv`](Self::outline_uv) into normalized `[0, 1]²` polylines inside `vp`,
+    /// breaking cleanly across viewport edges and antimeridian seams (`world-authoring` O6).
+    pub fn outline_segments_in_viewport(&self, vp: MapViewport) -> Vec<Vec<[f64; 2]>> {
+        if vp.is_global() {
+            return self.outline_segments_uv();
+        }
+        if self.outline_uv.len() < 2 {
+            return Vec::new();
+        }
+        let n = self.outline_uv.len();
+        let projected: Vec<Option<[f64; 2]>> = self.outline_uv.iter().map(|&[u, v]| vp.geo_to_uv(equirect_uv_to_geo(u, v))).collect();
+        let mut segments: Vec<Vec<[f64; 2]>> = Vec::new();
+        let mut current: Vec<[f64; 2]> = Vec::new();
+        for idx in 0..=n {
+            match projected[idx % n] {
+                Some(pt) => {
+                    if let Some(prev) = current.last() {
+                        if (pt[0] - prev[0]).abs() > 0.5 || (pt[1] - prev[1]).abs() > 0.5 {
+                            if current.len() >= 2 {
+                                segments.push(std::mem::take(&mut current));
+                            } else {
+                                current.clear();
+                            }
+                        }
+                    }
+                    current.push(pt);
+                }
+                None => {
+                    if current.len() >= 2 {
+                        segments.push(std::mem::take(&mut current));
+                    } else {
+                        current.clear();
+                    }
+                }
             }
         }
         if current.len() >= 2 {
@@ -436,6 +480,8 @@ impl RegionStatusSummary {
             let (centre, approx_area_km2, outline_uv) = project_box(b, radius_m);
             total_area_km2 += approx_area_km2;
             let centre_uv = geo_to_equirect_uv(centre);
+            let viewport =
+                MapViewport::from_region_box(b.face, b.tiles_per_edge, b.i0, b.j0, b.i1, b.j1, 0.25).unwrap_or(MapViewport::GLOBAL);
             let bake_command = ctx.regions_path.map(|rp| build_bake_region_command(ctx, rp, Some(&b.name)));
 
             footprints.push(RegionFootprint {
@@ -451,6 +497,7 @@ impl RegionStatusSummary {
                 centre_uv,
                 approx_area_km2,
                 outline_uv,
+                viewport,
                 bake_command,
             });
         }

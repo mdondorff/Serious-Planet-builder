@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use planet_core::smoothstep;
 use planet_editor::material_probe::MaterialProbe;
-use planet_editor::world_explorer::{equirect_direction, WorldDraft, WorldMapPreview, WorldSampleCell, MAX_PREVIEW_DIM};
+use planet_editor::world_explorer::{MapViewport, WorldDraft, WorldMapPreview, WorldSampleCell, MAX_PREVIEW_DIM};
 use planet_generators::classes::ClassSource;
 use planet_generators::drivers::{NeutralInsolation, NEUTRAL_MOISTURE, NEUTRAL_SOIL_M};
 use planet_generators::global::{sample as sample_global, SEA_LEVEL_C};
@@ -23,6 +23,10 @@ use planet_world_def::surface_material::SurfaceMaterialTable;
 pub const DEFAULT_PREVIEW_WIDTH: usize = 96;
 /// Default equirectangular preview height (2:1 aspect, 4,608 cells total).
 pub const DEFAULT_PREVIEW_HEIGHT: usize = 48;
+/// High-resolution region-zoom preview width (1:1 aspect, 16,384 cells total, `world-authoring` O6).
+pub const REGION_ZOOM_PREVIEW_WIDTH: usize = 128;
+/// High-resolution region-zoom preview height (1:1 aspect, 16,384 cells total, `world-authoring` O6).
+pub const REGION_ZOOM_PREVIEW_HEIGHT: usize = 128;
 
 /// A finished background preview answer: its ticket and either the sampled grid or an error message.
 pub type WorldPreviewAnswer = (u64, Result<WorldMapPreview, String>);
@@ -32,6 +36,7 @@ pub type WorldPreviewAnswer = (u64, Result<WorldMapPreview, String>);
 pub struct PreviewRequest {
     pub ticket: u64,
     pub draft: WorldDraft,
+    pub viewport: MapViewport,
     pub table: SurfaceMaterialTable,
     pub palette: Vec<(u16, [f32; 3])>,
     pub fallback_rgb: [f32; 3],
@@ -59,10 +64,11 @@ fn dominant_relief_class(weights: &[f64; 8]) -> u8 {
     best_idx as u8
 }
 
-/// Synchronously samples an equirectangular [`WorldMapPreview`] for `req` using an already-constructed
-/// [`ClassSource`] matching `req.draft.seed`. Pure and deterministic (`CON-11`, `CON-14`).
+/// Synchronously samples a global or region-zoomed [`WorldMapPreview`] for `req` using an
+/// already-constructed [`ClassSource`] matching `req.draft.seed`. Pure and deterministic (`CON-11`, `CON-14`).
 pub fn evaluate_preview_with(req: &PreviewRequest, class_source: &ClassSource) -> Result<WorldMapPreview, String> {
     req.draft.validate()?;
+    req.viewport.validate()?;
     if !(1..=MAX_PREVIEW_DIM).contains(&req.width) || !(1..=MAX_PREVIEW_DIM).contains(&req.height) {
         return Err(format!("preview dimensions must be within 1..={MAX_PREVIEW_DIM}, got {}x{}", req.width, req.height));
     }
@@ -72,11 +78,11 @@ pub fn evaluate_preview_with(req: &PreviewRequest, class_source: &ClassSource) -
 
     for row in 0..req.height {
         // Every cell along a row shares the same latitude and therefore the same neutral insolation.
-        let row_dir = equirect_direction(0, row, req.width, req.height);
+        let row_dir = req.viewport.cell_direction(0, row, req.width, req.height);
         let row_insolation = insolation_table.at(libm::asin(row_dir.z.clamp(-1.0, 1.0)));
 
         for col in 0..req.width {
-            let d = equirect_direction(col, row, req.width, req.height);
+            let d = req.viewport.cell_direction(col, row, req.width, req.height);
             let g = sample_global(req.draft.seed, d);
             let elev_raw = f64::from(g.elevation_m);
             let elev_scaled = if elev_raw > 0.0 { elev_raw * req.draft.relief_scale } else { elev_raw };
@@ -140,7 +146,7 @@ pub fn evaluate_preview_with(req: &PreviewRequest, class_source: &ClassSource) -
         }
     }
 
-    WorldMapPreview::from_cells(req.draft.clone(), req.width, req.height, cells)
+    WorldMapPreview::from_cells_in_viewport(req.draft.clone(), req.viewport, req.width, req.height, cells)
 }
 
 /// Lazily spawned background worker that evaluates [`WorldMapPreview`] grids, newest ask only.
@@ -245,6 +251,7 @@ mod tests {
         PreviewRequest {
             ticket,
             draft,
+            viewport: MapViewport::GLOBAL,
             table: SurfaceMaterialTable::earth(),
             palette: vec![(1, [0.4, 0.4, 0.42]), (2, [0.3, 0.55, 0.25]), (9, [0.92, 0.94, 0.97])],
             fallback_rgb: [0.5, 0.5, 0.5],
@@ -336,5 +343,33 @@ mod tests {
         let (ticket, result) = wait_ticket(&w, 5);
         assert_eq!(ticket, 5);
         assert_eq!(result.expect("worker recovered").draft.seed, 42);
+    }
+
+    // spec: VIEW-069, CON-14
+    #[test]
+    fn evaluate_preview_region_zoom_matches_global_and_is_deterministic() {
+        let src = ClassSource::new(14);
+        let mut req_global = test_request(1, 14, 0.0, 1.0, 16, 8);
+        let global = evaluate_preview_with(&req_global, &src).expect("global");
+
+        // Zoom onto the exact north-west quadrant [-180..0 lon, 0..+90 lat] at half dimensions (8x4):
+        // every cell center coincides with global cells [0..8, 0..4] bit-for-bit!
+        let nw = MapViewport { lat_min_deg: 0.0, lat_max_deg: 90.0, lon_min_deg: -180.0, lon_span_deg: 180.0 };
+        req_global.viewport = nw;
+        req_global.width = 8;
+        req_global.height = 4;
+        let zoomed_a = evaluate_preview_with(&req_global, &src).expect("zoomed a");
+        let zoomed_b = evaluate_preview_with(&req_global, &src).expect("zoomed b");
+        assert_eq!(zoomed_a, zoomed_b, "region-zoom preview must be bit-exact deterministic");
+        assert_eq!(zoomed_a.viewport, nw);
+        for row in 0..4 {
+            for col in 0..8 {
+                assert_eq!(
+                    zoomed_a.cells[row * 8 + col],
+                    global.cells[row * 16 + col],
+                    "zoomed cell ({col},{row}) must match global cell at identical coordinate"
+                );
+            }
+        }
     }
 }
