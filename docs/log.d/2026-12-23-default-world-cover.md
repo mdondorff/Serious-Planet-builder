@@ -1,1 +1,0 @@
-- 2026-12-23 default-world-cover: the default Earth world holds the Earth cover kind table (WDEF-024, GEN-238), so `--cover on` draws cover again without a world file; outside every hash

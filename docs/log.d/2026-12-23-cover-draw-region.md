@@ -1,1 +1,0 @@
-- 2026-12-23 cover-draw-region: the cover part of the lit frame: X1's placed cells drawn through the instancing cull and indirect path into the lit scene, off by default (REND-096, TEST-255; S-Instancing-2 X2)

@@ -37,4 +37,4 @@ Perf window: none requested; P1 carried again.
 - A schema step that moves a preset into world data checks the seed-only default world too: #2144 left it without a kind table, so `--cover on` drew nothing until the re-render showed it (fixed 2026-12-23, `default_world`, #2149).
 - Perf-gated cells: P1 carried twice; the next sprint either books a window on day 1 or drops the row.
 ## Next sprint
-none drafted (development pause from 2026-12-24)
+`docs/milestones/S-Instancing-3.md` (placeholder draft carrying P1 and S1; development pause from 2026-12-24)

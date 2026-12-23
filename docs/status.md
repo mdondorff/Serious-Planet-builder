@@ -8,9 +8,9 @@ Forward state only (owner, 2026-10-16): open owner items, the current queue's op
 Older owner items moved to `docs/parking.md` (2026-11-12 and 2026-11-27).
 
 ## Queue (2026-12-23)
-No open exit; the close waits on the owner's `decision: close S-Instancing-2`.
+No active sprint.
 
-S-Instancing-2 closed 2026-12-23 (`docs/archive/S-Instancing-2/`). Development pause from 2026-12-24; no sprint queued. Carried for the next instancing sprint: X1 cost table and X0 cold field ms (P1); side track S1 (material-only swap guard).
+S-Instancing-2 closed 2026-12-23 (`docs/archive/S-Instancing-2/`). Development pause from 2026-12-24. Next: placeholder draft `docs/milestones/S-Instancing-3.md` carrying P1 (X1 cost table, X0 cold field ms) and side track S1; topic at the owner's open.
 
 ## O8 pre-bake list (landform-erosion O8, deferred until ground-textures O1-O4; owner, 2026-12-07)
 O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 2026-12-10). No erosion, lake or halo polish before then. Its entry list:

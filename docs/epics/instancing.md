@@ -35,4 +35,4 @@ Exit signal: the bench and the 4-region flight from 1.8 m to 2 km, orbit and 300
 - 2026-12-11..18 | draft, reviews
 - 2026-12-21, 22 | S-Instancing-1 | opened on O1, O2; + O7; closed (owner)
 - 2026-12-22 | S-Instancing-2 | opened on O1, O3 (owner)
-- 2026-12-23 | S-Instancing-2 | O1 open (ADR 0145, 0147 and `place(cell)` on main; the kind-table hash in the repro bundle and grass over evenly spaced rocks remain, owner); O3 open (piedmont drawn, look pass; 3 regions remain); closed (owner)
+- 2026-12-23 | S-Instancing-2 | O1, O3 open (piedmont only); closed (owner)
