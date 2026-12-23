@@ -4,7 +4,10 @@
 
 use crate::panels::{BookmarkRow, Event, MaterialsView, PanelData, PanelState, ReproRow, SitesView, WorldView};
 use crate::regionedit::{Placing, RegionEditor, RegionLine, RegionsView, WorldArgs};
-use crate::worldpreview::{PreviewRequest, WorldPreviewWorker, DEFAULT_PREVIEW_HEIGHT, DEFAULT_PREVIEW_WIDTH};
+use crate::worldpreview::{
+    PreviewRequest, WorldPreviewWorker, DEFAULT_PREVIEW_HEIGHT, DEFAULT_PREVIEW_WIDTH, REGION_ZOOM_PREVIEW_HEIGHT,
+    REGION_ZOOM_PREVIEW_WIDTH,
+};
 use planet_core::{PlanetFixed, TileId, Vec3};
 use planet_editor::bookmarks::{parse_jump_target, Bookmark, BookmarkShelf, CameraReadout, MIN_ALTITUDE_M};
 use planet_editor::commands::{Affected, Editor};
@@ -25,7 +28,7 @@ use planet_editor::repro_shelf::ReproShelf;
 use planet_editor::ruler::{self, CursorReadout, RulerOverlay, RulerState, TransectProfile};
 use planet_editor::session::{Session, SessionError, Tool, LINE_KINDS};
 use planet_editor::shape::{self, Handle};
-use planet_editor::world_explorer::{WorldDraft, WorldExplorer, WorldMapPreview};
+use planet_editor::world_explorer::{MapViewport, WorldDraft, WorldExplorer, WorldMapPreview};
 use planet_editor::world_inspector::{RegionBakeState, RegionBoxInput, RegionCommandContext, RegionStatusSummary, WorldDefSummary};
 use planet_frame::freecam::FreePose;
 use planet_frame::globe::{faces_camera, project, Marker, Viewport};
@@ -279,6 +282,10 @@ pub struct EditRuntime {
     world_preview_ticket: u64,
     /// Draft for which the latest preview request was dispatched.
     world_preview_requested_draft: Option<WorldDraft>,
+    /// Active geographic viewport for the 2D map preview in `Tab::World` (`world-authoring` O6).
+    world_viewport: MapViewport,
+    /// Viewport for which the latest preview request was dispatched.
+    world_preview_requested_viewport: Option<MapViewport>,
     /// Cached canonical TOML of the current `world_explorer` draft (refreshed on draft changes only).
     world_toml: String,
     /// Last World Explorer validation error, jump, or save notice.
@@ -457,6 +464,8 @@ impl EditRuntime {
             world_preview: None,
             world_preview_ticket: 0,
             world_preview_requested_draft: None,
+            world_viewport: MapViewport::GLOBAL,
+            world_preview_requested_viewport: None,
             world_toml,
             world_status: String::new(),
             world_view: WorldView::default(),
@@ -709,20 +718,28 @@ impl EditRuntime {
     fn dispatch_world_preview(&mut self) {
         self.world_preview_ticket += 1;
         let draft = self.world_explorer.draft().clone();
+        let viewport = self.world_viewport;
+        let (width, height) = if viewport.is_global() {
+            (DEFAULT_PREVIEW_WIDTH, DEFAULT_PREVIEW_HEIGHT)
+        } else {
+            (REGION_ZOOM_PREVIEW_WIDTH, REGION_ZOOM_PREVIEW_HEIGHT)
+        };
         let table = self.material_curves.table().clone();
         let palette: Vec<(u16, [f32; 3])> =
             self.material_look.rows().into_iter().map(|row| (row.id, Self::linear_to_srgb_unit(row.albedo))).collect();
         let (fb_albedo, _, _) = self.material_look.fallback();
         let fallback_rgb = Self::linear_to_srgb_unit(fb_albedo);
         self.world_preview_requested_draft = Some(draft.clone());
+        self.world_preview_requested_viewport = Some(viewport);
         self.world_preview_worker.request(PreviewRequest {
             ticket: self.world_preview_ticket,
             draft,
+            viewport,
             table,
             palette,
             fallback_rgb,
-            width: DEFAULT_PREVIEW_WIDTH,
-            height: DEFAULT_PREVIEW_HEIGHT,
+            width,
+            height,
         });
     }
 
@@ -742,14 +759,18 @@ impl EditRuntime {
                 }
             }
         }
-        if self.panels.tab == Tab::World && self.world_preview_requested_draft.as_ref() != Some(self.world_explorer.draft()) {
+        if self.panels.tab == Tab::World
+            && (self.world_preview_requested_draft.as_ref() != Some(self.world_explorer.draft())
+                || self.world_preview_requested_viewport != Some(self.world_viewport))
+        {
             self.dispatch_world_preview();
         }
     }
 
     fn rebuild_world_view(&mut self) {
         let draft = self.world_explorer.draft().clone();
-        let preview_stale = self.world_preview.as_ref().is_none_or(|p| p.draft != draft);
+        let viewport = self.world_viewport;
+        let preview_stale = self.world_preview.as_ref().is_none_or(|p| p.draft != draft || p.viewport != viewport);
         let camera_geo = self.camera_pose.map(|p| GeoPoint::of_dir(p.up()).canonical());
         let def = self.session.editor().definition();
         let summary = WorldDefSummary::from_definition(def, BodyId::PLANET);
@@ -789,6 +810,7 @@ impl EditRuntime {
         let regions_summary = RegionStatusSummary::from_boxes(&boxes, self.radius_m, &cmd_ctx);
         self.world_view = WorldView {
             draft,
+            viewport,
             dirty: self.world_explorer.is_dirty(),
             preview: self.world_preview.clone(),
             preview_busy: self.world_preview_worker.busy(),
@@ -2526,6 +2548,19 @@ impl EditRuntime {
                 Event::WorldRefreshPreview => {
                     self.world_status.clear();
                     self.dispatch_world_preview();
+                    self.rebuild_world_view();
+                }
+                Event::WorldSetViewport(vp) => {
+                    match vp.validate() {
+                        Ok(()) => {
+                            self.world_viewport = vp;
+                            self.world_status.clear();
+                            if self.panels.tab == Tab::World {
+                                self.dispatch_world_preview();
+                            }
+                        }
+                        Err(msg) => self.world_status = msg,
+                    }
                     self.rebuild_world_view();
                 }
                 Event::WorldSave => {
@@ -4691,5 +4726,30 @@ mod tests {
         e.sync_external_surface_material(planet_world_def::surface_material::SurfaceMaterialTable::earth()).unwrap();
         assert!(!e.panel_data("").materials.can_undo);
         assert!(!e.panel_data("").materials.can_redo);
+    }
+
+    // spec: VIEW-069, CON-22
+    #[test]
+    fn world_explorer_region_zoom_updates_viewport_dispatches_high_res_and_preserves_world_hash() {
+        let mut e = runtime(None);
+        let initial_hash = e.session.editor().definition().hash();
+        assert!(e.panel_data("").world.viewport.is_global());
+
+        let alps = MapViewport::from_region_box(0, 128, 60, 60, 62, 62, 0.25).expect("valid region viewport");
+        e.panels.tab = Tab::World;
+        e.apply(vec![Event::WorldSetViewport(alps)]);
+        assert_eq!(e.panel_data("").world.viewport, alps);
+        assert_eq!(e.world_preview_requested_viewport, Some(alps));
+        assert_eq!(e.session.editor().definition().hash(), initial_hash, "viewport zoom never mutates world hash");
+
+        // Invalid viewport is refused cleanly without overwriting active viewport.
+        let bad = MapViewport { lat_min_deg: 20.0, lat_max_deg: 10.0, lon_min_deg: 0.0, lon_span_deg: 10.0 };
+        e.apply(vec![Event::WorldSetViewport(bad)]);
+        assert_eq!(e.panel_data("").world.viewport, alps);
+        assert!(!e.panel_data("").world.status.is_empty());
+
+        // Reset back to global cleanly.
+        e.apply(vec![Event::WorldSetViewport(MapViewport::GLOBAL)]);
+        assert!(e.panel_data("").world.viewport.is_global());
     }
 }
