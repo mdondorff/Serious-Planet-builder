@@ -4,7 +4,7 @@ use planet::worldfield::{legacy_world, WorldTerrain};
 use planet_core::cube::{FaceMapping, TangentWarp};
 use planet_frame::{plan_terrain_field, scripted_views_field, LodParams, TerrainRequest, TerrainView};
 use planet_generators::height::{HeightField, Reference, IMPLEMENTATION_ID as REFERENCE_ID};
-use planet_world_def::WorldDefinition;
+use planet_world_def::{BodyId, WorldDefinition};
 
 const R: f64 = 6_371_000.0;
 const RES: u32 = 16;
@@ -206,4 +206,16 @@ fn the_m9r2_world_file_names_its_site_and_hashes_as_the_default_world_does() {
     let default = WorldDefinition::single_planet(6_371_000.0, 1);
     assert_eq!(def.hash(), default.hash(), "the site is presentation: the store keys of the default seed-1 world still match");
     assert_eq!(def.base_hash(), default.base_hash());
+}
+
+// spec: WDEF-024, GEN-238
+#[test]
+fn the_default_world_holds_the_earth_cover_kind_table_outside_its_hashes() {
+    let def = planet::worldfield::default_world(14, R);
+    // The seed-only Earth world is the preset a new Earth-like world starts from: it places cover (`--cover on` draws it).
+    assert_eq!(def.explicit_cover(BodyId::PLANET), Some(&planet_world_def::cover::CoverKindTable::earth()));
+    // The table is world data beside the nodes: the definition hash is the one without it, so no store or tile key moves.
+    let mut bare = WorldDefinition::single_planet(R, 14);
+    bare.set_relief(BodyId::PLANET, planet_world_def::relief::ReliefTable::earth());
+    assert_eq!(def.hash(), bare.hash());
 }

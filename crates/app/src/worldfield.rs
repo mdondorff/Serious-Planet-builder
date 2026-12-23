@@ -34,10 +34,13 @@ pub fn legacy_world(seed: u64, radius_m: f64) -> WorldDefinition {
 }
 
 /// The default Earth world of `seed` (GEN-238): the single planet with the shipped [`planet_world_def::relief::ReliefTable::earth`]
-/// recipe table replacing the crease band on land (`ADR 0144` point 1).
+/// recipe table replacing the crease band on land (`ADR 0144` point 1), and the Earth cover kind table (WDEF-024: the preset a new Earth-like world starts from;
+/// without it the default world places no cover).
 pub fn default_world(seed: u64, radius_m: f64) -> WorldDefinition {
     let mut def = WorldDefinition::single_planet(radius_m, seed);
     def.set_relief(BodyId::PLANET, planet_world_def::relief::ReliefTable::earth());
+    def.set_cover(BodyId::PLANET, planet_world_def::cover::CoverKindTable::earth())
+        .expect("the Earth cover kind table refers only to the Earth preset's materials");
     def
 }
 
