@@ -121,7 +121,7 @@ fn a_definition_without_the_section_parses_and_hashes_as_it_always_did_and_the_t
     let text = to_toml(&plain).unwrap();
     assert!(!text.contains("relief"), "a table-less definition writes no relief text");
     // the schema version stays: the section is optional
-    assert!(text.starts_with("schema_version = 5\n"), "{}", text.lines().next().unwrap_or(""));
+    assert!(text.starts_with("schema_version = 6\n"), "{}", text.lines().next().unwrap_or(""));
     // the same world with a table: the definition hash and the base hash are the same bits
     let with = {
         let mut d = load(PLAIN);

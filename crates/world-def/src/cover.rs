@@ -705,3 +705,66 @@ impl CoverKindTable {
         hash_u64s(TABLE_HASH_TAG, &self.words())
     }
 }
+
+impl CoverKindTable {
+    /// The Earth preset of the cover kind table (ADR 0145 point 4, ADR 0147): boulders, scree and a grass clump on the Earth surface material preset, with the retuned
+    /// distribution terms of SPIKE-168 (boulders on the rock-shrub group mask, scree on its own mask, grass on the complement of the group mask times its own mask with an
+    /// affinity ring around rocks, scale marks on). A body that holds no table of its own places no cover; this is the table the schema step from 5 to 6 writes into a
+    /// file's bodies and what a new Earth-like world starts from.
+    pub fn earth() -> CoverKindTable {
+        use crate::surface_material::channel_index;
+        let ni = f64::NEG_INFINITY;
+        let pi = f64::INFINITY;
+        let resp = |channel: &str, at: [f64; 4], breakup: f64| Response { channel: channel_index(channel).expect("a driver channel"), at, breakup };
+        let dry = resp("liquid_depth_m", [ni, ni, 0.0, 0.05], 0.0);
+        let cos = |d: f64| libm::cos(d.to_radians());
+        let marks = ScaleMarks { k_jitter: 0.25, k_mask: 0.5, k_ring: 0.0, lo: 0.5, hi: 1.6 };
+        let kind = |id: u16, name: &str, class: CoverClass, spacing_m: f64, footprint_m: f64, slope_max_k: f64, compat: &[(u16, f64)], responses: Vec<Response>, dist: KindDist| {
+            CoverKind { id, name: name.into(), class, sub_tier: 0, spacing_m, footprint_m, slope_max_k, compat: compat.iter().copied().collect(), responses, dist }
+        };
+        CoverKindTable {
+            kinds: vec![
+                kind(
+                    1,
+                    "boulder",
+                    CoverClass::Rock,
+                    6.0,
+                    1.5,
+                    45.0,
+                    &[(1, 0.9), (2, 0.6), (3, 0.25), (4, 0.12), (5, 0.1)],
+                    vec![dry],
+                    KindDist { g: 0.8, mask: MaskSource::Group(0), affinity: None, scale: marks },
+                ),
+                kind(
+                    2,
+                    "scree",
+                    CoverClass::Rock,
+                    6.0,
+                    0.5,
+                    42.0,
+                    &[(2, 1.0), (1, 0.8), (3, 0.2)],
+                    vec![resp("slope_cos", [cos(42.0), cos(38.0), cos(33.0), cos(30.0)], 0.02), dry],
+                    KindDist { g: 0.9, mask: MaskSource::Own(MaskParams { scale_m: 15.0, phi: 0.30, salt: 0x7363 }), affinity: None, scale: marks },
+                ),
+                kind(
+                    3,
+                    "grass_clump",
+                    CoverClass::GroundCover,
+                    1.0,
+                    0.25,
+                    35.0,
+                    &[(4, 1.0), (10, 0.8), (3, 0.6), (5, 0.15), (2, 0.05)],
+                    vec![resp("temperature_c", [-6.0, 0.0, 34.0, 42.0], 2.0), resp("precipitation_mm", [60.0, 200.0, pi, pi], 40.0), dry],
+                    KindDist {
+                        g: 0.55,
+                        mask: MaskSource::ComplementTimesOwn { group: 0, own: MaskParams { scale_m: 6.0, phi: 0.40, salt: 0x6d67 } },
+                        affinity: Some(Affinity { alpha: 1.5, width_m: 2.5, targets: CoverClass::Rock.bit() }),
+                        scale: ScaleMarks { k_jitter: 0.25, k_mask: 0.3, k_ring: 0.4, lo: 0.5, hi: 1.6 },
+                    },
+                ),
+            ],
+            rules: BTreeMap::new(),
+            groups: vec![("rock_shrub".into(), MaskParams { scale_m: 25.0, phi: 0.35, salt: 0x7273 })],
+        }
+    }
+}

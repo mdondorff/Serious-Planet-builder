@@ -103,7 +103,9 @@ mod coupled_fill;
 #[path = "coupled_lens.rs"]
 mod coupled_lens;
 #[path = "cover_place.rs"]
-mod cover_place;
+pub mod cover_place;
+#[path = "cover_distribution.rs"]
+mod cover_distribution;
 #[path = "crease_band.rs"]
 mod crease_band;
 #[path = "descriptors.rs"]

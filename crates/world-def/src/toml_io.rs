@@ -24,14 +24,18 @@ use crate::{is_height_field_path, valid_implementation_id, NodeValue, WorldDefin
 /// 4 = the Earth preset of version 4 (WDEF-021: today's climate ramps, forest, snow by the slope): the step from 3 writes version 3's preset into every body of
 /// the file that has no table, so the file means what it meant;
 /// 5 = the Earth preset of version 5 (WDEF-021: shallow-water shore/seabed 0.0-1.0 m overlap, sand k=150, forest rule scaling id 10): the step from 4 writes
-/// version 4's preset into every body of the file that has no table, so version-4 files keep their look.
-pub const SCHEMA_VERSION: u32 = 5;
+/// version 4's preset into every body of the file that has no table, so version-4 files keep their look;
+/// 6 = adds the cover kind table of a body (`cover.<n>`, WDEF-024): a body without one places no cover. The step from 5 writes the Earth cover table into every body of the
+/// file that has none and whose surface material table names every material the table's compatibilities use, so a version-5 file keeps the cover it was drawn with.
+pub const SCHEMA_VERSION: u32 = 6;
 
 const VERSION_KEY: &str = "schema_version";
 /// The top-level key of the surface material tables (WDEF-021).
 pub const SURFACE_MATERIAL_KEY: &str = "surface_material";
 /// The top-level key of the relief recipe tables (WDEF-023): optional, no schema step.
 pub const RELIEF_KEY: &str = "relief";
+/// The top-level key of the cover kind tables (WDEF-024).
+pub const COVER_KEY: &str = "cover";
 
 /// One step of the migration chain: rewrites a table of schema version `from` into the layout of `from + 1`. The
 /// engine sets `schema_version` itself.
@@ -51,7 +55,55 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { from: 2, apply: |_| Ok(()) },
     Migration { from: 3, apply: write_earth_v3 },
     Migration { from: 4, apply: write_earth_v4 },
+    Migration { from: 5, apply: write_earth_cover },
 ];
+
+/// The step from schema version 5 to 6 (WDEF-002, WDEF-024): every body of the file without a cover kind table, whose surface material table names every material the
+/// Earth cover table uses, gets the Earth cover table written in, so the file keeps the cover it was drawn with. A body whose table lacks one of the names gets none.
+fn write_earth_cover(table: &mut toml::Table) -> Result<(), String> {
+    let mut bodies: Vec<String> = vec!["0".to_string()];
+    if let Some(toml::Value::Table(listed)) = table.get("body") {
+        for k in listed.keys() {
+            if !bodies.contains(k) {
+                bodies.push(k.clone());
+            }
+        }
+    }
+    let earth = crate::cover::CoverKindTable::earth();
+    let preset_materials = crate::surface_material::SurfaceMaterialTable::earth();
+    let needed: Vec<&str> = earth.kinds.iter().flat_map(|k| k.compat.keys()).filter_map(|m| preset_materials.name(*m)).collect();
+    let value = earth.to_value(&preset_materials);
+    // A body without a surface material table has the Earth preset, whose names the cover table uses.
+    let names_of = |t: &toml::Table, b: &str| -> Vec<String> {
+        match t.get(SURFACE_MATERIAL_KEY).and_then(|m| m.get(b)) {
+            None => preset_materials.materials.iter().map(|(_, n)| n.clone()).collect(),
+            Some(m) => m
+                .get("material")
+                .and_then(|m| m.as_array())
+                .map(|a| a.iter().filter_map(|e| e.get("name").and_then(|n| n.as_str()).map(str::to_string)).collect())
+                .unwrap_or_default(),
+        }
+    };
+    let mut add: Vec<String> = Vec::new();
+    for b in bodies {
+        let has = table.get(COVER_KEY).and_then(|c| c.get(&b)).is_some();
+        let names = names_of(table, &b);
+        if !has && needed.iter().all(|n| names.iter().any(|x| x == n)) {
+            add.push(b);
+        }
+    }
+    if add.is_empty() {
+        return Ok(());
+    }
+    let covers = table.entry(COVER_KEY.to_string()).or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    let toml::Value::Table(covers) = covers else {
+        return Err(format!("`{COVER_KEY}` is not a table of bodies"));
+    };
+    for b in add {
+        covers.insert(b, value.clone());
+    }
+    Ok(())
+}
 
 /// Write `preset` into every body of `table` without an explicit surface material table (body 0 and every listed `body.<n>`).
 fn write_earth_preset(table: &mut toml::Table, preset: toml::Value) -> Result<(), String> {
@@ -140,6 +192,11 @@ pub enum LoadError {
         path: String,
         why: String,
     },
+    /// A cover kind table that cannot be one (WDEF-024): the body and the fault.
+    Cover {
+        path: String,
+        why: String,
+    },
 }
 
 impl fmt::Display for LoadError {
@@ -170,6 +227,7 @@ impl fmt::Display for LoadError {
             LoadError::NotCanonical { path, hint } => write!(f, "`{path}`: {hint}"),
             LoadError::Material { why, .. } => write!(f, "{why}"),
             LoadError::Relief { why, .. } => write!(f, "{why}"),
+            LoadError::Cover { why, .. } => write!(f, "{why}"),
             LoadError::Conflict { path, other } => write!(f, "`{path}` is a value and `{other}` is below it: a path cannot be both"),
         }
     }
@@ -201,6 +259,10 @@ pub fn parse_with(text: &str, current: u32, migrations: &[Migration]) -> Result<
             why: "a surface material table needs schema version 3 or newer",
         });
     }
+    // The cover kind table exists since version 6 (WDEF-024): an older file that has one was not written by a build that knew it.
+    if found < 6 && table.contains_key(COVER_KEY) {
+        return Err(LoadError::BadPath { path: COVER_KEY.into(), why: "a cover kind table needs schema version 6 or newer" });
+    }
     for (i, m) in migrations.iter().enumerate() {
         if migrations[..i].iter().any(|n| n.from == m.from) {
             return Err(LoadError::Migration { from: m.from, message: "two migration steps start at this version".into() });
@@ -218,6 +280,7 @@ pub fn parse_with(text: &str, current: u32, migrations: &[Migration]) -> Result<
     // The surface material tables follow their own keys (WDEF-021), not the node rules.
     let materials = table.remove(SURFACE_MATERIAL_KEY);
     let reliefs = table.remove(RELIEF_KEY);
+    let covers = table.remove(COVER_KEY);
     flatten("", &table, &mut def)?;
     if let Some(value) = materials {
         let bodies = value.as_table().ok_or(LoadError::WrongType {
@@ -252,6 +315,21 @@ pub fn parse_with(text: &str, current: u32, migrations: &[Migration]) -> Result<
                 .ok_or(LoadError::BadPath { path: path.clone(), why: "a body index (a whole number without leading zeros)" })?;
             let t = crate::relief::ReliefTable::from_value(body, v).map_err(|why| LoadError::Relief { path: path.clone(), why })?;
             def.set_relief(crate::BodyId(index), t);
+        }
+    }
+    if let Some(value) = covers {
+        let bodies = value.as_table().ok_or(LoadError::WrongType { path: COVER_KEY.into(), expected: "a table of bodies", found: value.type_str() })?;
+        for (body, v) in bodies {
+            let path = format!("{COVER_KEY}.{body}");
+            let index: u32 = body
+                .parse()
+                .ok()
+                .filter(|_| body == "0" || !body.starts_with('0'))
+                .ok_or(LoadError::BadPath { path: path.clone(), why: "a body index (a whole number without leading zeros)" })?;
+            let id = crate::BodyId(index);
+            let materials = def.surface_material(id).into_owned();
+            let t = crate::cover::CoverKindTable::from_value(body, v, &materials).map_err(|why| LoadError::Cover { path: path.clone(), why })?;
+            def.set_cover(id, t).map_err(|why| LoadError::Cover { path: path.clone(), why })?;
         }
     }
     Ok(def)
@@ -455,7 +533,12 @@ pub fn to_toml(def: &WorldDefinition) -> Result<String, LoadError> {
         let table = def.explicit_surface_material(body).expect("a body listed holds a table");
         out.push_str(&table.to_text(&body.0.to_string()));
     }
-    // The relief recipe tables (WDEF-023), by body; a definition without one writes nothing, so its text is today's.
+    // The cover kind tables (WDEF-024), by body; a body without one is not written (it places no cover).
+    for body in def.cover_bodies() {
+        let table = def.explicit_cover(body).expect("a body listed holds a table");
+        out.push_str(&table.to_text(&body.0.to_string(), &def.surface_material(body)));
+    }
+    // The relief recipe tables (WDEF-023), by body; a definition without one writes nothing, so its text is today's. Last in the file.
     for body in def.relief_bodies() {
         let table = def.relief(body).expect("a body listed holds a table");
         out.push_str(&table.to_text(&body.0.to_string()));

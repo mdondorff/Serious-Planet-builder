@@ -17,14 +17,11 @@ use planet_frame::instances::{
 };
 use planet_frame::Camera;
 use planet_generators::cover::place::{cell_spherical_area_m2, placement_identity_words, tier_level};
-use planet_generators::cover::{place, CoverClass, CoverKind, CoverKindTable, CoverParams, Tier};
+use planet_generators::cover::{place, CoverClass, CoverKindTable, CoverParams, Tier};
 use planet_render::cover::CoverInbox;
-use planet_world_def::surface_material::{channel_index, Response};
 
 use crate::framestep::LitSources;
 
-const NI: f64 = f64::NEG_INFINITY;
-const PI: f64 = f64::INFINITY;
 /// The seed of the placement (the table's own; a world's seed enters with the schema step).
 const COVER_SEED: u64 = 0x636f_7665_725f_7832;
 
@@ -95,68 +92,6 @@ pub(crate) struct CoverFeed {
     ground_revision: u64,
 }
 
-fn resp(channel: &str, at: [f64; 4], breakup: f64) -> Response {
-    Response { channel: channel_index(channel).expect("a GEN-221 channel"), at, breakup }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn kind(
-    id: u16,
-    name: &str,
-    class: CoverClass,
-    spacing: f64,
-    footprint: f64,
-    max_slope: f64,
-    compat: &[(u16, f64)],
-    responses: Vec<Response>,
-) -> CoverKind {
-    CoverKind {
-        id,
-        name: name.into(),
-        class,
-        sub_tier: 0,
-        spacing_m: spacing,
-        footprint_m: footprint,
-        slope_max_k: max_slope,
-        compat: compat.iter().copied().collect(),
-        responses,
-    }
-}
-
-/// The in-memory kind table of X2 (no schema step, ADR 0145 point 4 until the owner accepts the distribution ADR): boulders, scree and a grass clump.
-/// A temporary, Earth-only table (ADR 0108): the spacings, footprints, slope limits and climate responses are the X2 spike's calibration on the Earth preset, kept off by the switch until the distribution ADR and the kind table's schema step give a body its own.
-/// The cover's sky term (`sky_rgb`) is an Earth-blue constant too, until the cover reads the atmosphere's ambient (a later row).
-pub(crate) fn x2_kind_table() -> CoverKindTable {
-    let dry = resp("liquid_depth_m", [NI, NI, 0.0, 0.05], 0.0);
-    let cos = |d: f64| libm::cos(d.to_radians());
-    CoverKindTable {
-        kinds: vec![
-            kind(1, "boulder", CoverClass::Rock, 6.0, 1.5, 45.0, &[(1, 0.9), (2, 0.6), (3, 0.25), (4, 0.12), (5, 0.1)], vec![dry]),
-            kind(
-                2,
-                "scree",
-                CoverClass::Rock,
-                6.0,
-                0.5,
-                42.0,
-                &[(2, 1.0), (1, 0.8), (3, 0.2)],
-                vec![resp("slope_cos", [cos(42.0), cos(38.0), cos(33.0), cos(30.0)], 0.02), dry],
-            ),
-            kind(
-                3,
-                "grass_clump",
-                CoverClass::GroundCover,
-                1.0,
-                0.25,
-                35.0,
-                &[(4, 1.0), (10, 0.8), (3, 0.6), (5, 0.15), (2, 0.05)],
-                vec![resp("temperature_c", [-6.0, 0.0, 34.0, 42.0], 2.0), resp("precipitation_mm", [60.0, 200.0, PI, PI], 40.0), dry],
-            ),
-        ],
-        rules: BTreeMap::new(),
-    }
-}
-
 impl CoverFeed {
     pub fn new(cfg: CoverFeedConfig, inbox: CoverInbox) -> Self {
         let library = ProceduralMeshLibrary::build();
@@ -178,7 +113,7 @@ impl CoverFeed {
         Self {
             cfg,
             inbox,
-            table: x2_kind_table(),
+            table: CoverKindTable::earth(),
             mesh_of,
             mesh_radius_m,
             mesh_bound_m,
@@ -289,7 +224,11 @@ impl CoverFeed {
         }
         let started = std::time::Instant::now();
         let cam = camera.position.0;
-        let result = src.world.with_cover_inputs(src.field, |inputs, materials, radius| -> Result<Vec<CoverDraw>, String> {
+        let result = src.world.with_cover_inputs(src.field, |inputs, materials, cover, radius| -> Result<Vec<CoverDraw>, String> {
+            // The body's own kind table (WDEF-024): a body without one places nothing.
+            if self.table != *cover {
+                self.table = cover.clone();
+            }
             let params = CoverParams { radius_m: radius, seed: COVER_SEED, materials, table: &self.table };
             let mat_hash = hash_u64s(0x6d61_7473, &materials.words());
             let mut budget = self.cfg.builds_per_plan.unwrap_or(usize::MAX);

@@ -15,24 +15,24 @@ use planet_generators::cover::{
 };
 use planet_world_def::surface_material::{channel_index, Response, SurfaceMaterialTable};
 
-const R: f64 = 6_371_000.0;
-const SEED: u64 = 7;
-const NI: f64 = f64::NEG_INFINITY;
-const PI: f64 = f64::INFINITY;
-const FLAT: [f64; 11] = [1.0, 300.0, 0.0, 12.0, 900.0, 0.4, 0.5, 0.6, 0.0, 0.0, 0.5];
+pub const R: f64 = 6_371_000.0;
+pub const SEED: u64 = 7;
+pub const NI: f64 = f64::NEG_INFINITY;
+pub const PI: f64 = f64::INFINITY;
+pub const FLAT: [f64; 11] = [1.0, 300.0, 0.0, 12.0, 900.0, 0.4, 0.5, 0.6, 0.0, 0.0, 0.5];
 
 type Field<T> = Box<dyn Fn(Vec3) -> T + Sync>;
 
 /// A world written out as four functions of a direction.
-struct Synth {
-    drivers: Field<([f64; 11], Option<usize>)>,
-    height: Field<f64>,
-    liquid: Field<f64>,
-    slope: Field<f64>,
+pub struct Synth {
+    pub drivers: Field<([f64; 11], Option<usize>)>,
+    pub height: Field<f64>,
+    pub liquid: Field<f64>,
+    pub slope: Field<f64>,
 }
 
 impl Synth {
-    fn flat() -> Self {
+    pub fn flat() -> Self {
         Self { drivers: Box::new(|_| (FLAT, None)), height: Box::new(|_| 300.0), liquid: Box::new(|_| 0.0), slope: Box::new(|_| 1.0) }
     }
     fn with_drivers(mut self, f: impl Fn(Vec3) -> ([f64; 11], Option<usize>) + Sync + 'static) -> Self {
@@ -56,16 +56,16 @@ impl CoverInputs for Synth {
     }
 }
 
-fn resp(channel: &str, at: [f64; 4], breakup: f64) -> Response {
+pub fn resp(channel: &str, at: [f64; 4], breakup: f64) -> Response {
     Response { channel: channel_index(channel).expect("a GEN-221 channel"), at, breakup }
 }
 
-fn compat(pairs: &[(u16, f64)]) -> BTreeMap<u16, f64> {
+pub fn compat(pairs: &[(u16, f64)]) -> BTreeMap<u16, f64> {
     pairs.iter().copied().collect()
 }
 
 #[allow(clippy::too_many_arguments)]
-fn kind(
+pub fn kind(
     id: u16,
     name: &str,
     class: CoverClass,
@@ -83,7 +83,7 @@ fn cos_deg(d: f64) -> f64 {
 }
 
 /// The X2 table: rock class {boulder, scree from 30 degrees}, ground cover {grass clump}.
-fn x2_table() -> CoverKindTable {
+pub fn x2_table() -> CoverKindTable {
     let dry = resp("liquid_depth_m", [NI, NI, 0.0, 0.05], 0.0);
     CoverKindTable {
         kinds: vec![
@@ -136,40 +136,40 @@ fn three_class_table() -> CoverKindTable {
     t
 }
 
-fn without_class(t: &CoverKindTable, class: CoverClass) -> CoverKindTable {
+pub fn without_class(t: &CoverKindTable, class: CoverClass) -> CoverKindTable {
     CoverKindTable { kinds: t.kinds.iter().filter(|k| k.class != class).cloned().collect(), rules: t.rules.clone(), ..Default::default() }
 }
 
-fn tier(class: CoverClass) -> Tier {
+pub fn tier(class: CoverClass) -> Tier {
     Tier { class, sub: 0 }
 }
 
-fn params<'a>(radius_m: f64, mat: &'a SurfaceMaterialTable, table: &'a CoverKindTable) -> CoverParams<'a> {
+pub fn params<'a>(radius_m: f64, mat: &'a SurfaceMaterialTable, table: &'a CoverKindTable) -> CoverParams<'a> {
     CoverParams { radius_m, seed: SEED, materials: mat, table }
 }
 
-fn level(class: CoverClass) -> u8 {
+pub fn level(class: CoverClass) -> u8 {
     tier_level(R, tier(class))
 }
 
-fn centre() -> Vec3 {
+pub fn centre() -> Vec3 {
     face_to_direction(&TangentWarp, Face(0), 0.123, -0.071)
 }
 
 /// A gnomonic tangent frame at a patch centre: metres east and north.
-struct Frame {
-    up: Vec3,
-    east: Vec3,
-    north: Vec3,
+pub struct Frame {
+    pub up: Vec3,
+    pub east: Vec3,
+    pub north: Vec3,
 }
 
 impl Frame {
-    fn new(c: Vec3) -> Self {
+    pub fn new(c: Vec3) -> Self {
         let up = c.normalized();
         let east = Vec3::new(0.0, 0.0, 1.0).cross(up).normalized();
         Self { up, east, north: up.cross(east).normalized() }
     }
-    fn xy(&self, d: Vec3) -> (f64, f64) {
+    pub fn xy(&self, d: Vec3) -> (f64, f64) {
         let p = d * (1.0 / d.dot(self.up));
         (p.dot(self.east) * R, p.dot(self.north) * R)
     }
@@ -201,7 +201,7 @@ fn slope_fd_r(height: &dyn Fn(Vec3) -> f64, d: Vec3, radius: f64, baseline_m: f6
     n.dot(up).clamp(-1.0, 1.0)
 }
 
-fn flank_world() -> Synth {
+pub fn flank_world() -> Synth {
     Synth {
         drivers: Box::new(|d| {
             let s = slope_fd(&flank_height, d, 38.0);
@@ -213,7 +213,7 @@ fn flank_world() -> Synth {
     }
 }
 
-fn cells_around(c: Vec3, lvl: u8, half: i64) -> Vec<TileId> {
+pub fn cells_around(c: Vec3, lvl: u8, half: i64) -> Vec<TileId> {
     let base = TileId::from_direction(&TangentWarp, c, lvl);
     let mut v = Vec::new();
     for dy in -half..=half {
@@ -224,19 +224,19 @@ fn cells_around(c: Vec3, lvl: u8, half: i64) -> Vec<TileId> {
     v
 }
 
-fn place_all(w: &dyn CoverInputs, p: CoverParams<'_>, cells: &[TileId], t: Tier) -> Vec<PlacedCell> {
+pub fn place_all(w: &dyn CoverInputs, p: CoverParams<'_>, cells: &[TileId], t: Tier) -> Vec<PlacedCell> {
     cells.iter().map(|&c| place(w, p, c, t).unwrap()).collect()
 }
 
-fn all(cells: &[PlacedCell]) -> Vec<&PlacedInstance> {
+pub fn all(cells: &[PlacedCell]) -> Vec<&PlacedInstance> {
     cells.iter().flat_map(|c| c.instances.iter()).collect()
 }
 
-fn bits_of(cells: &[PlacedCell]) -> Vec<u64> {
+pub fn bits_of(cells: &[PlacedCell]) -> Vec<u64> {
     cells.iter().flat_map(|c| instance_bits(&c.instances)).collect()
 }
 
-fn chord_m(a: Vec3, b: Vec3) -> f64 {
+pub fn chord_m(a: Vec3, b: Vec3) -> f64 {
     (a - b).length() * R
 }
 
