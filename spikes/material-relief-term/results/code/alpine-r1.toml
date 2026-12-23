@@ -1,0 +1,23 @@
+# SPIKE-167 R1 variety check: alpine golden anchor (lat/lon of lit_default_world_alpine_30m_lowsun), 30 m and 1.8 m eye, low sun (~14 deg, cross-lit from camera right-front).
+
+[place]
+lat = -37.365351
+lon = -162.403135
+
+[[pose]]
+name = "alpine-30m-lowsun"
+altitude_m = 30.0
+back_m = 200.0
+heading_deg = 250.0
+pitch_deg = 10.0
+sun_local_hours = 15.54
+sun_declination_deg = 20.0
+
+[[pose]]
+name = "alpine-1p8m-lowsun"
+altitude_m = 1.8
+back_m = 40.0
+heading_deg = 250.0
+pitch_deg = 5.0
+sun_local_hours = 15.54
+sun_declination_deg = 20.0
