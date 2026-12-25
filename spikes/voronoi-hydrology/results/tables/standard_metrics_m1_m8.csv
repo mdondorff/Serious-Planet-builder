@@ -1,0 +1,19 @@
+region,face,seed,regional_cells,margin,split,metric,stage,baseline,result,label,script
+r1h_alpine,1,14,8352..=8543 x 768..=959,128,tuned_on,M1_longest_straight_river_km,any,not measured,not measured,NOT TESTED,
+r1h_alpine,1,14,8352..=8543 x 768..=959,128,tuned_on,M2_direction_bias_pm10deg,any,not measured,not measured,NOT TESTED,
+r1h_alpine,1,14,8352..=8543 x 768..=959,128,tuned_on,M3_X8_k5_all_cx_cv,K5_S0,+0.68 (+0.60 / +0.74) [B0_MAIN],+0.15 (+0.11 / +0.19) [C2c_VORO_2L_K7]; +0.05 (+0.08 / +0.03) [P2b],"MEASURED (r1h_alpine, seed 14, hydro_proto.rs & hydro_c2.rs)",hydro_c2.rs
+r1h_alpine,1,14,8352..=8543 x 768..=959,128,tuned_on,M4_relief_kept_2km_10km_pct,K7_B+L,100% / 100% (224 m / 795 m) [B0_MAIN_K7 p50],105.8% / 102.3% (237 m / 813 m) [C2c_VORO_2L_K7 p50],"MEASURED (r1h_alpine, seed 14, hydro_proto.rs & hydro_c2.rs)",hydro_c2.rs
+r1h_alpine,1,14,8352..=8543 x 768..=959,128,tuned_on,M5_river_bed_above_5m_upstream_pct,any,not measured,not measured,NOT TESTED,
+r1h_alpine,1,14,8352..=8543 x 768..=959,128,tuned_on,M6_land_below_5m_exit_pct,any,not measured,not measured,NOT TESTED,
+r1h_alpine,1,14,8352..=8543 x 768..=959,128,tuned_on,M7_lake_share_pct,K6,not measured (31 lakes in hydro_lab; area % not logged),not measured,NOT TESTED,
+r1h_alpine,1,14,8352..=8543 x 768..=959,128,tuned_on,M8_processor_time_s_4threads_xeon_2ghz,K5+K7,45.07 s [hydro_lab 4-tile] / 19.8 s [hydro_proto single-window],26.2 s [C2c_VORO_2L_K7]; 38.4 s [C2d_VORO_3L_PURE],"MEASURED (r1h_alpine, seed 14, hydro_lab.rs, hydro_proto.rs, hydro_c2.rs)",hydro_c2.rs
+f2_m3b_t59_45,2,14,5664..=5855 x 4320..=4511,128,unseen,M1_longest_straight_river_km,any,not measured,not measured,NOT TESTED,
+f2_m3b_t59_45,2,14,5664..=5855 x 4320..=4511,128,unseen,M2_direction_bias_pm10deg,any,not measured,not measured,NOT TESTED,
+f2_m3b_t59_45,2,14,5664..=5855 x 4320..=4511,128,unseen,M3_X8_k5_all_cx_cv,K5_S0_204m,not measured (only K7/e3p logged for PROD_M3b),+0.040 (+0.03 / +0.10) [VORO_2L_S0],"MEASURED (f2_m3b_t59_45, seed 14, hydro_promote)",cascade.rs
+f2_m3b_t59_45,2,14,5664..=5855 x 4320..=4511,128,unseen,M4_relief_kept_2km_10km_pct,runtime_e3p,100% / 100% (481 m / 1002 m) [PROD_M3b_e3p p95],98.3% / 99.5% (473 m / 997 m) [VORO_2L_e3p p95],"MEASURED (f2_m3b_t59_45, seed 14, hydro_promote)",cascade.rs
+f2_m3b_t59_45,2,14,5664..=5855 x 4320..=4511,128,unseen,M5_river_bed_above_5m_upstream_pct,K6_GEN189,not measured,0.0% on GEN-189 graph (0 BedRise across 17087 H1 & 5507 204m reaches; raw 102m bed not measured),"MEASURED (f2_m3b_t59_45, seed 14, hydro_promote)",graph_bridge.rs
+f2_m3b_t59_45,2,14,5664..=5855 x 4320..=4511,128,unseen,M6_land_below_5m_exit_pct,any,not measured,not measured (>0.5m regional share regressed 25.9% -> 32.3%),NOT TESTED,
+f2_m3b_t59_45,2,14,5664..=5855 x 4320..=4511,128,unseen,M7_lake_share_pct,K6,not measured,not measured,NOT TESTED,
+f2_m3b_t59_45,2,14,5664..=5855 x 4320..=4511,128,unseen,M8_processor_time_s_4threads_xeon_2ghz,K5+K7+e3p,42.73 s [PROD_M3b_K7+e3p],26.55 s [VORO_2L_K7+e3p+subcell],"MEASURED (f2_m3b_t59_45, seed 14, hydro_promote)",cascade.rs
+face2_continent,2,14,"s=[-0.62,0.38] t=[-0.92,0.08] 512x512 dx=9773m",0,tuned_on_primer,M1_to_M7,continental_K5,not measured,not measured,NOT TESTED,
+face2_continent,2,14,"s=[-0.62,0.38] t=[-0.92,0.08] 512x512 dx=9773m",0,tuned_on_primer,M8_processor_time_s_4threads_xeon_2ghz,continental_K5,1.01 s [M0_BASELINE],1.03-1.05 s [M3a/M3b hydro_rg]; 1.42-1.67 s [basin_budget],"MEASURED (face2_continent, seed 14, hydro_rg.rs & hydro_promote)",hydro_rg.rs

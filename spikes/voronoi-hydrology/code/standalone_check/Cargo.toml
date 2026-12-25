@@ -1,0 +1,9 @@
+[package]
+name = "voronoi-study-check"
+version = "0.1.0"
+edition = "2021"
+description = "Self-contained verification & invariant checker for the VORONOI study package (zero external dependencies)."
+
+[workspace]
+
+[dependencies]
