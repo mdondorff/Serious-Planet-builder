@@ -1,0 +1,119 @@
+{
+  "repository_commit": "47350b782ef16a9d5b0ab7d388983de766600206",
+  "production_default_baseline": {
+    "commit": "47350b782ef16a9d5b0ab7d388983de766600206",
+    "margin": 200,
+    "rivers_default": false
+  },
+  "regions": [
+    {
+      "name": "r1h_alpine",
+      "status": "tested",
+      "split": "tuned_on",
+      "face": 1,
+      "seed": 14,
+      "regional_cells": {
+        "i_min": 8352,
+        "i_max": 8543,
+        "j_min": 768,
+        "j_max": 959,
+        "width": 192,
+        "height": 192
+      },
+      "local_cells_102m": {
+        "x_min": 66816,
+        "x_max": 68351,
+        "y_min": 6144,
+        "y_max": 7679,
+        "width": 1536,
+        "height": 1536
+      },
+      "k7_tiles": {
+        "tx": [
+          87,
+          88
+        ],
+        "ty": [
+          8,
+          9
+        ]
+      },
+      "margin": 128,
+      "data_archive": "study-voronoi-data-1.zip + study-voronoi-data-2.zip"
+    },
+    {
+      "name": "f2_m3b_t59_45",
+      "status": "tested",
+      "split": "unseen_for_solver_params",
+      "face": 2,
+      "seed": 14,
+      "regional_cells": {
+        "i_min": 5664,
+        "i_max": 5855,
+        "j_min": 4320,
+        "j_max": 4511,
+        "width": 192,
+        "height": 192
+      },
+      "local_cells_102m": {
+        "x_min": 45312,
+        "x_max": 46847,
+        "y_min": 34560,
+        "y_max": 36095,
+        "width": 1536,
+        "height": 1536
+      },
+      "k7_tiles": {
+        "tx": [
+          59,
+          60
+        ],
+        "ty": [
+          45,
+          46
+        ]
+      },
+      "margin": 128,
+      "data_archive": "study-voronoi-data-2.zip + study-voronoi-data-3.zip"
+    },
+    {
+      "name": "face2_continent",
+      "status": "tested",
+      "split": "tuned_on_primer_and_basin_locks",
+      "face": 2,
+      "seed": 14,
+      "regional_cells": {
+        "note": "512x512 continental Voronoi preview at dx=9773m",
+        "s_range": [
+          -0.62,
+          0.38
+        ],
+        "t_range": [
+          -0.92,
+          0.08
+        ],
+        "width": 512,
+        "height": 512
+      },
+      "margin": 0,
+      "data_archive": "study-voronoi.zip"
+    },
+    {
+      "name": "r3b_lowland",
+      "status": "dropped_100pct_ocean",
+      "split": "untested",
+      "face": 2,
+      "seed": 14,
+      "regional_cells": {
+        "i_min": 10080,
+        "i_max": 10271,
+        "j_min": 8448,
+        "j_max": 8639,
+        "width": 192,
+        "height": 192
+      },
+      "margin": 128,
+      "note": "Dropped because chosen sub-box was 100% ocean (X8 = NaN in task-173.log)."
+    }
+  ]
+}
