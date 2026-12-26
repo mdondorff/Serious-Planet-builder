@@ -59,22 +59,26 @@ fn until_exact(rig: &mut LoopRig, req: &TerrainRequest) -> (u64, u64, u64) {
 /// Steep ground with wide bounds: ten octaves from 100 km to 200 m, 3 km high.
 struct Mountains;
 const OCTAVES: u32 = 10;
+/// 0.5 to the power `o`, exact.
+fn half_pow(o: u32) -> f64 {
+    1.0 / f64::from(1u32 << o)
+}
 impl Mountains {
     fn weight() -> f64 {
-        (0..OCTAVES).map(|o| 0.5f64.powi(o as i32)).sum()
+        (0..OCTAVES).map(|o| half_pow(o)).sum()
     }
 }
 impl HeightField for Mountains {
     fn height(&self, d: Vec3) -> f64 {
-        let octave = |o: u32| 0.5f64.powi(o as i32) * layer_noise_turned(7, 0x4c41, o, d * (400.0 * 2f64.powi(o as i32)));
+        let octave = |o: u32| half_pow(o) * layer_noise_turned(7, 0x4c41, o, d * (400.0 / half_pow(o)));
         3_000.0 * (0..OCTAVES).map(octave).sum::<f64>() / Mountains::weight()
     }
     fn height_bounds(&self, centre: Vec3, angular_radius: f64) -> (f64, f64) {
         let (mut lo, mut hi) = (0.0, 0.0);
         for o in 0..OCTAVES {
-            let (l, h) = layer_noise_bounds_turned(7, 0x4c41, o, centre, angular_radius, 400.0 * 2f64.powi(o as i32));
-            lo += 0.5f64.powi(o as i32) * l;
-            hi += 0.5f64.powi(o as i32) * h;
+            let (l, h) = layer_noise_bounds_turned(7, 0x4c41, o, centre, angular_radius, 400.0 / half_pow(o));
+            lo += half_pow(o) * l;
+            hi += half_pow(o) * h;
         }
         (3_000.0 * lo / Mountains::weight(), 3_000.0 * hi / Mountains::weight())
     }
