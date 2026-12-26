@@ -13,7 +13,7 @@ use planet_generators::global::read_elevation_c1;
 use planet_generators::runoff::{discharge_weight, pet_mm, runoff_mm};
 use planet_world_def::WorldDefinition;
 
-use crate::base_cache::{apply_e3p, load_or_eval_ref_base, local_dir, par_fill_f32};
+use crate::base_cache::{load_or_eval_ref_base, local_dir, par_fill_f32};
 use crate::params::Params;
 use crate::regions::RegionDef;
 
@@ -177,7 +177,6 @@ pub fn run_control(
     let surface = |d: Vec3| base_fn(d) + regional(d);
 
     let mut k7_unquant = s0.clone();
-    let mut l_quant = vec![0.0f32; w * h];
     let mut final_bl = s0.clone();
     for id in &tiles {
         if !tile_has_land(&tile_grid, *id, &surface, spec.sea_level_m, 8) {
@@ -191,7 +190,6 @@ pub fn run_control(
                 let p = (ty + cy) * w + tx + cx;
                 let idx = cy * t + cx;
                 k7_unquant[p] = (f64::from(base_l[p]) + f64::from(res.change[idx])) as f32;
-                l_quant[p] = stored[idx];
                 final_bl[p] = (f64::from(base_l[p]) + f64::from(stored[idx])) as f32;
             }
         }
@@ -209,16 +207,6 @@ pub fn run_control(
         title: "8 FINAL B+L (0.25m)".into(),
         z: final_bl,
         elapsed_s: 0.0,
-    });
-
-    let t8b = Instant::now();
-    let final_e3p = apply_e3p(&base_l, &l_quant, w, h);
-    let t8b_s = t8b.elapsed().as_secs_f64();
-    stages.push(StageSurface {
-        id: "08b_e3p".into(),
-        title: "8b RUNTIME e3p".into(),
-        z: final_e3p,
-        elapsed_s: t8b_s,
     });
 
     Ok(RunOutput {

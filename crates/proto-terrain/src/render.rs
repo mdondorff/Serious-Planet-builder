@@ -348,7 +348,7 @@ pub fn write_compare_sheet(
     let z_max = region_z_max(&ctrl.stages[0].z);
     let gain_boost = if z_max < 180.0 { 3.5 } else if z_max < 500.0 { 1.8 } else { 1.0 };
 
-    let pick_ids = ["02_base", "04_k5_s0", "08_final_bl", "08b_e3p"];
+    let pick_ids = ["02_base", "04_k5_s0", "08_final_bl"];
     let mut rows = 0usize;
     let mut panels = Vec::new();
     for id in pick_ids {

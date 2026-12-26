@@ -2,10 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use planet_generators::bake::inputs::BakeInputs;
 use planet_core::cube::face_to_direction;
 use planet_core::{Face, TangentWarp, Vec3};
-use planet_generators::erosion_layer::kernel_read;
+use planet_generators::bake::inputs::BakeInputs;
 
 pub fn par_fill_f32(out: &mut [f32], w: usize, threads: usize, f: &(dyn Fn(usize) -> f64 + Sync)) {
     let h = out.len() / w;
@@ -66,31 +65,4 @@ pub fn load_or_eval_ref_base(
     }
     std::fs::write(&path, raw).map_err(|e| format!("write cache {}: {e}", path.display()))?;
     Ok((out, false))
-}
-
-/// Reconstructs runtime `e3p` surface `B + kernel_read(L)` at cell centres (`fx = 0, fy = 0`) over a `w x h` grid.
-pub fn apply_e3p(base_l: &[f32], l_quant: &[f32], w: usize, h: usize) -> Vec<f32> {
-    assert_eq!(base_l.len(), w * h);
-    assert_eq!(l_quant.len(), w * h);
-    let at_l = |x: isize, y: isize| -> f64 {
-        let cx = x.clamp(0, w as isize - 1) as usize;
-        let cy = y.clamp(0, h as isize - 1) as usize;
-        f64::from(l_quant[cy * w + cx])
-    };
-    let mut out = vec![0.0f32; w * h];
-    for y in 0..h {
-        let yi = y as isize;
-        for x in 0..w {
-            let xi = x as isize;
-            let mut p = [[0.0f64; 4]; 4];
-            for (r, dy) in (-1..=2).enumerate() {
-                for (c, dx) in (-1..=2).enumerate() {
-                    p[r][c] = at_l(xi + dx, yi + dy);
-                }
-            }
-            let l_smooth = kernel_read(p, 0.0, 0.0);
-            out[y * w + x] = (f64::from(base_l[y * w + x]) + l_smooth) as f32;
-        }
-    }
-    out
 }
