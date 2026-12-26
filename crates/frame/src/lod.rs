@@ -178,6 +178,13 @@ impl LodParams {
         }
     }
 
+    /// These parameters for a target `height_px` high (VIEW-006): the tolerance keeps its share of the height, so `viewport_h_px / tau_px`,
+    /// the only form in which the selection reads the two, and with it the tiles of a view and of R, do not depend on the window's size.
+    pub fn for_target_height(&self, height_px: u32) -> LodParams {
+        let height = f64::from(height_px.max(1));
+        LodParams { viewport_h_px: height, tau_px: self.tau_px * height / self.viewport_h_px, ..self.clone() }
+    }
+
     /// The effective render floor (LOD-011): `min(min_level, max_level)`, so a body whose finest level is 0 to 2 draws down to its
     /// finest level without a flag. Every tile of this level is a root; there are `6 * 4^floor` of them (384 at floor 3).
     pub fn floor_level(&self) -> u8 {
