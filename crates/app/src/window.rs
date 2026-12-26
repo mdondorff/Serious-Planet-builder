@@ -597,13 +597,6 @@ pub fn on_resized(pending: Option<((u32, u32), u64)>, width: u32, height: u32, n
     }
 }
 
-/// The plan parameters for a target of `size`: the viewport height is the target's (the error tolerance stays in pixels); `None` when the
-/// parameters then fail their own check (a window too small for the cell count), and the old ones stay.
-pub fn lod_for_size(base: &LodParams, size: (u32, u32)) -> Option<LodParams> {
-    let lod = LodParams { viewport_h_px: f64::from(size.1), ..base.clone() };
-    lod.validate().ok().map(|()| lod)
-}
-
 /// The aspect (width over height) of a target size, as the camera's projection takes it.
 pub fn aspect_of(size: (u32, u32)) -> f64 {
     f64::from(size.0) / f64::from(size.1.max(1))
@@ -1058,15 +1051,13 @@ impl App<'_> {
         Ok(())
     }
 
-    /// The 3D target takes the window's size (VIEW-006): the renderer makes its targets again, the plan's viewport height follows, the
+    /// The 3D target takes the window's size (VIEW-006): the renderer makes its targets again, the plan's viewport height and pixel tolerance follow, the
     /// exposure snaps, and the lit path is warmed again at once so the first drawn frame after the resize creates and first-uses nothing
     /// (REND-017).
     fn apply_resize(&mut self, new: (u32, u32)) -> Result<(), String> {
         self.size = new;
         self.pending_resize = None;
-        if let Some(lod) = lod_for_size(&self.lod, new) {
-            self.lod = lod;
-        }
+        self.lod = LodParams { max_height_m: self.lod.max_height_m, ..self.cfg.lod.for_target_height(new.1) };
         let Some((look, atmosphere)) = self.state.as_ref().map(|st| (st.look, st.atmosphere)) else { return Ok(()) };
         let warm = self.lit_warm(new, &look, atmosphere)?;
         if let Some(st) = self.state.as_mut() {
@@ -3699,10 +3690,10 @@ mod resize_tests {
 
     // spec: VIEW-006
     #[test]
-    fn the_plan_parameters_follow_the_targets_height_and_keep_the_old_ones_when_they_would_fail() {
+    fn the_plan_parameters_of_a_grown_window_are_those_of_a_window_opened_at_that_size() {
         let base = LodParams { cells: 16, viewport_h_px: 720.0, tau_px: 2.5, max_level: 26, ..LodParams::earth_1080p() };
-        let tall = lod_for_size(&base, (1920, 1080)).expect("a taller target");
-        assert_eq!((tall.viewport_h_px, tall.tau_px, tall.max_height_m), (1080.0, 2.5, base.max_height_m));
-        assert!(lod_for_size(&base, (64, 20)).is_none(), "20 px high and 16 cells fail the parameters' own check (viewport / tau > 32)");
+        let tall = base.for_target_height(1080);
+        assert_eq!((tall.viewport_h_px, tall.tau_px, tall.max_height_m), (1080.0, 3.75, base.max_height_m));
+        assert!(base.for_target_height(20).validate().is_ok(), "a window 20 px high keeps the start's ratio, so its parameters stay valid");
     }
 }
