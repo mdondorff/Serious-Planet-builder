@@ -13,7 +13,7 @@ Measured in the managed loop over the baked alpine region (seed 14, K5 and K7 ch
 | loaded on the turn back from 10 / 40 / 90 degrees | 857 / 3,332 / 7,689 | 0 / 0 / 0 |
 | most nodes of a view that read the fine-channel atlas (1,024 slots) | 1,823 | 534 |
 
-The owner's frame 47911 had 8,086 plan nodes, which only the 480 ratio reaches at that place. That the owner's window had grown is inferred from it, not recorded.
+The owner's frame 47911 had 8,086 plan nodes, which only the 480 ratio reaches at that place. The owner maximised the window by hand (owner, 2026-12-26).
 
 ## What Changes
 - `LodParams::for_target_height`: the tolerance keeps its share of the height. The window's resize uses it on the start's parameters (VIEW-006).
