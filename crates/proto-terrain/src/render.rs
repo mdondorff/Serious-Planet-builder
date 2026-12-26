@@ -333,8 +333,7 @@ pub fn write_zoom1x_sheet(run: &RunOutput, out_path: &Path, commit: &str) -> Res
     img.write_png(out_path).map_err(|e| format!("write {}: {e}", out_path.display()))
 }
 
-/// Renders a side-by-side comparison sheet (Control vs Candidate) for matching stages.
-#[allow(dead_code)]
+/// Renders a side-by-side comparison sheet (Control vs Candidate) for matching stages (full region).
 pub fn write_compare_sheet(
     ctrl: &RunOutput,
     cand: &RunOutput,
@@ -356,11 +355,15 @@ pub fn write_compare_sheet(
             continue;
         };
         rows += 1;
-        let scale = if id == "02_base" { 10.0 } else { 50.0 };
-        panels.push(GridPanel { label: format!("CTRL {id} 315"), rgb: hillshade_rgb(&cs.z, &m, &view, SUN_NW_DEG, gain_boost) });
-        panels.push(GridPanel { label: format!("CAND {id} 315"), rgb: hillshade_rgb(&ns.z, &m, &view, SUN_NW_DEG, gain_boost) });
-        panels.push(GridPanel { label: format!("CTRL {id} 45"), rgb: hillshade_rgb(&cs.z, &m, &view, SUN_NE_DEG, gain_boost) });
-        panels.push(GridPanel { label: format!("CAND {id} 45"), rgb: hillshade_rgb(&ns.z, &m, &view, SUN_NE_DEG, gain_boost) });
+        let scale = if id == "02_base" {
+            if z_max < 250.0 { 5.0 } else { 15.0 }
+        } else {
+            25.0
+        };
+        panels.push(GridPanel { label: format!("CTRL {id} 315NW"), rgb: hillshade_rgb(&cs.z, &m, &view, SUN_NW_DEG, gain_boost) });
+        panels.push(GridPanel { label: format!("CAND {id} 315NW"), rgb: hillshade_rgb(&ns.z, &m, &view, SUN_NW_DEG, gain_boost) });
+        panels.push(GridPanel { label: format!("CTRL {id} 45NE"), rgb: hillshade_rgb(&cs.z, &m, &view, SUN_NE_DEG, gain_boost) });
+        panels.push(GridPanel { label: format!("CAND {id} 45NE"), rgb: hillshade_rgb(&ns.z, &m, &view, SUN_NE_DEG, gain_boost) });
         panels.push(GridPanel {
             label: format!("CAND-CTRL {id} (+/-{scale:.0}m)"),
             rgb: diff_rgb(&ns.z, &cs.z, &m, &view, scale),
@@ -370,8 +373,61 @@ pub fn write_compare_sheet(
         return Ok(());
     }
     let banner = format!(
-        "COMPARE {} | CTRL vs {} | F{} S{} m={} | {}",
-        ctrl.region.name, cand.label, ctrl.region.face, ctrl.region.seed, ctrl.margin, commit
+        "COMPARE {} | CTRL vs {} | F{} S{} m={} | {} | gain={:.1}x",
+        ctrl.region.name, cand.label, ctrl.region.face, ctrl.region.seed, ctrl.margin, commit, gain_boost
+    );
+    let img = compose_sheet(5, rows, pw, ph, &panels, &banner);
+    img.write_png(out_path).map_err(|e| format!("write {}: {e}", out_path.display()))
+}
+
+/// Renders a 1:1 full-resolution 512x512 central crop comparing Control vs Candidate at Base, K5 S0, and Final B+L.
+pub fn write_compare_zoom1x_sheet(
+    ctrl: &RunOutput,
+    cand: &RunOutput,
+    out_path: &Path,
+    commit: &str,
+) -> Result<(), String> {
+    let m = manifest_for(ctrl);
+    let sz = 512usize.min(ctrl.w).min(ctrl.h);
+    let view = View {
+        x: (ctrl.w - sz) / 2,
+        y: (ctrl.h - sz) / 2,
+        size_x: sz,
+        size_y: sz,
+        step: 1,
+    };
+    let (pw, ph) = view.px();
+    let z_max = region_z_max(&ctrl.stages[0].z);
+    let gain_boost = if z_max < 180.0 { 3.5 } else if z_max < 500.0 { 1.8 } else { 1.0 };
+
+    let pick_ids = ["02_base", "04_k5_s0", "08_final_bl"];
+    let mut rows = 0usize;
+    let mut panels = Vec::new();
+    for id in pick_ids {
+        let (Some(cs), Some(ns)) = (ctrl.stage(id), cand.stage(id)) else {
+            continue;
+        };
+        rows += 1;
+        let scale = if id == "02_base" {
+            if z_max < 250.0 { 5.0 } else { 15.0 }
+        } else {
+            25.0
+        };
+        panels.push(GridPanel { label: format!("CTRL {id} 1:1 315NW"), rgb: hillshade_rgb(&cs.z, &m, &view, SUN_NW_DEG, gain_boost) });
+        panels.push(GridPanel { label: format!("CAND {id} 1:1 315NW"), rgb: hillshade_rgb(&ns.z, &m, &view, SUN_NW_DEG, gain_boost) });
+        panels.push(GridPanel { label: format!("CTRL {id} 1:1 45NE"), rgb: hillshade_rgb(&cs.z, &m, &view, SUN_NE_DEG, gain_boost) });
+        panels.push(GridPanel { label: format!("CAND {id} 1:1 45NE"), rgb: hillshade_rgb(&ns.z, &m, &view, SUN_NE_DEG, gain_boost) });
+        panels.push(GridPanel {
+            label: format!("CAND-CTRL {id} (+/-{scale:.0}m)"),
+            rgb: diff_rgb(&ns.z, &cs.z, &m, &view, scale),
+        });
+    }
+    if rows == 0 {
+        return Ok(());
+    }
+    let banner = format!(
+        "COMPARE 1:1 {} (52km, 1px=102m) | CTRL vs {} | F{} S{} m={} | {} | gain={:.1}x",
+        ctrl.region.name, cand.label, ctrl.region.face, ctrl.region.seed, ctrl.margin, commit, gain_boost
     );
     let img = compose_sheet(5, rows, pw, ph, &panels, &banner);
     img.write_png(out_path).map_err(|e| format!("write {}: {e}", out_path.display()))

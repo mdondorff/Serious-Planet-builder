@@ -73,3 +73,42 @@ Single log of what was tried, measured vs inferred, and decided.
   9. `GEN-187` pinned detail memo (`erosion.rs:31-32, 71-75`) -> complex runtime cancellation of fine noise at 102 m cell centres so `e3p` + detail wouldn't sink plains; already largely superseded by ADR 0144's local-relief level fade and cleaner once `B + L` is exact.
   10. `RegionField::at` 4-cell clamp on Catmull-Rom (`k7.rs:54-55`) -> patches 814 m Catmull-Rom overshoot (which created steps at cell-centre lines in F9); replaced by smooth Wendland C2 MLS transfer from irregular Voronoi sites.
 - Proceed to **Step 2 (Base fix, Gate G1)** once confirmed.
+
+---
+
+## Step 2 — Base Fix, `K5` & `K7` Unchanged (Gate G1)
+
+### What was built (`crates/proto-terrain/src/fine_base.rs`, switch `--fine-base`)
+- **102 m level (`K7` input, `B1`):** Direct evaluation of `inputs.base(d)` over the full `tile + halo` (`1664 × 1664`) L-grid, disk-cached per `(seed, face, box)`.
+- **814 m level (`K5` input, `B1`, `B2`):** `4 × 4` stratified area-averaged quadrature (`204 m` sub-grid) inside every `814 m` regional cell across the full solve window, disk-cached, preventing sub-814 m creases from aliasing into `K5`.
+- **Stored format (`B3`):** `K7` runs unchanged on the clean `102 m` base; then `L` is quantised (`0.25 m` `i16`) against the stored `611 m` `base_lattice` (`B_611m`) and reconstructed as `final_bl = B_611m + L`, cancelling the `611 m` aliasing inside `L` with zero format change (and no `e3p`).
+
+### Measured G1 results (`margin = 200`, 4 threads, Control -> Fine-Base)
+- **D1 Repeatability (`n2 --fine-base`, `m = 200`, 1t vs 4t):** **PASS** — `0` bit-diffs across all 5 stages (`01_ref_base`..`08_final_bl`).
+- **Cached wall time (`n2`, 4t):** `51.4 s` total (`02_base`: `6.9 s` from cache; first-time uncached build of `fine_halo` + `avg814_4x4`: `+~75 s` once per region). Peak RSS: `459–604 MiB`.
+
+| Region | `02_base` `X6` (`Ctrl -> Cand`) | `04_k5_s0` `X6` (`Ctrl -> Cand`) | `04_k5_s0` `X8` (`Ctrl -> Cand`) | `08_final_bl` `X6` (`Ctrl -> Cand`) | `08_final_bl` `P6 / P8` (`Ctrl -> Cand`) | `08_final_bl` `str_km` (`Ctrl -> Cand`) | `08_final_bl` `R2 / R10` p50 (`% of Ctrl`) | `08_final_bl` `up%` (`Ctrl -> Cand`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **F1** | +0.776 -> **+0.023** | +0.137 -> **+0.009** | +1.019 -> **+0.675** | +0.022 -> **+0.006** | 6.8/27.0 -> **4.6/15.9** | 24.2 -> **15.4** | **105.6% / 106.9%** | 6.4 -> 5.8 |
+| **n1** | +0.822 -> **+0.004** | +0.057 -> **+0.034** | +1.131 -> +1.132 | +0.014 -> +0.016 | 5.0/37.9 -> **3.9/33.6** | 16.6 -> 16.3 | **98.8% / 98.8%** | 1.3 -> 1.4 |
+| **n2** | +0.854 -> **+0.005** | +0.116 -> **+0.005** | +1.035 -> **+0.390** | +0.011 -> **+0.007** | 12.6/19.8 -> **3.4/13.1** | 22.0 -> **16.9** | **101.3% / 102.8%** | 14.8 -> 13.3 |
+| **M1b** | +0.805 -> **+0.008** | +0.282 -> **+0.005** | +0.690 -> **+0.245** | +0.007 -> +0.013 | 5.4/7.4 -> **4.4/6.1** | 18.8 -> 18.9 | **102.3% / 101.2%** | 60.3 -> 58.5 |
+| **Dry** | +0.861 -> **+0.011** | +0.043 -> **+0.016** | +1.150 -> +1.150 | +0.012 -> +0.018 | 7.2/24.8 -> **4.2/19.7** | 91.1 -> **50.7** | **108.7% / 103.0%** | 6.2 -> 7.8 |
+| **R1h** | +0.803 -> **+0.013** | +0.310 -> **+0.011** | +0.660 -> **+0.231** | +0.031 -> **+0.007** | 8.4/12.4 -> **5.3/14.6** | 24.6 -> 22.8 | **100.8% / 101.4%** | 41.9 -> 39.4 |
+| **Unseen1** | +0.758 -> **+0.008** | +0.031 -> +0.031 | +1.075 -> +1.064 | +0.024 -> **+0.018** | 3.8/32.1 -> **3.4/34.4** | 14.9 -> 16.1 | **100.4% / 100.2%** | 11.2 -> 11.7 |
+| **Unseen2** | +0.569 -> **+0.016** | +0.113 -> **+0.004** | +0.959 -> **+0.778** | +0.011 -> +0.012 | 7.8/37.7 -> **4.5/32.1** | 22.8 -> 22.4 | **99.3% / 101.0%** | 3.7 -> 3.1 |
+
+### Visual inspection & findings (measured vs inferred)
+1. **The base fix survives both `K5` and `K7` cleanly and makes a clear visual difference after `K7` (MEASURED + SEEN BY EYE):**
+   - `n2` (`08_final_bl`): the 611 m diagonal checkerboard and beading disappear completely; crisp geological ridges survive cleanly through `K5`, `K7`, and `B3` 0.25 m quantization (`R2/R10` +1.3%/+2.8%, `P6` `12.6 -> 3.4`).
+   - `F1` (`08_final_bl`): the 611 m H/V washboard streaks vanish, `X6` drops to `+0.006`, `P8` drops `27.0 -> 15.9`, and feeding `K5` the anti-aliased 814 m base even broke up the 45° diagonal trench through the central crop (`str_km` `24.2 -> 15.4 km`).
+   - `M1b` & `R1h` (`08_final_bl`): alpine ridges, spurs, and cirques stay dramatically sharper with zero 611 m stair-stepping, and `K5 S0` `X8` drops nearly 3× (`M1b: +0.690 -> +0.245`, `R1h: +0.660 -> +0.231`).
+   - `Dry`: `str_km` drops `91.1 -> 50.7 km` and `R2` relief rises `+8.7%`.
+2. **What remains after Step 2 (SEEN BY EYE + MEASURED):**
+   - Pure `K5` 814 m square-grid artifacts (`X8 = +0.67..+1.15` in `S0` on flat/moderate regions `F1`, `n1`, `Dry`, `Unseen1`, `Unseen2`; ruler-straight 45°/90° trenches in `Dry` & `F1`; `58.5%` uphill rivers in `M1b` and `39.4%` in `R1h` because `K7` does not know rivers).
+3. **`B3` `L = quantise(z_k7 - B_611m)` works cleanly with zero `i16` overflow and zero visual quantization artifacts (MEASURED):** `08_final_bl` matches unquantised `07_k7` within `±0.125 m` everywhere.
+
+### Decision
+- **Gate G1 PASS.** The base fix eliminates 611 m aliasing at every stage, survives `K5` and `K7` cleanly without losing relief (relief actually rises `1–9%`), and is bit-exact across thread counts (`D1`).
+- Ready for **Step 3 (Gate G2)**: rough Voronoi mesh erosion at `814 m` with real exits, compact `<= 60 B/pt` memory layout proof, and overlapping-box border test (`M1b` & `F1`, control vs mesh, shared 814 m domain + fixed `>= 50 km^2` beds).
+

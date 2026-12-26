@@ -2,12 +2,13 @@
 //!
 //! Usage:
 //!   proto-terrain draw-unseen [--threads N]
-//!   proto-terrain bake --region <NAME|quick|all> [--margin 200|320] [--threads 4] [--out DIR] [--no-raw]
-//!   proto-terrain check-det --region <NAME> [--margin 200]
+//!   proto-terrain bake --region <NAME|quick|all> [--margin 200|320] [--threads 4] [--fine-base] [--out DIR] [--control-dir DIR] [--no-raw]
+//!   proto-terrain check-det --region <NAME> [--margin 200] [--fine-base]
 
 mod base_cache;
 mod control;
 mod dump;
+mod fine_base;
 mod metrics;
 mod params;
 mod regions;
@@ -16,19 +17,21 @@ mod render;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Instant;
 
 use planet_cache::global_store::class_inputs;
-use planet_cache::regions_file::SEED_WORLD_RADIUS_M;
+use planet_cache::regions_file::{RegionLayout, SEED_WORLD_RADIUS_M};
 use planet_generators::bake::inputs::BakeInputs;
 use planet_world_def::WorldDefinition;
 
-use crate::control::run_control;
+use crate::control::{run_control, RunOutput, StageSurface};
 use crate::dump::write_run_dump;
+use crate::fine_base::run_fine_base;
 use crate::metrics::{evaluate_stage, peak_rss_mib, StageMetrics};
 use crate::params::Params;
-use crate::regions::{draw_four_unseen, find_region, select_regions};
-use crate::render::{write_stage_sheet, write_zoom1x_sheet};
+use crate::regions::{draw_four_unseen, find_region, select_regions, RegionDef};
+use crate::render::{write_compare_sheet, write_compare_zoom1x_sheet, write_stage_sheet, write_zoom1x_sheet};
 
 fn git_short_sha() -> String {
     Command::new("git")
@@ -47,9 +50,9 @@ fn has_flag(args: &[String], flag: &str) -> bool {
     args.iter().any(|a| a == flag)
 }
 
-fn print_stage_table(region_name: &str, margin: usize, ms: &[StageMetrics]) {
+fn print_stage_table(region_name: &str, label: &str, margin: usize, ms: &[StageMetrics]) {
     println!(
-        "\n=== {region_name} (margin={margin}) ===\n{:<12} {:>6} {:>6} {:>5} {:>5} {:>7} {:>7} {:>6} {:>6} {:>7} {:>7} {:>6} {:>6} {:>6} {:>6}",
+        "\n=== {region_name} [{label}] (margin={margin}) ===\n{:<12} {:>6} {:>6} {:>5} {:>5} {:>7} {:>7} {:>6} {:>6} {:>7} {:>7} {:>6} {:>6} {:>6} {:>6}",
         "stage", "rmse", "maxE", "P6", "P8", "X6", "X8", "FFT102", "str_km", "b_vgrd", "b_chrd", "R2p50", "R10p50", "up%", "blk%"
     );
     for m in ms {
@@ -75,10 +78,10 @@ fn print_stage_table(region_name: &str, margin: usize, ms: &[StageMetrics]) {
 }
 
 fn get_or_build_seed<'a>(
-    cache: &'a mut BTreeMap<u64, (WorldDefinition, std::sync::Arc<BakeInputs>)>,
+    cache: &'a mut BTreeMap<u64, (WorldDefinition, Arc<BakeInputs>)>,
     seed: u64,
     threads: usize,
-) -> &'a (WorldDefinition, std::sync::Arc<BakeInputs>) {
+) -> &'a (WorldDefinition, Arc<BakeInputs>) {
     cache.entry(seed).or_insert_with(|| {
         let t0 = Instant::now();
         let def = WorldDefinition::single_planet(SEED_WORLD_RADIUS_M, seed);
@@ -90,8 +93,65 @@ fn get_or_build_seed<'a>(
     })
 }
 
-fn cmd_bake(args: &[String]) -> Result<(), String> {
-    let region_sel = arg_val(args, "--region").unwrap_or_else(|| "quick".into());
+fn read_f32_le(path: &Path, expected_len: usize) -> Option<Vec<f32>> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() != expected_len * 4 {
+        return None;
+    }
+    Some(bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
+}
+
+/// Loads a previously dumped control run from `ctrl_root/<name>_m<margin>/` so side-by-side sheets
+/// don't re-bake control every iteration.
+fn try_load_control(ctrl_root: &Path, reg: RegionDef, margin: usize, w: usize, h: usize, x0: usize, y0: usize) -> Option<RunOutput> {
+    let dir = ctrl_root.join(format!("{}_m{margin}", reg.name));
+    let n = w * h;
+    let stage_defs = [
+        ("01_ref_base", "1 REF BASE (102m)"),
+        ("02_base", "2 BASE (611m C1)"),
+        ("04_k5_s0", "4 K5 S0 (814m->102m)"),
+        ("07_k7", "7 K7 (102m float)"),
+        ("08_final_bl", "8 FINAL B+L (0.25m)"),
+    ];
+    let mut stages = Vec::new();
+    for (id, title) in stage_defs {
+        let z = read_f32_le(&dir.join(format!("{id}.f32")), n)?;
+        stages.push(StageSurface { id: id.into(), title: title.into(), z, elapsed_s: 0.0 });
+    }
+    let lake_mask_l = std::fs::read(dir.join("lake_mask.u8")).unwrap_or_else(|_| vec![0u8; n]);
+    Some(RunOutput {
+        label: "control".into(),
+        region: reg,
+        margin,
+        x0,
+        y0,
+        w,
+        h,
+        cell_m: planet_cache::window_reads::CELL_M,
+        stages,
+        lake_mask_l,
+        lake_count: 0,
+        total_s: 0.0,
+    })
+}
+
+fn run_pipeline(
+    def: &WorldDefinition,
+    inputs: &BakeInputs,
+    reg: RegionDef,
+    params: &Params,
+    cache_dir: &Path,
+) -> Result<RunOutput, String> {
+    if params.switches.is_control() {
+        run_control(def, inputs, reg, params, cache_dir)
+    } else if params.switches.fine_base && !params.switches.mesh_erosion {
+        run_fine_base(def, inputs, reg, params, cache_dir)
+    } else {
+        Err(format!("unsupported switch combination: {}", params.switches.label()))
+    }
+}
+
+fn parse_params(args: &[String]) -> Result<Params, String> {
     let mut params = Params::default();
     if let Some(m) = arg_val(args, "--margin") {
         params.margin = m.parse().map_err(|_| format!("bad --margin `{m}`"))?;
@@ -99,7 +159,23 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
     if let Some(t) = arg_val(args, "--threads") {
         params.threads = t.parse().map_err(|_| format!("bad --threads `{t}`"))?;
     }
-    let out_root = PathBuf::from(arg_val(args, "--out").unwrap_or_else(|| "target/proto-runs/g0".into()));
+    if has_flag(args, "--fine-base") {
+        params.switches.fine_base = true;
+    }
+    Ok(params)
+}
+
+fn cmd_bake(args: &[String]) -> Result<(), String> {
+    let region_sel = arg_val(args, "--region").unwrap_or_else(|| "quick".into());
+    let params = parse_params(args)?;
+    let out_root = PathBuf::from(arg_val(args, "--out").unwrap_or_else(|| {
+        if params.switches.is_control() {
+            "target/proto-runs/g0".into()
+        } else {
+            format!("target/proto-runs/{}", params.switches.label())
+        }
+    }));
+    let ctrl_root = PathBuf::from(arg_val(args, "--control-dir").unwrap_or_else(|| "target/proto-runs/g0".into()));
     let cache_dir = PathBuf::from(arg_val(args, "--cache").unwrap_or_else(|| "target/proto-cache".into()));
     let write_raw = !has_flag(args, "--no-raw");
 
@@ -111,15 +187,21 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
         "region,label,margin,stage,land_frac,rmse_ref_m,max_err_ref_m,p6_peak,p8_peak,x6_all,x8_all,x8_cx,x8_cv,fft102_lat,fft102_axis,rms102_m,straight_km,bias_vgrad,bias_agrad,bias_chord,r2_p50_m,r2_p95_m,r10_p50_m,r10_p95_m,uphill_pct,riv_len_km,blocked_pct,mean_fill_m,elapsed_s\n",
     );
 
-    let mut seed_cache: BTreeMap<u64, (WorldDefinition, std::sync::Arc<BakeInputs>)> = BTreeMap::new();
+    let mut seed_cache: BTreeMap<u64, (WorldDefinition, Arc<BakeInputs>)> = BTreeMap::new();
+    let _ = RegionLayout::PRODUCTION;
 
     for reg in regs {
         println!(
-            "\n>>> Baking {} (face={}, seed={}, margin={}, threads={})...",
-            reg.name, reg.face, reg.seed, params.margin, params.threads
+            "\n>>> Baking {} [{}] (face={}, seed={}, margin={}, threads={})...",
+            reg.name,
+            params.switches.label(),
+            reg.face,
+            reg.seed,
+            params.margin,
+            params.threads
         );
         let (def, inputs) = get_or_build_seed(&mut seed_cache, reg.seed, params.threads);
-        let run = run_control(def, inputs, reg, &params, &cache_dir)?;
+        let run = run_pipeline(def, inputs, reg, &params, &cache_dir)?;
         let ref_z = &run.stages[0].z;
 
         let mut all_metrics = Vec::with_capacity(run.stages.len());
@@ -162,7 +244,7 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
             all_hydros.push(h);
         }
 
-        print_stage_table(reg.name, params.margin, &all_metrics);
+        print_stage_table(reg.name, &run.label, params.margin, &all_metrics);
         println!(
             "  chain wall={:.1}s (lakes={}, peak RSS={:.0} MiB)",
             run.total_s,
@@ -178,6 +260,30 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
         }
         write_stage_sheet(&run, &all_hydros, &reg_dir.join(format!("{}_m{}_stages.png", reg.name, params.margin)), &commit)?;
         write_zoom1x_sheet(&run, &reg_dir.join(format!("{}_m{}_zoom1x.png", reg.name, params.margin)), &commit)?;
+
+        // Side-by-side Control vs Candidate sheets whenever running a non-control variant
+        if !params.switches.is_control() {
+            let ctrl = match try_load_control(&ctrl_root, reg, params.margin, run.w, run.h, run.x0, run.y0) {
+                Some(c) => c,
+                None => {
+                    let mut cp = params;
+                    cp.switches = Default::default();
+                    run_control(def, inputs, reg, &cp, &cache_dir)?
+                }
+            };
+            write_compare_sheet(
+                &ctrl,
+                &run,
+                &reg_dir.join(format!("{}_m{}_compare.png", reg.name, params.margin)),
+                &commit,
+            )?;
+            write_compare_zoom1x_sheet(
+                &ctrl,
+                &run,
+                &reg_dir.join(format!("{}_m{}_compare_zoom1x.png", reg.name, params.margin)),
+                &commit,
+            )?;
+        }
     }
 
     let summary_path = out_root.join(format!("summary_m{}.csv", params.margin));
@@ -189,22 +295,24 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
 fn cmd_check_det(args: &[String]) -> Result<(), String> {
     let name = arg_val(args, "--region").unwrap_or_else(|| "n2".into());
     let reg = find_region(&name).ok_or_else(|| format!("unknown region `{name}`"))?;
-    let mut p1 = Params::default();
-    if let Some(m) = arg_val(args, "--margin") {
-        p1.margin = m.parse().map_err(|_| format!("bad --margin `{m}`"))?;
-    }
+    let mut p1 = parse_params(args)?;
     p1.threads = 1;
     let mut p4 = p1;
     p4.threads = 4;
     let cache_dir = Path::new("target/proto-cache");
 
-    println!("Checking D1 bit-exactness on {} (margin={}): 1 thread vs 4 threads...", reg.name, p1.margin);
+    println!(
+        "Checking D1 bit-exactness on {} [{}] (margin={}): 1 thread vs 4 threads...",
+        reg.name,
+        p1.switches.label(),
+        p1.margin
+    );
     let def = WorldDefinition::single_planet(SEED_WORLD_RADIUS_M, reg.seed);
     let inputs = class_inputs(&def, reg.seed, 4);
     inputs.lithology();
     let _ = inputs.orography();
-    let r1 = run_control(&def, &inputs, reg, &p1, cache_dir)?;
-    let r4 = run_control(&def, &inputs, reg, &p4, cache_dir)?;
+    let r1 = run_pipeline(&def, &inputs, reg, &p1, cache_dir)?;
+    let r4 = run_pipeline(&def, &inputs, reg, &p4, cache_dir)?;
     assert_eq!(r1.stages.len(), r4.stages.len());
     for (s1, s4) in r1.stages.iter().zip(&r4.stages) {
         let mut diffs = 0usize;
