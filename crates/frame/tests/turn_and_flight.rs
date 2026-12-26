@@ -65,7 +65,7 @@ fn half_pow(o: u32) -> f64 {
 }
 impl Mountains {
     fn weight() -> f64 {
-        (0..OCTAVES).map(|o| half_pow(o)).sum()
+        (0..OCTAVES).map(half_pow).sum()
     }
 }
 impl HeightField for Mountains {
