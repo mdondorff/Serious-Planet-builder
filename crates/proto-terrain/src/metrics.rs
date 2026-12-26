@@ -1,0 +1,690 @@
+//! Quantitative terrain and hydrology measures (spec 1.5: A1, A2, A3, R1, W1, W2, C1).
+//! Identical definitions run on control and candidate surfaces, bit-deterministic (libm, fixed order).
+
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
+
+use planet_cache::metric_calibration::{lattice_excess_at, lattice_excess_concave_at, lattice_excess_convex_at};
+use planet_cache::window_reads::{axis_share, band_rms, lattice_share, percentile, relief_percentiles, square_cells, ReadBox};
+
+use crate::params::Params;
+
+/// Stage-level metrics (computed on any 102 m surface).
+#[derive(Clone, Debug)]
+pub struct StageMetrics {
+    pub stage_id: String,
+    pub land_frac: f64,
+    // A1: base error against finely evaluated reference, plus multi-period lattice spectral peaks & X8
+    pub rmse_vs_ref_m: f64,
+    pub max_err_vs_ref_m: f64,
+    pub p6_peak: f64,   // 611 m base lattice (period 6.0 L-cells) spectral peak-to-background ratio
+    pub p8_peak: f64,   // 814 m K5 lattice (period 8.0 L-cells) spectral peak-to-background ratio
+    pub x6_all: f64,    // period-6 lattice excess (611 m base lattice)
+    pub x8_all: f64,    // period-8 lattice excess (all)
+    pub x8_cx: f64,     // period-8 lattice excess (convex)
+    pub x8_cv: f64,     // period-8 lattice excess (concave)
+    pub fft102_lat: f64, // 2.5..6.5 L-cell lattice share (isotropic = 0.222)
+    pub fft102_axis: f64,
+    pub rms102_m: f64,
+    // A2: longest straight river (>= 200 km^2, within 250 m of chord), km
+    pub longest_straight_km: f64,
+    // A3: direction bias (within +/-10 deg of 0/45/90/135 minus isotropic 4/9)
+    pub dir_bias_valley_grad: f64, // terrain gradient on valley cells (A >= 1 km^2, slope >= 0.003)
+    pub dir_bias_all_grad: f64,    // terrain gradient on all sloped land cells (slope >= 0.005)
+    pub dir_bias_chord: f64,       // 8-cell chord tangent on valleys (A >= 5 km^2)
+    // R1: relief at 2 km and 10 km (p50 and p95, m)
+    pub relief_2km_p50_m: f64,
+    pub relief_2km_p95_m: f64,
+    pub relief_10km_p50_m: f64,
+    pub relief_10km_p95_m: f64,
+    // W1: uphill river length % (> 5 m above running upstream min on >= 200 km^2 rivers)
+    pub uphill_river_pct: f64,
+    pub river_length_km: f64,
+    // W2: blocked land % (> 5 m below lowest priority-flood exit)
+    pub blocked_land_pct: f64,
+    pub mean_fill_m: f64,
+}
+
+/// Hydrology extraction result reused for both metrics and optional river overlay rendering.
+#[derive(Clone, Debug)]
+pub struct HydroSummary {
+    pub area_m2: Vec<f64>,
+    #[allow(dead_code)]
+    pub filled: Vec<f64>,
+    #[allow(dead_code)]
+    pub receiver: Vec<i32>,
+    pub river_mask: Vec<u8>,
+    pub uphill_mask: Vec<u8>,
+}
+
+const DX8: [isize; 8] = [1, 1, 0, -1, -1, -1, 0, 1];
+const DY8: [isize; 8] = [0, 1, 1, 1, 0, -1, -1, -1];
+const DIST8: [f64; 8] = [1.0, std::f64::consts::SQRT_2, 1.0, std::f64::consts::SQRT_2, 1.0, std::f64::consts::SQRT_2, 1.0, std::f64::consts::SQRT_2];
+
+#[derive(Clone, Copy)]
+struct HeapItem {
+    z: f64,
+    idx: u32,
+}
+
+impl PartialEq for HeapItem {
+    fn eq(&self, other: &Self) -> bool {
+        self.z.to_bits() == other.z.to_bits() && self.idx == other.idx
+    }
+}
+impl Eq for HeapItem {}
+impl PartialOrd for HeapItem {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for HeapItem {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Min-heap by elevation, tie-broken deterministically by cell index.
+        other.z.total_cmp(&self.z).then_with(|| other.idx.cmp(&self.idx))
+    }
+}
+
+/// Marks cells that are part of the ocean (z <= 0 connected 8-way to the box border),
+/// so isolated inland depressions or river beds dipping <= 0 m are not misclassified as ocean outlets.
+fn connected_ocean(z: &[f64], w: usize, h: usize) -> Vec<bool> {
+    let n = w * h;
+    let mut ocean = vec![false; n];
+    let mut queue = std::collections::VecDeque::new();
+    for y in 0..h {
+        for x in 0..w {
+            if (x == 0 || y == 0 || x + 1 == w || y + 1 == h) && z[y * w + x] <= 0.0 {
+                let i = y * w + x;
+                ocean[i] = true;
+                queue.push_back(i);
+            }
+        }
+    }
+    while let Some(i) = queue.pop_front() {
+        let x = (i % w) as isize;
+        let y = (i / w) as isize;
+        for d in 0..8 {
+            let nx = x + DX8[d];
+            let ny = y + DY8[d];
+            if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                continue;
+            }
+            let ni = ny as usize * w + nx as usize;
+            if !ocean[ni] && z[ni] <= 0.0 {
+                ocean[ni] = true;
+                queue.push_back(ni);
+            }
+        }
+    }
+    ocean
+}
+
+/// Priority-flood (Barnes 2014) with small epsilon gradient + D8 routing & drainage area on a `w x h` grid.
+pub fn analyze_hydro(z: &[f64], w: usize, h: usize, cell_m: f64, params: &Params) -> (HydroSummary, f64, f64, f64, f64, f64, f64) {
+    let n = w * h;
+    let eps = 1.0e-4; // 0.1 mm step over flats so flow strictly descends
+    let ocean = connected_ocean(z, w, h);
+    let mut filled = vec![0.0f64; n];
+    let mut closed = vec![false; n];
+    let mut heap = BinaryHeap::with_capacity(w * 2 + h * 2);
+
+    // Seed outlets: box border and border-connected ocean only
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            let on_edge = x == 0 || y == 0 || x + 1 == w || y + 1 == h;
+            if on_edge || ocean[i] {
+                filled[i] = z[i];
+                closed[i] = true;
+                heap.push(HeapItem { z: z[i], idx: i as u32 });
+            }
+        }
+    }
+
+    // Also record order of popping (exact ascending filled order!)
+    let mut order = Vec::with_capacity(n);
+    while let Some(HeapItem { z: cz, idx }) = heap.pop() {
+        let i = idx as usize;
+        order.push(idx);
+        let x = (i % w) as isize;
+        let y = (i / w) as isize;
+        for d in 0..8 {
+            let nx = x + DX8[d];
+            let ny = y + DY8[d];
+            if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                continue;
+            }
+            let ni = ny as usize * w + nx as usize;
+            if closed[ni] {
+                continue;
+            }
+            closed[ni] = true;
+            let nz = z[ni].max(cz + eps * DIST8[d]);
+            filled[ni] = nz;
+            heap.push(HeapItem { z: nz, idx: ni as u32 });
+        }
+    }
+
+    // W2: blocked land (> blocked_tol_m below lowest exit)
+    let mut land_n = 0usize;
+    let mut blocked_n = 0usize;
+    let mut fill_sum = 0.0f64;
+    for y in 1..h.saturating_sub(1) {
+        for x in 1..w.saturating_sub(1) {
+            let i = y * w + x;
+            if !ocean[i] {
+                land_n += 1;
+                let depth = (filled[i] - z[i]).max(0.0);
+                fill_sum += depth;
+                if depth > params.blocked_tol_m {
+                    blocked_n += 1;
+                }
+            }
+        }
+    }
+    let blocked_pct = if land_n > 0 { 100.0 * blocked_n as f64 / land_n as f64 } else { 0.0 };
+    let mean_fill_m = if land_n > 0 { fill_sum / land_n as f64 } else { 0.0 };
+
+    // D8 steepest descent on `filled`
+    let mut receiver = vec![-1i32; n];
+    for y in 1..h.saturating_sub(1) {
+        for x in 1..w.saturating_sub(1) {
+            let i = y * w + x;
+            if ocean[i] {
+                continue;
+            }
+            let fi = filled[i];
+            let mut best_slope = 0.0f64;
+            let mut best_n = -1i32;
+            for d in 0..8 {
+                let ni = (y as isize + DY8[d]) as usize * w + (x as isize + DX8[d]) as usize;
+                let df = fi - filled[ni];
+                if df > 0.0 {
+                    let s = df / DIST8[d];
+                    if s > best_slope {
+                        best_slope = s;
+                        best_n = ni as i32;
+                    }
+                }
+            }
+            receiver[i] = best_n;
+        }
+    }
+
+    // Accumulate area in descending `filled` order (reverse of `order`)
+    let cell_area = cell_m * cell_m;
+    let mut area_m2 = vec![0.0f64; n];
+    for i in 0..n {
+        if !ocean[i] {
+            area_m2[i] = cell_area;
+        }
+    }
+    for &idx in order.iter().rev() {
+        let i = idx as usize;
+        let r = receiver[i];
+        if r >= 0 {
+            area_m2[r as usize] += area_m2[i];
+        }
+    }
+
+    // River mask (>= metric_river_min_m2) and W1 (uphill river length %)
+    // Topological pass in descending filled order tracking minimum upstream terrain z along river paths
+    let mut river_mask = vec![0u8; n];
+    let mut uphill_mask = vec![0u8; n];
+    let mut min_up = vec![f64::INFINITY; n];
+    for i in 0..n {
+        if !ocean[i] && area_m2[i] >= params.metric_river_min_m2 {
+            river_mask[i] = 1;
+            min_up[i] = z[i];
+        }
+    }
+    let mut total_riv_len_m = 0.0f64;
+    let mut uphill_riv_len_m = 0.0f64;
+    for &idx in order.iter().rev() {
+        let i = idx as usize;
+        if river_mask[i] == 0 {
+            continue;
+        }
+        let r = receiver[i];
+        if r < 0 {
+            continue;
+        }
+        let ru = r as usize;
+        let dx = ((ru % w) as isize - (i % w) as isize).abs();
+        let dy = ((ru / w) as isize - (i / w) as isize).abs();
+        let step_m = if dx + dy == 2 { cell_m * std::f64::consts::SQRT_2 } else { cell_m };
+        total_riv_len_m += step_m;
+        if z[ru] > min_up[i] + params.uphill_tol_m {
+            uphill_riv_len_m += step_m;
+            uphill_mask[ru] = 1;
+        }
+        if river_mask[ru] != 0 {
+            let propagated = min_up[i].min(z[ru]);
+            if propagated < min_up[ru] {
+                min_up[ru] = propagated;
+            }
+        }
+    }
+    let uphill_pct = if total_riv_len_m > 0.0 {
+        100.0 * uphill_riv_len_m / total_riv_len_m
+    } else {
+        0.0
+    };
+
+    // A2: longest straight river (>= metric_river_min_m2, within straight_tol_m of chord)
+    // Decompose river tree into continuous main-stem chains (each cell connects to its largest-area river donor)
+    let mut main_donor = vec![-1i32; n];
+    let mut main_donor_area = vec![0.0f64; n];
+    for i in 0..n {
+        if river_mask[i] == 0 {
+            continue;
+        }
+        let r = receiver[i];
+        if r >= 0 && river_mask[r as usize] != 0 && area_m2[i] > main_donor_area[r as usize] {
+            main_donor_area[r as usize] = area_m2[i];
+            main_donor[r as usize] = i as i32;
+        }
+    }
+    let mut is_chain_end = vec![false; n];
+    for i in 0..n {
+        if river_mask[i] == 0 {
+            continue;
+        }
+        let r = receiver[i];
+        if r < 0 || river_mask[r as usize] == 0 || main_donor[r as usize] != i as i32 {
+            is_chain_end[i] = true;
+        }
+    }
+    let mut longest_straight_m = 0.0f64;
+    let mut pts: Vec<(f64, f64)> = Vec::new();
+    for end in 0..n {
+        if !is_chain_end[end] {
+            continue;
+        }
+        pts.clear();
+        let mut cur = end as i32;
+        while cur >= 0 {
+            let cu = cur as usize;
+            pts.push(((cu % w) as f64 * cell_m, (cu / w) as f64 * cell_m));
+            cur = main_donor[cu];
+        }
+        if pts.len() < 2 {
+            continue;
+        }
+        pts.reverse();
+        let best = longest_straight_subchain(&pts, params.straight_tol_m);
+        if best > longest_straight_m {
+            longest_straight_m = best;
+        }
+    }
+
+    // A3 chord tangent bias over 8-cell steps along valleys (A >= 5 km^2)
+    let dir_bias_chord = valley_chord_bias(w, h, &area_m2, &receiver, 5.0e6, 8);
+
+    (
+        HydroSummary { area_m2, filled, receiver, river_mask, uphill_mask },
+        blocked_pct,
+        mean_fill_m,
+        uphill_pct,
+        total_riv_len_m / 1000.0,
+        longest_straight_m / 1000.0,
+        dir_bias_chord,
+    )
+}
+
+/// Longest straight sub-chain (chord length in m) such that all intermediate vertices lie within `tol_m` of segment `(p_i, p_j)`.
+fn longest_straight_subchain(pts: &[(f64, f64)], tol_m: f64) -> f64 {
+    let m = pts.len();
+    let mut best = 0.0f64;
+    let mut i = 0usize;
+    while i + 1 < m {
+        let mut j = i + 1;
+        while j < m {
+            let (x0, y0) = pts[i];
+            let (x1, y1) = pts[j];
+            let dx = x1 - x0;
+            let dy = y1 - y0;
+            let len = libm::hypot(dx, dy);
+            let mut ok = true;
+            if len > 1.0e-6 {
+                let inv = 1.0 / len;
+                for &(xk, yk) in &pts[i + 1..j] {
+                    let cross = libm::fabs((xk - x0) * dy - (yk - y0) * dx) * inv;
+                    if cross > tol_m {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                if len > best {
+                    best = len;
+                }
+                j += 1;
+            } else {
+                break;
+            }
+        }
+        i += 1;
+    }
+    best
+}
+
+/// Direction bias (within +/-10 deg of 0/45/90/135 minus isotropic 4/9) of `k`-step chords along valleys (`area >= min_area`).
+fn valley_chord_bias(w: usize, h: usize, area_m2: &[f64], receiver: &[i32], min_area: f64, steps: usize) -> f64 {
+    let mut hits = 0usize;
+    let mut total = 0usize;
+    for y in 0..h {
+        for x in 0..w {
+            let start = y * w + x;
+            if area_m2[start] < min_area {
+                continue;
+            }
+            let mut cur = start as i32;
+            for _ in 0..steps {
+                cur = receiver[cur as usize];
+                if cur < 0 {
+                    break;
+                }
+            }
+            if cur < 0 {
+                continue;
+            }
+            let cu = cur as usize;
+            let dx = (cu % w) as f64 - x as f64;
+            let dy = (cu / w) as f64 - y as f64;
+            if dx == 0.0 && dy == 0.0 {
+                continue;
+            }
+            total += 1;
+            if within_10deg_lattice(dx, dy) {
+                hits += 1;
+            }
+        }
+    }
+    if total == 0 {
+        return 0.0;
+    }
+    hits as f64 / total as f64 - (4.0 / 9.0)
+}
+
+#[inline]
+fn within_10deg_lattice(dx: f64, dy: f64) -> bool {
+    let deg = libm::atan2(dy, dx).to_degrees().rem_euclid(180.0);
+    let m45 = deg.rem_euclid(45.0);
+    m45 <= 10.0 || m45 >= 35.0
+}
+
+/// Gradient direction bias (within +/-10 deg of 0/45/90/135 minus isotropic 4/9).
+fn gradient_dir_bias(z: &[f64], w: usize, h: usize, cell_m: f64, area_m2: Option<&[f64]>, min_area: f64, min_slope: f64) -> f64 {
+    let mut hits = 0usize;
+    let mut total = 0usize;
+    let inv2 = 1.0 / (2.0 * cell_m);
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let i = y * w + x;
+            if z[i] <= 0.0 {
+                continue;
+            }
+            if let Some(a) = area_m2 {
+                if a[i] < min_area {
+                    continue;
+                }
+            }
+            let gx = (z[i + 1] - z[i - 1]) * inv2;
+            let gy = (z[i + w] - z[i - w]) * inv2;
+            let slope = libm::hypot(gx, gy);
+            if slope < min_slope {
+                continue;
+            }
+            total += 1;
+            if within_10deg_lattice(gx, gy) {
+                hits += 1;
+            }
+        }
+    }
+    if total == 0 {
+        return 0.0;
+    }
+    hits as f64 / total as f64 - (4.0 / 9.0)
+}
+
+/// Deterministic 1D radix-2 FFT using `libm` twiddles.
+fn fft1d(re: &mut [f64], im: &mut [f64]) {
+    let n = re.len();
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut len = 2;
+    while len <= n {
+        for s in (0..n).step_by(len) {
+            for k in 0..len / 2 {
+                let ang = -2.0 * std::f64::consts::PI * k as f64 / len as f64;
+                let (cr, ci) = (libm::cos(ang), libm::sin(ang));
+                let (ur, ui) = (re[s + k], im[s + k]);
+                let (xr, xi) = (re[s + k + len / 2], im[s + k + len / 2]);
+                let (vr, vi) = (xr * cr - xi * ci, xr * ci + xi * cr);
+                re[s + k] = ur + vr;
+                im[s + k] = ui + vi;
+                re[s + k + len / 2] = ur - vr;
+                im[s + k + len / 2] = ui - vi;
+            }
+        }
+        len <<= 1;
+    }
+}
+
+/// 2D Hann-windowed power spectrum of an `n x n` crop (power of two).
+fn power_spectrum_2d(crop: &[f64], n: usize) -> Vec<f64> {
+    let mean = crop.iter().sum::<f64>() / crop.len() as f64;
+    let hann = |i: usize| 0.5 - 0.5 * libm::cos(2.0 * std::f64::consts::PI * (i as f64 + 0.5) / n as f64);
+    let mut re: Vec<f64> = (0..n * n).map(|c| (crop[c] - mean) * hann(c % n) * hann(c / n)).collect();
+    let mut im = vec![0.0; n * n];
+    for r in 0..n {
+        fft1d(&mut re[r * n..(r + 1) * n], &mut im[r * n..(r + 1) * n]);
+    }
+    let (mut cr, mut ci) = (vec![0.0; n], vec![0.0; n]);
+    for c in 0..n {
+        for r in 0..n {
+            cr[r] = re[r * n + c];
+            ci[r] = im[r * n + c];
+        }
+        fft1d(&mut cr, &mut ci);
+        for r in 0..n {
+            re[r * n + c] = cr[r];
+            im[r * n + c] = ci[r];
+        }
+    }
+    (0..n * n).map(|c| re[c] * re[c] + im[c] * im[c]).collect()
+}
+
+/// Spectral peak-to-background ratio at exact lattice period `period_cells` (axial + diagonal fundamentals)
+/// over an `n x n` power spectrum. Isotropic fields score ~1..3; lattice aliasing spikes 10..1000+.
+fn lattice_period_peak_ratio(psd: &[f64], n: usize, period_cells: f64) -> f64 {
+    let k0 = n as f64 / period_cells;
+    let k_lo = k0 * 0.85;
+    let k_hi = k0 * 1.15;
+    let mut peak = 0.0f64;
+    let mut bg = Vec::new();
+    for r in 0..n {
+        let ky = if r <= n / 2 { r as f64 } else { r as f64 - n as f64 };
+        for c in 0..n {
+            let kx = if c <= n / 2 { c as f64 } else { c as f64 - n as f64 };
+            let kmag = libm::hypot(kx, ky);
+            let p = psd[r * n + c];
+            let near_axial = (libm::fabs(libm::fabs(kx) - k0) <= 1.5 && libm::fabs(ky) <= 1.5)
+                || (libm::fabs(libm::fabs(ky) - k0) <= 1.5 && libm::fabs(kx) <= 1.5);
+            let near_diag = libm::fabs(libm::fabs(kx) - k0) <= 1.5 && libm::fabs(libm::fabs(ky) - k0) <= 1.5;
+            if near_axial || near_diag {
+                if p > peak {
+                    peak = p;
+                }
+            } else if kmag >= k_lo && kmag <= k_hi {
+                bg.push(p);
+            }
+        }
+    }
+    if bg.is_empty() {
+        return 0.0;
+    }
+    bg.sort_by(f64::total_cmp);
+    let med = percentile(&bg, 50.0);
+    if med <= 1.0e-30 {
+        0.0
+    } else {
+        peak / med
+    }
+}
+
+/// Computes all Step-1 metrics for a single stage surface `z_f32` against `ref_base_f32`.
+pub fn evaluate_stage(
+    stage_id: &str,
+    z_f32: &[f32],
+    ref_base_f32: &[f32],
+    w: usize,
+    h: usize,
+    cell_m: f64,
+    params: &Params,
+) -> (StageMetrics, HydroSummary) {
+    let n = w * h;
+    let z: Vec<f64> = z_f32.iter().map(|&v| f64::from(v)).collect();
+
+    // Land mask & A1 error vs finely evaluated reference base
+    let mut mask = vec![false; n];
+    let mut land_n = 0usize;
+    let mut sq_sum = 0.0f64;
+    let mut max_err = 0.0f64;
+    for i in 0..n {
+        if z[i] > 0.0 {
+            mask[i] = true;
+            land_n += 1;
+            let d = libm::fabs(z[i] - f64::from(ref_base_f32[i]));
+            sq_sum += d * d;
+            if d > max_err {
+                max_err = d;
+            }
+        }
+    }
+    let land_frac = land_n as f64 / n as f64;
+    let rmse_vs_ref_m = if land_n > 0 { libm::sqrt(sq_sum / land_n as f64) } else { 0.0 };
+
+    // A1: X6 (period 6 = 611 m base), X8 (period 8 = 814 m K5) + multi-period 2D FFT
+    let x6_all = lattice_excess_at(&z, w, h, &mask, 6);
+    let x8_all = lattice_excess_at(&z, w, h, &mask, 8);
+    let x8_cx = lattice_excess_convex_at(&z, w, h, &mask, 8);
+    let x8_cv = lattice_excess_concave_at(&z, w, h, &mask, 8);
+
+    let mut p6s = Vec::new();
+    let mut p8s = Vec::new();
+    let mut lat102s = Vec::new();
+    let mut ax102s = Vec::new();
+    let mut rms102s = Vec::new();
+    let crop_n = 256usize;
+    let mut cy = 0usize;
+    while cy + crop_n <= h {
+        let mut cx = 0usize;
+        while cx + crop_n <= w {
+            let mut crop = Vec::with_capacity(crop_n * crop_n);
+            let mut land_crop = 0usize;
+            for dy in 0..crop_n {
+                for dx in 0..crop_n {
+                    let v = z[(cy + dy) * w + (cx + dx)];
+                    if v > 0.0 {
+                        land_crop += 1;
+                    }
+                    crop.push(v);
+                }
+            }
+            if land_crop * 10 >= crop_n * crop_n * 8 {
+                let psd = power_spectrum_2d(&crop, crop_n);
+                p6s.push(lattice_period_peak_ratio(&psd, crop_n, 6.0));
+                p8s.push(lattice_period_peak_ratio(&psd, crop_n, 8.0));
+                lat102s.push(lattice_share(&crop, crop_n, 2.5, 6.5));
+                ax102s.push(axis_share(&crop, crop_n, 2.5, 6.5));
+                rms102s.push(band_rms(&crop, crop_n, 2.5, 6.5));
+            }
+            cx += crop_n;
+        }
+        cy += crop_n;
+    }
+    let med_or_nan = |mut v: Vec<f64>| {
+        if v.is_empty() {
+            f64::NAN
+        } else {
+            v.sort_by(f64::total_cmp);
+            percentile(&v, 50.0)
+        }
+    };
+    let p6_peak = med_or_nan(p6s);
+    let p8_peak = med_or_nan(p8s);
+    let fft102_lat = med_or_nan(lat102s);
+    let fft102_axis = med_or_nan(ax102s);
+    let rms102_m = med_or_nan(rms102s);
+
+    // R1: 2 km and 10 km relief (p50 and p95)
+    let rbox = ReadBox { x0: 0, x1: w, y0: 0, y1: h };
+    let r2 = relief_percentiles(&z, w, h, rbox, square_cells(2.0), 7);
+    let r10 = relief_percentiles(&z, w, h, rbox, square_cells(10.0), 7);
+
+    // Hydrology: W1, W2, A2, A3
+    let (hydro, blocked_land_pct, mean_fill_m, uphill_river_pct, river_length_km, longest_straight_km, dir_bias_chord) =
+        analyze_hydro(&z, w, h, cell_m, params);
+    let dir_bias_valley_grad = gradient_dir_bias(&z, w, h, cell_m, Some(&hydro.area_m2), 1.0e6, 0.003);
+    let dir_bias_all_grad = gradient_dir_bias(&z, w, h, cell_m, None, 0.0, 0.005);
+
+    (
+        StageMetrics {
+            stage_id: stage_id.to_string(),
+            land_frac,
+            rmse_vs_ref_m,
+            max_err_vs_ref_m: max_err,
+            p6_peak,
+            p8_peak,
+            x6_all,
+            x8_all,
+            x8_cx,
+            x8_cv,
+            fft102_lat,
+            fft102_axis,
+            rms102_m,
+            longest_straight_km,
+            dir_bias_valley_grad,
+            dir_bias_all_grad,
+            dir_bias_chord,
+            relief_2km_p50_m: r2.p50,
+            relief_2km_p95_m: r2.p95,
+            relief_10km_p50_m: r10.p50,
+            relief_10km_p95_m: r10.p95,
+            uphill_river_pct,
+            river_length_km,
+            blocked_land_pct,
+            mean_fill_m,
+        },
+        hydro,
+    )
+}
+
+/// Reads Linux peak RSS (VmHWM) in MiB for C1 reporting.
+pub fn peak_rss_mib() -> f64 {
+    let Ok(text) = std::fs::read_to_string("/proc/self/status") else {
+        return 0.0;
+    };
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("VmHWM:") {
+            if let Some(kb) = rest.split_whitespace().next().and_then(|s| s.parse::<f64>().ok()) {
+                return kb / 1024.0;
+            }
+        }
+    }
+    0.0
+}
