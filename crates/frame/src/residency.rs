@@ -99,6 +99,9 @@ pub fn residency_set_field(
     let mut r = ResidencySet::from_selection(&selection, p.floor_level());
     // Every tile of R was visited by the selection, so its geometry and volume are in the cache: the bounds are lookups. They carry the
     // ceiling the selection was clamped to (ADR 0074), which the cover applies as the plan does.
-    r.bounds = cache.bounds_of(r.tiles.iter().map(|e| e.tile), position, map, field, p).with_ceiling(selection.ceiling.clone());
+    r.bounds = cache
+        .bounds_of(r.tiles.iter().map(|e| e.tile), position, map, field, p)
+        .with_ceiling(selection.ceiling.clone())
+        .with_level_starts(&selection.nodes, p.floor_level());
     r
 }
