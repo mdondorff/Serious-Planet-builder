@@ -65,12 +65,12 @@ pub fn write_run_dump(
 
     // Per-stage metrics CSV
     let mut csv = String::from(
-        "region,label,margin,stage,land_frac,rmse_ref_m,max_err_ref_m,p6_peak,p8_peak,x6_all,x8_all,x8_cx,x8_cv,fft102_lat,fft102_axis,rms102_m,straight_km,bias_vgrad,bias_agrad,bias_chord,r2_p50_m,r2_p95_m,r10_p50_m,r10_p95_m,uphill_pct,riv_len_km,blocked_pct,mean_fill_m\n",
+        "region,label,margin,stage,land_frac,rmse_ref_m,max_err_ref_m,p6_peak,p8_peak,x6_all,x8_all,x8_cx,x8_cv,lock6,lock8,lock2,lock_ctrl,fft102_lat,fft102_axis,rms102_m,straight_km,bias_vgrad,bias_agrad,bias_chord,r2_p50_m,r2_p95_m,r10_p50_m,r10_p95_m,uphill_pct,riv_len_km,blocked_pct,mean_fill_m\n",
     );
     for m in metrics {
         let _ = writeln!(
             csv,
-            "{},{},{},{},{:.4},{:.3},{:.3},{:.2},{:.2},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.2},{:.4},{:.4},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.1},{:.2},{:.3}",
+            "{},{},{},{},{:.4},{:.3},{:.3},{:.2},{:.2},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.2},{:.4},{:.4},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.1},{:.2},{:.3}",
             run.region.name,
             run.label,
             run.margin,
@@ -84,6 +84,10 @@ pub fn write_run_dump(
             m.x8_all,
             m.x8_cx,
             m.x8_cv,
+            m.lock6,
+            m.lock8,
+            m.lock2,
+            m.lock_ctrl,
             m.fft102_lat,
             m.fft102_axis,
             m.rms102_m,

@@ -347,25 +347,30 @@ pub fn write_compare_sheet(
     let z_max = region_z_max(&ctrl.stages[0].z);
     let gain_boost = if z_max < 180.0 { 3.5 } else if z_max < 500.0 { 1.8 } else { 1.0 };
 
-    let pick_ids = ["02_base", "04_k5_s0", "08_final_bl"];
+    // Pair (ctrl_stage_id, cand_stage_id, row_tag)
+    let pairs: &[(&str, &str, &str)] = &[
+        ("02_base", "02_base", "BASE"),
+        ("04_k5_s0", if cand.stage("04_mesh_814").is_some() { "04_mesh_814" } else { "04_k5_s0" }, "814M"),
+        ("08_final_bl", "08_final_bl", "FINAL"),
+    ];
     let mut rows = 0usize;
     let mut panels = Vec::new();
-    for id in pick_ids {
-        let (Some(cs), Some(ns)) = (ctrl.stage(id), cand.stage(id)) else {
+    for &(cid, nid, tag) in pairs {
+        let (Some(cs), Some(ns)) = (ctrl.stage(cid), cand.stage(nid)) else {
             continue;
         };
         rows += 1;
-        let scale = if id == "02_base" {
+        let scale = if tag == "BASE" {
             if z_max < 250.0 { 5.0 } else { 15.0 }
         } else {
             25.0
         };
-        panels.push(GridPanel { label: format!("CTRL {id} 315NW"), rgb: hillshade_rgb(&cs.z, &m, &view, SUN_NW_DEG, gain_boost) });
-        panels.push(GridPanel { label: format!("CAND {id} 315NW"), rgb: hillshade_rgb(&ns.z, &m, &view, SUN_NW_DEG, gain_boost) });
-        panels.push(GridPanel { label: format!("CTRL {id} 45NE"), rgb: hillshade_rgb(&cs.z, &m, &view, SUN_NE_DEG, gain_boost) });
-        panels.push(GridPanel { label: format!("CAND {id} 45NE"), rgb: hillshade_rgb(&ns.z, &m, &view, SUN_NE_DEG, gain_boost) });
+        panels.push(GridPanel { label: format!("CTRL {tag} 315NW"), rgb: hillshade_rgb(&cs.z, &m, &view, SUN_NW_DEG, gain_boost) });
+        panels.push(GridPanel { label: format!("CAND {tag} 315NW"), rgb: hillshade_rgb(&ns.z, &m, &view, SUN_NW_DEG, gain_boost) });
+        panels.push(GridPanel { label: format!("CTRL {tag} 45NE"), rgb: hillshade_rgb(&cs.z, &m, &view, SUN_NE_DEG, gain_boost) });
+        panels.push(GridPanel { label: format!("CAND {tag} 45NE"), rgb: hillshade_rgb(&ns.z, &m, &view, SUN_NE_DEG, gain_boost) });
         panels.push(GridPanel {
-            label: format!("CAND-CTRL {id} (+/-{scale:.0}m)"),
+            label: format!("CAND-CTRL {tag} (+/-{scale:.0}m)"),
             rgb: diff_rgb(&ns.z, &cs.z, &m, &view, scale),
         });
     }
@@ -380,7 +385,7 @@ pub fn write_compare_sheet(
     img.write_png(out_path).map_err(|e| format!("write {}: {e}", out_path.display()))
 }
 
-/// Renders a 1:1 full-resolution 512x512 central crop comparing Control vs Candidate at Base, K5 S0, and Final B+L.
+/// Renders a 1:1 full-resolution 512x512 central crop comparing Control vs Candidate at Base, 814m, and Final B+L.
 pub fn write_compare_zoom1x_sheet(
     ctrl: &RunOutput,
     cand: &RunOutput,
@@ -400,25 +405,29 @@ pub fn write_compare_zoom1x_sheet(
     let z_max = region_z_max(&ctrl.stages[0].z);
     let gain_boost = if z_max < 180.0 { 3.5 } else if z_max < 500.0 { 1.8 } else { 1.0 };
 
-    let pick_ids = ["02_base", "04_k5_s0", "08_final_bl"];
+    let pairs: &[(&str, &str, &str)] = &[
+        ("02_base", "02_base", "BASE"),
+        ("04_k5_s0", if cand.stage("04_mesh_814").is_some() { "04_mesh_814" } else { "04_k5_s0" }, "814M"),
+        ("08_final_bl", "08_final_bl", "FINAL"),
+    ];
     let mut rows = 0usize;
     let mut panels = Vec::new();
-    for id in pick_ids {
-        let (Some(cs), Some(ns)) = (ctrl.stage(id), cand.stage(id)) else {
+    for &(cid, nid, tag) in pairs {
+        let (Some(cs), Some(ns)) = (ctrl.stage(cid), cand.stage(nid)) else {
             continue;
         };
         rows += 1;
-        let scale = if id == "02_base" {
+        let scale = if tag == "BASE" {
             if z_max < 250.0 { 5.0 } else { 15.0 }
         } else {
             25.0
         };
-        panels.push(GridPanel { label: format!("CTRL {id} 1:1 315NW"), rgb: hillshade_rgb(&cs.z, &m, &view, SUN_NW_DEG, gain_boost) });
-        panels.push(GridPanel { label: format!("CAND {id} 1:1 315NW"), rgb: hillshade_rgb(&ns.z, &m, &view, SUN_NW_DEG, gain_boost) });
-        panels.push(GridPanel { label: format!("CTRL {id} 1:1 45NE"), rgb: hillshade_rgb(&cs.z, &m, &view, SUN_NE_DEG, gain_boost) });
-        panels.push(GridPanel { label: format!("CAND {id} 1:1 45NE"), rgb: hillshade_rgb(&ns.z, &m, &view, SUN_NE_DEG, gain_boost) });
+        panels.push(GridPanel { label: format!("CTRL {tag} 1:1 315NW"), rgb: hillshade_rgb(&cs.z, &m, &view, SUN_NW_DEG, gain_boost) });
+        panels.push(GridPanel { label: format!("CAND {tag} 1:1 315NW"), rgb: hillshade_rgb(&ns.z, &m, &view, SUN_NW_DEG, gain_boost) });
+        panels.push(GridPanel { label: format!("CTRL {tag} 1:1 45NE"), rgb: hillshade_rgb(&cs.z, &m, &view, SUN_NE_DEG, gain_boost) });
+        panels.push(GridPanel { label: format!("CAND {tag} 1:1 45NE"), rgb: hillshade_rgb(&ns.z, &m, &view, SUN_NE_DEG, gain_boost) });
         panels.push(GridPanel {
-            label: format!("CAND-CTRL {id} (+/-{scale:.0}m)"),
+            label: format!("CAND-CTRL {tag} (+/-{scale:.0}m)"),
             rgb: diff_rgb(&ns.z, &cs.z, &m, &view, scale),
         });
     }
@@ -430,5 +439,112 @@ pub fn write_compare_zoom1x_sheet(
         ctrl.region.name, cand.label, ctrl.region.face, ctrl.region.seed, ctrl.margin, commit, gain_boost
     );
     let img = compose_sheet(5, rows, pw, ph, &panels, &banner);
+    img.write_png(out_path).map_err(|e| format!("write {}: {e}", out_path.display()))
+}
+
+/// Renders Gate G2 border overlap sheet:
+/// Row 1: Stitched seam hillshade (Box A left of seam | Box B right of seam, 315NW, green ticks at seam)
+/// Row 2: Box B - Box A diff (+/-10 m) with green 10 km inner guard box
+/// Row 3: Box B - Box A diff (+/-1 m) with green 10 km inner guard box
+pub fn write_border_sheet(
+    region_name: &str,
+    margin: usize,
+    visuals: &[crate::mesh_erosion::BorderVisual],
+    guard_l: usize,
+    out_path: &Path,
+    commit: &str,
+) -> Result<(), String> {
+    if visuals.is_empty() {
+        return Ok(());
+    }
+    let ow = visuals[0].w;
+    let oh = visuals[0].h;
+    let step = (oh / 512).max(1);
+    let pw = ow / step;
+    let ph = oh / step;
+    let cols = visuals.len();
+    let mut panels = Vec::with_capacity(cols * 3);
+
+    let z_max = region_z_max(&visuals[0].stitched);
+    let gain_boost = if z_max < 180.0 { 3.5 } else if z_max < 500.0 { 1.8 } else { 1.0 };
+    let m = Manifest {
+        x0: 0,
+        y0: 0,
+        w: ow,
+        h: oh,
+        coarse: 8,
+        cell_m: planet_cache::window_reads::CELL_M,
+        sea_m: 0.0,
+        label: String::new(),
+        run: Vec::new(),
+    };
+    let view = View {
+        x: 0,
+        y: 0,
+        size_x: pw * step,
+        size_y: ph * step,
+        step,
+    };
+
+    // Row 1: Stitched seam hillshade (A left | B right) with green top/bottom ticks at seam_x
+    for vis in visuals {
+        let mut rgb = hillshade_rgb(&vis.stitched, &m, &view, SUN_NW_DEG, gain_boost);
+        let seam_px = pw / 2;
+        for py in 0..16usize.min(ph) {
+            for dx in -1isize..=1 {
+                let px = (seam_px as isize + dx).clamp(0, pw as isize - 1) as usize;
+                rgb[py * pw + px] = [0.1, 0.85, 0.2];
+                rgb[(ph - 1 - py) * pw + px] = [0.1, 0.85, 0.2];
+            }
+        }
+        panels.push(GridPanel {
+            label: format!("{} STITCH A|B", vis.label),
+            rgb,
+        });
+    }
+
+    // Rows 2 & 3: B - A diffs at +/-10 m and +/-1 m
+    for &scale_m in &[10.0f64, 1.0f64] {
+        for vis in visuals {
+            let mut rgb = vec![[0.88, 0.88, 0.88]; pw * ph];
+            let inv = 1.0 / (step * step) as f64;
+            for py in 0..ph {
+                for px in 0..pw {
+                    let mut sum = 0.0;
+                    for dy in 0..step {
+                        for dx in 0..step {
+                            sum += f64::from(vis.diff_ba[(py * step + dy) * vis.w + (px * step + dx)]);
+                        }
+                    }
+                    let d = (sum * inv / scale_m).clamp(-1.0, 1.0);
+                    rgb[py * pw + px] = if d < 0.0 {
+                        let t = -d;
+                        [0.92 * t + 0.90 * (1.0 - t), 0.14 * t + 0.90 * (1.0 - t), 0.14 * t + 0.90 * (1.0 - t)]
+                    } else {
+                        let t = d;
+                        [0.14 * t + 0.90 * (1.0 - t), 0.36 * t + 0.90 * (1.0 - t), 0.94 * t + 0.90 * (1.0 - t)]
+                    };
+                    // Mark 10 km inner guard box in green
+                    let lx = px * step;
+                    let ly = py * step;
+                    let on_x = lx.abs_diff(guard_l) < step || lx.abs_diff(vis.w - guard_l) < step;
+                    let on_y = ly.abs_diff(guard_l) < step || ly.abs_diff(oh - guard_l) < step;
+                    if (on_x && ly >= guard_l && ly <= oh - guard_l) || (on_y && lx >= guard_l && lx <= vis.w - guard_l) {
+                        rgb[py * pw + px] = [0.1, 0.72, 0.2];
+                    }
+                }
+            }
+            panels.push(GridPanel {
+                label: format!("{} (+/-{scale_m:.0}m)", vis.label),
+                rgb,
+            });
+        }
+    }
+
+    let banner = format!(
+        "G2 BORDER OVERLAP {} (78x156km, GREEN=10KM GUARD / SEAM) | m={} | {} | gain={:.1}x",
+        region_name, margin, commit, gain_boost
+    );
+    let img = compose_sheet(cols, 3, pw, ph, &panels, &banner);
     img.write_png(out_path).map_err(|e| format!("write {}: {e}", out_path.display()))
 }

@@ -112,3 +112,63 @@ Single log of what was tried, measured vs inferred, and decided.
 - **Gate G1 PASS.** The base fix eliminates 611 m aliasing at every stage, survives `K5` and `K7` cleanly without losing relief (relief actually rises `1–9%`), and is bit-exact across thread counts (`D1`).
 - Ready for **Step 3 (Gate G2)**: rough Voronoi mesh erosion at `814 m` with real exits, compact `<= 60 B/pt` memory layout proof, and overlapping-box border test (`M1b` & `F1`, control vs mesh, shared 814 m domain + fixed `>= 50 km^2` beds).
 
+
+---
+
+## Step 3 — Spec v3 Replan + Rough Approach C Voronoi Erosion, Memory Audit & Border Test (Gate G2)
+
+### Spec v3 Replan Summary
+- **K7 dropped (Approach C, Spec v3 §2.5 & §2.7):** `814 m` Voronoi mesh (`4×5`, `k_dt = 0.05`) → `204 m` Voronoi mesh (`4×3`, `k_dt = 0.05`, incise-only) → direct `102 m` Wendland $C^2$ MLS read (`R = 2.4`). Valleys, banks, and beds will be generated analytically from smooth river curves + B-spline prefiltered storage (`KR2`, `LR9`) in Step 6 instead of burning K7 trenches.
+- **Added v3 `A1` phase-lock metric (`metrics.rs`):** `lock6` (`611 m`), `lock8` (`814 m`), `lock2` (`204 m`) vs `lock_ctrl = max(lock5, lock7)` (pass bar `<= 1.5 * lock_ctrl`).
+- **Updated roadmap:**
+  - Step 3 (G2): Rough Approach C (`814 m` + `204 m`), compact landmass memory layout proof (`<= 60 B/site`), and overlapping-box border test (`F1`, `M1b`).
+  - Step 4 (G3): Refine `814 m` + `204 m` erosion with real coarse exits (`WP1`) & mesh-native basin crossings (`WP2`, ≤ 150 m cut); pass `A1`–`A3` & `R1` across all 8 spec regions, then run the 4 pre-registered unseen regions (`U3`–`U6`) once.
+  - Step 5 (G4): Pre-erosion & post-erosion lakes (`L1`–`L12`) on the mesh, plus lakes across borders.
+  - Step 6 (G5): Analytical smooth river curves, banks, beds (`LR5`), and B-spline prefiltered storage (`KR2`–`KR4`, `LR9`); pass `W1 < 1%`, `W2 <= 1%`.
+  - Step 7 (G6): Broad valleys from migrating rivers (`MV1`–`MV10`).
+  - Step 8 (G7): Fine channels down to `5 m` on `5×5 km` crops (`1–2 m` spacing) + local relief bank strip (`FC1`–`FC6`, `LR1`–`LR9`, `CR1`–`CR5`, `W4`–`W7`).
+
+### What was built (`voronoi.rs`, `mesh_erosion.rs`, `params.rs`, `metrics.rs`, `render.rs`, `main.rs`)
+- **`voronoi.rs`:** Full uniform jitter `(fx, fy) ∈ [0.02, 0.98]²` from `splitmix64(seed, face, level_tag, gx, gy)`, **zero Lloyd relaxation** (`E7`), zero stored coordinates; local `5×5` half-plane clipping with race-free parallel symmetrization (`0` symmetry violations) packed into `nbr_mask: u32` (4 B) + `area_q16: u16` (2 B) = **6 B/site persistent topology**; Wendland $C^2$ linear MLS evaluator `eval_mls`.
+- **`mesh_erosion.rs`:** Rough Approach C solver (`814 m` + `204 m`, K7 removed, zero legacy band-aids), disk-cached `4×4`/`2×2` area-averaged Voronoi bases, implicit MFD-DAG stream power + `1e-3`/`2e-4` breach (never below exit, `E3`) + ridge-preserving diffusion, broad `814 → 204` MLS transfer (`R = 4.0`, `E5`), smooth near-river floor fade (`306 → 816 m`, `E4`), and `204 → 102` MLS read (`R = 2.4`, `E7`) + `B3` `0.25 m` storage.
+- **Border boundary-condition discovery (MEASURED):**
+  - *Attempt 1 (thin fixed ribbon `core_c = 0.65`, not an outlet, uncapped `204 m` `max_area_m2 = 0`, `margin_204 = 56` = 11.4 km):* Sharing `814 m` cut `M1b` `in_p99` 13× (`91.50 → 7.00 m`) and `riv_p99` 18× (`185.00 → 10.25 m`), **but** left a `0.74%` (`in_max = 320.25 m`) red breach-wave tail along one `≥ 50 km²` mountain river on `M1b` and a `1.51%` (`in_max = 9.75 m`) western bank fan on `F1` where uncapped `204 m` `q_mfd` was truncated at Box B's western cutoff.
+  - *Attempt 2 (KEPT — watertight fixed-river sinks `core_c = 0.90`, `outlet204 = true` on fixed `≥ 50 km²` river sites, `mesh_204.max_area_m2 = 50 km²`, `margin_204 = 64` = 13.1 km):* Because the shared `814 m` solve already owns the `≥ 50 km²` network, treating those fixed beds as watertight `204 m` base-level sinks bounds every `204 m` catchment to `≤ 50 km²` and blocks cross-box `204 m` breach waves. Result: **`0.000 m` max difference across the entire 10 km inner overlap and `100.00%` river agreement on BOTH `F1` and `M1b`**, while simultaneously improving `up%` and `blk%` on all 3 regions.
+
+### Measured G2 Results
+1. **Memory & Symmetry Audit (`mem-audit --side 512 --threads 4`):** **PASS**
+   - `262,144` sites, **`0` symmetry violations** (`E7`).
+   - Persistent: `21 B/site` (`nbr_mask:4 + area_q16:2 + z:4 + coord:4 + k:2 + up:2 + ro:2 + flags:1`).
+   - Transient: `26 B/site` (`filled:4 + order:4 + mfd_area:4 + z_work:4 + recv:4 + exit:4 + heap:2`).
+   - Total: **`47 B/site`** (measured heap: `47.00 B/site`) → **`6.26 GiB` for 143M active land cells** (vs Gate G2 target `~60 B/site`, `<= 12 GiB`).
+2. **D1 Repeatability (`check-det --region n2 --margin 200 --mesh`, 1t vs 4t):** **PASS** — **`0` bit-diffs** across all 5 stages (`04_mesh_814`: `13.2 s`, `05_mesh_204`: `25.2 s` on 4t with cached bases).
+3. **Overlapping-Box Border Test (`shift = 96` reg = 78.1 km, `m = 200`, `10 km` inner guard):** **PASS**
+
+| Region | Mode | `in_max` (m) | `in_p99` (m) | `in_rms` (m) | `in>1m%` | `in>10m%` | `full_max` (m, 0 km) | `riv_ok%` | `riv_p99` (m) | `riv_max` (m) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **F1** | `control_indep` | 15.00 | 1.25 | 0.32 | 1.17% | 0.01% | 15.75 | 98.26% | 2.00 | 7.75 |
+| **F1** | `mesh_c_indep_814` | 10.75 | 1.50 | 0.35 | 1.83% | 0.00% | 13.00 | 95.75% | 2.50 | 9.00 |
+| **F1** | **`mesh_c_shared_814`** | **0.00** | **0.00** | **0.00** | **0.00%** | **0.00%** | **0.00** | **100.00%** | **0.00** | **0.00** |
+| **M1b** | `control_indep` | 362.75 | 91.50 | 16.45 | 12.31% | 5.50% | 362.75 | 92.15% | 185.00 | 307.00 |
+| **M1b** | `mesh_c_indep_814` | 286.50 | 124.50 | 22.10 | 19.24% | 10.35% | 286.50 | 90.70% | 179.25 | 263.25 |
+| **M1b** | **`mesh_c_shared_814`** | **0.00** | **0.00** | **0.00** | **0.00%** | **0.00%** | **0.25** | **100.00%** | **0.00** | **0.00** |
+
+4. **Rough Approach C Quality on `F1`, `n2`, `M1b` (`08_final_bl`, `m = 200`, NO K7, NO lakes):**
+
+| Region | `L6 / L8 / L2` (`Lctrl`) | `X8` (`Ctrl S0 -> Cand`) | `str_km` (`Ctrl -> Cand`) | `b_chrd` (`Ctrl -> Cand`) | `R2 / R10 p50` (`Ref -> Ctrl -> Cand`) | `up%` (`Ctrl -> Cand`) | `blk%` (`Ctrl -> Cand`) | Chain wall (4t, cached) |
+|---|---|---:|---:|---:|---|---:|---:|---:|
+| **F1** | 0.013 / 0.013 / 0.004 (`0.012`) | +1.019 -> **+0.014** | 24.2 -> **12.0** | +0.167 -> **+0.119** | 11.7/27.8 -> 21.4/58.0 -> 13.0/32.1 | 6.4 -> **3.8** | 1.41 -> **0.11** | 30.8 s |
+| **n2** | 0.008 / 0.010 / 0.001 (`0.006`) | +1.035 -> **+0.013** | 22.0 -> **10.2** | +0.116 -> **+0.044** | 54.9/134.2 -> 80.0/239.3 -> 66.8/172.2 | 14.8 -> **6.8** | 1.84 -> 2.03 | 62.3 s |
+| **M1b** | 0.010 / 0.011 / 0.001 (`0.012`) | +0.690 -> **+0.009** | 18.8 -> **17.2** | +0.188 -> **+0.136** | 705.8/2404.3 -> 786.8/2471.1 -> **767.5/2452.2** | 60.3 -> **49.5** | 10.48 -> **8.76** | 30.5 s |
+
+### Visual Inspection & Calibration Items Carried to Step 4 / Step 6 (SEEN BY EYE)
+1. **Zero grid artifacts across all 3 regions (SEEN BY EYE + MEASURED):** No 611 m checkerboard, no 814 m square craters, no 45° diagonal railway trench on `F1`, no K7 beads, no artificial flat K6 lake shelves on `M1b`, and zero visible step or broken river across the stitched seam on `F1` or `M1b`.
+2. **Calibration items noted for Step 4 (before refining):**
+   - *Plain & foothill relief (`F1`, `n2`):* `R2/R10` relief on `F1` (`13.0/32.1 m` vs Control `21.4/58.0 m`) and `n2` (`66.8/172.2 m` vs Control `80.0/239.3 m`) is gentler than Control (inferred: per-step `diff_kappa = 0.05` × 20 steps smooths low-slope plain/foothill ridges where `slope < 0.14`, and MFD splits discharge across multiple lower neighbors).
+   - *`204 m` mountain lowering (`M1b`):* `05_MESH_204 - PREV` shows broad `> 50 m` lowering on steep alpine flanks because `dx` drops 4× (`814 → 204 m`) while `k_dt = 0.05` was not scaled down on `204 m` (`incise_only = true`).
+   - *`n2` `L8 = 0.010` vs `Lctrl = 0.006`:* Strictly `1.67×` of a very tiny noise-floor `Lctrl = 0.006` (comparable to `ref_base`'s `L8 = 0.007` and `Lctrl = 0.014`); worth monitoring across all 8 regions in Step 4.
+3. **Noted for Step 6:** Faint 200–400 m polyline nibbles along the fixed `≥ 50 km²` trunk bed on `F1` (where discrete `814 m` edges are stamped into `204 m`) will disappear when smooth analytical river curves replace discrete polyline stamping in Step 6.
+
+### Decision
+- **Gate G2 PASS.** Compact landmass Voronoi memory layout (`47 B/site`, `6.26 GiB` for 143M cells, `0` symmetry violations), thread-invariant determinism (`0` bit-diffs), and overlapping-box border agreement (`0.00 m` max diff, `100.00%` river agreement inside the 10 km guard on both `F1` and `M1b`) are all verified.
+- Stopping and reporting Step 3 (Gate G2) for owner visual review before refining erosion across all 8 regions in Step 4 (Gate G3).

@@ -23,6 +23,10 @@ pub struct StageMetrics {
     pub x8_all: f64,    // period-8 lattice excess (all)
     pub x8_cx: f64,     // period-8 lattice excess (convex)
     pub x8_cv: f64,     // period-8 lattice excess (concave)
+    pub lock6: f64,     // v3 A1 phase-lock at period 6 (611 m)
+    pub lock8: f64,     // v3 A1 phase-lock at period 8 (814 m)
+    pub lock2: f64,     // v3 A1 phase-lock at period 2 (204 m)
+    pub lock_ctrl: f64, // v3 A1 control = max(lock5, lock7); pass mark: lock <= 1.5 * lock_ctrl
     pub fft102_lat: f64, // 2.5..6.5 L-cell lattice share (isotropic = 0.222)
     pub fft102_axis: f64,
     pub rms102_m: f64,
@@ -546,7 +550,57 @@ fn lattice_period_peak_ratio(psd: &[f64], n: usize, period_cells: f64) -> f64 {
     }
 }
 
-/// Computes all Step-1 metrics for a single stage surface `z_f32` against `ref_base_f32`.
+/// Spec v3 A1 lattice lock: mean |second difference| per phase of `period` along X and Y,
+/// returning `max(lock_x, lock_y)` where `lock = (max_phase - min_phase) / mean_phase`.
+fn phase_lock(z: &[f64], w: usize, h: usize, mask: &[bool], period: usize) -> f64 {
+    let mut sx = vec![0.0f64; period];
+    let mut cx = vec![0usize; period];
+    let mut sy = vec![0.0f64; period];
+    let mut cy = vec![0usize; period];
+    for y in 1..h - 1 {
+        let py = y % period;
+        for x in 1..w - 1 {
+            let i = y * w + x;
+            if !mask[i] {
+                continue;
+            }
+            let d2x = libm::fabs(z[i - 1] - 2.0 * z[i] + z[i + 1]);
+            let d2y = libm::fabs(z[i - w] - 2.0 * z[i] + z[i + w]);
+            let px = x % period;
+            sx[px] += d2x;
+            cx[px] += 1;
+            sy[py] += d2y;
+            cy[py] += 1;
+        }
+    }
+    let ratio = |s: &[f64], c: &[usize]| -> f64 {
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        let mut sum = 0.0;
+        let mut n = 0usize;
+        for (&sv, &cv) in s.iter().zip(c) {
+            if cv > 0 {
+                let m = sv / cv as f64;
+                if m < lo {
+                    lo = m;
+                }
+                if m > hi {
+                    hi = m;
+                }
+                sum += m;
+                n += 1;
+            }
+        }
+        if n == 0 || sum <= 1.0e-30 {
+            0.0
+        } else {
+            (hi - lo) / (sum / n as f64)
+        }
+    };
+    ratio(&sx, &cx).max(ratio(&sy, &cy))
+}
+
+/// Computes all Step-1..3 metrics for a single stage surface `z_f32` against `ref_base_f32`.
 pub fn evaluate_stage(
     stage_id: &str,
     z_f32: &[f32],
@@ -578,11 +632,15 @@ pub fn evaluate_stage(
     let land_frac = land_n as f64 / n as f64;
     let rmse_vs_ref_m = if land_n > 0 { libm::sqrt(sq_sum / land_n as f64) } else { 0.0 };
 
-    // A1: X6 (period 6 = 611 m base), X8 (period 8 = 814 m K5) + multi-period 2D FFT
+    // A1: X6/X8 + spec v3 phase-lock (periods 6, 8, 2 vs controls 5, 7) + multi-period 2D FFT
     let x6_all = lattice_excess_at(&z, w, h, &mask, 6);
     let x8_all = lattice_excess_at(&z, w, h, &mask, 8);
     let x8_cx = lattice_excess_convex_at(&z, w, h, &mask, 8);
     let x8_cv = lattice_excess_concave_at(&z, w, h, &mask, 8);
+    let lock6 = phase_lock(&z, w, h, &mask, 6);
+    let lock8 = phase_lock(&z, w, h, &mask, 8);
+    let lock2 = phase_lock(&z, w, h, &mask, 2);
+    let lock_ctrl = phase_lock(&z, w, h, &mask, 5).max(phase_lock(&z, w, h, &mask, 7));
 
     let mut p6s = Vec::new();
     let mut p8s = Vec::new();
@@ -654,6 +712,10 @@ pub fn evaluate_stage(
             x8_all,
             x8_cx,
             x8_cv,
+            lock6,
+            lock8,
+            lock2,
+            lock_ctrl,
             fft102_lat,
             fft102_axis,
             rms102_m,

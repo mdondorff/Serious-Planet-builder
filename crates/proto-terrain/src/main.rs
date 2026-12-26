@@ -1,18 +1,22 @@
-//! Prototype terrain & rivers harness CLI (Steps 1..7).
+//! Prototype terrain & rivers harness CLI (Steps 1..8).
 //!
 //! Usage:
 //!   proto-terrain draw-unseen [--threads N]
-//!   proto-terrain bake --region <NAME|quick|all> [--margin 200|320] [--threads 4] [--fine-base] [--out DIR] [--control-dir DIR] [--no-raw]
-//!   proto-terrain check-det --region <NAME> [--margin 200] [--fine-base]
+//!   proto-terrain mem-audit [--side 512] [--threads 4]
+//!   proto-terrain bake --region <NAME|quick|all> [--margin 200|320] [--threads 4] [--fine-base] [--mesh] [--no-fixed-rivers] [--out DIR] [--control-dir DIR] [--no-raw]
+//!   proto-terrain border --region <NAME> [--shift 96] [--margin 200|320] [--threads 4] [--out DIR]
+//!   proto-terrain check-det --region <NAME> [--margin 200] [--fine-base] [--mesh]
 
 mod base_cache;
 mod control;
 mod dump;
 mod fine_base;
+mod mesh_erosion;
 mod metrics;
 mod params;
 mod regions;
 mod render;
+mod voronoi;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -21,17 +25,19 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use planet_cache::global_store::class_inputs;
-use planet_cache::regions_file::{RegionLayout, SEED_WORLD_RADIUS_M};
+use planet_cache::regions_file::SEED_WORLD_RADIUS_M;
 use planet_generators::bake::inputs::BakeInputs;
 use planet_world_def::WorldDefinition;
 
 use crate::control::{run_control, RunOutput, StageSurface};
 use crate::dump::write_run_dump;
 use crate::fine_base::run_fine_base;
+use crate::mesh_erosion::{run_border_test, run_mesh_approach_c};
 use crate::metrics::{evaluate_stage, peak_rss_mib, StageMetrics};
 use crate::params::Params;
 use crate::regions::{draw_four_unseen, find_region, select_regions, RegionDef};
-use crate::render::{write_compare_sheet, write_compare_zoom1x_sheet, write_stage_sheet, write_zoom1x_sheet};
+use crate::render::{write_border_sheet, write_compare_sheet, write_compare_zoom1x_sheet, write_stage_sheet, write_zoom1x_sheet};
+use crate::voronoi::audit_landmass_memory;
 
 fn git_short_sha() -> String {
     Command::new("git")
@@ -52,27 +58,25 @@ fn has_flag(args: &[String], flag: &str) -> bool {
 
 fn print_stage_table(region_name: &str, label: &str, margin: usize, ms: &[StageMetrics]) {
     println!(
-        "\n=== {region_name} [{label}] (margin={margin}) ===\n{:<12} {:>6} {:>6} {:>5} {:>5} {:>7} {:>7} {:>6} {:>6} {:>7} {:>7} {:>6} {:>6} {:>6} {:>6}",
-        "stage", "rmse", "maxE", "P6", "P8", "X6", "X8", "FFT102", "str_km", "b_vgrd", "b_chrd", "R2p50", "R10p50", "up%", "blk%"
+        "\n=== {region_name} [{label}] (margin={margin}) ===\n{:<12} {:>6} {:>6} {:>6} {:>6} {:>6} {:>7} {:>6} {:>7} {:>6} {:>6} {:>6} {:>6}",
+        "stage", "L6", "L8", "L2", "Lctrl", "X8", "str_km", "b_chrd", "R2p50", "R10p50", "up%", "blk%", "FFT102"
     );
     for m in ms {
         println!(
-            "{:<12} {:>6.2} {:>6.1} {:>5.1} {:>5.1} {:>+7.3} {:>+7.3} {:>6.3} {:>6.1} {:>+7.3} {:>+7.3} {:>6.1} {:>6.1} {:>6.1} {:>6.2}",
+            "{:<12} {:>6.3} {:>6.3} {:>6.3} {:>6.3} {:>+6.3} {:>7.1} {:>+6.3} {:>7.1} {:>6.1} {:>6.1} {:>6.2} {:>6.3}",
             m.stage_id,
-            m.rmse_vs_ref_m,
-            m.max_err_vs_ref_m,
-            m.p6_peak,
-            m.p8_peak,
-            m.x6_all,
+            m.lock6,
+            m.lock8,
+            m.lock2,
+            m.lock_ctrl,
             m.x8_all,
-            m.fft102_lat,
             m.longest_straight_km,
-            m.dir_bias_valley_grad,
             m.dir_bias_chord,
             m.relief_2km_p50_m,
             m.relief_10km_p50_m,
             m.uphill_river_pct,
             m.blocked_land_pct,
+            m.fft102_lat,
         );
     }
 }
@@ -101,8 +105,6 @@ fn read_f32_le(path: &Path, expected_len: usize) -> Option<Vec<f32>> {
     Some(bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
 }
 
-/// Loads a previously dumped control run from `ctrl_root/<name>_m<margin>/` so side-by-side sheets
-/// don't re-bake control every iteration.
 fn try_load_control(ctrl_root: &Path, reg: RegionDef, margin: usize, w: usize, h: usize, x0: usize, y0: usize) -> Option<RunOutput> {
     let dir = ctrl_root.join(format!("{}_m{margin}", reg.name));
     let n = w * h;
@@ -144,7 +146,9 @@ fn run_pipeline(
 ) -> Result<RunOutput, String> {
     if params.switches.is_control() {
         run_control(def, inputs, reg, params, cache_dir)
-    } else if params.switches.fine_base && !params.switches.mesh_erosion {
+    } else if params.switches.mesh_erosion {
+        run_mesh_approach_c(def, inputs, reg, params, cache_dir)
+    } else if params.switches.fine_base {
         run_fine_base(def, inputs, reg, params, cache_dir)
     } else {
         Err(format!("unsupported switch combination: {}", params.switches.label()))
@@ -161,6 +165,11 @@ fn parse_params(args: &[String]) -> Result<Params, String> {
     }
     if has_flag(args, "--fine-base") {
         params.switches.fine_base = true;
+    }
+    if has_flag(args, "--mesh") {
+        params.switches.fine_base = true;
+        params.switches.mesh_erosion = true;
+        params.switches.fixed_rivers = !has_flag(args, "--no-fixed-rivers");
     }
     Ok(params)
 }
@@ -184,11 +193,10 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
     std::fs::create_dir_all(&out_root).map_err(|e| format!("mkdir {}: {e}", out_root.display()))?;
 
     let mut summary_csv = String::from(
-        "region,label,margin,stage,land_frac,rmse_ref_m,max_err_ref_m,p6_peak,p8_peak,x6_all,x8_all,x8_cx,x8_cv,fft102_lat,fft102_axis,rms102_m,straight_km,bias_vgrad,bias_agrad,bias_chord,r2_p50_m,r2_p95_m,r10_p50_m,r10_p95_m,uphill_pct,riv_len_km,blocked_pct,mean_fill_m,elapsed_s\n",
+        "region,label,margin,stage,land_frac,rmse_ref_m,max_err_ref_m,p6_peak,p8_peak,x6_all,x8_all,x8_cx,x8_cv,lock6,lock8,lock2,lock_ctrl,fft102_lat,fft102_axis,rms102_m,straight_km,bias_vgrad,bias_agrad,bias_chord,r2_p50_m,r2_p95_m,r10_p50_m,r10_p95_m,uphill_pct,riv_len_km,blocked_pct,mean_fill_m,elapsed_s\n",
     );
 
     let mut seed_cache: BTreeMap<u64, (WorldDefinition, Arc<BakeInputs>)> = BTreeMap::new();
-    let _ = RegionLayout::PRODUCTION;
 
     for reg in regs {
         println!(
@@ -209,7 +217,7 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
         for st in &run.stages {
             let (m, h) = evaluate_stage(&st.id, &st.z, ref_z, run.w, run.h, run.cell_m, &params);
             summary_csv.push_str(&format!(
-                "{},{},{},{},{:.4},{:.3},{:.3},{:.2},{:.2},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.2},{:.4},{:.4},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.1},{:.2},{:.3},{:.2}\n",
+                "{},{},{},{},{:.4},{:.3},{:.3},{:.2},{:.2},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.2},{:.4},{:.4},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.1},{:.2},{:.3},{:.2}\n",
                 run.region.name,
                 run.label,
                 run.margin,
@@ -223,6 +231,10 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
                 m.x8_all,
                 m.x8_cx,
                 m.x8_cv,
+                m.lock6,
+                m.lock8,
+                m.lock2,
+                m.lock_ctrl,
                 m.fft102_lat,
                 m.fft102_axis,
                 m.rms102_m,
@@ -261,7 +273,6 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
         write_stage_sheet(&run, &all_hydros, &reg_dir.join(format!("{}_m{}_stages.png", reg.name, params.margin)), &commit)?;
         write_zoom1x_sheet(&run, &reg_dir.join(format!("{}_m{}_zoom1x.png", reg.name, params.margin)), &commit)?;
 
-        // Side-by-side Control vs Candidate sheets whenever running a non-control variant
         if !params.switches.is_control() {
             let ctrl = match try_load_control(&ctrl_root, reg, params.margin, run.w, run.h, run.x0, run.y0) {
                 Some(c) => c,
@@ -289,6 +300,95 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
     let summary_path = out_root.join(format!("summary_m{}.csv", params.margin));
     std::fs::write(&summary_path, summary_csv).map_err(|e| format!("write {}: {e}", summary_path.display()))?;
     println!("\nWrote summary: {}", summary_path.display());
+    Ok(())
+}
+
+fn cmd_border(args: &[String]) -> Result<(), String> {
+    let region_sel = arg_val(args, "--region").unwrap_or_else(|| "M1b,F1".into());
+    let shift_reg: usize = arg_val(args, "--shift").and_then(|s| s.parse().ok()).unwrap_or(96);
+    let params = parse_params(args)?;
+    let out_root = PathBuf::from(arg_val(args, "--out").unwrap_or_else(|| "target/proto-runs/g2-border".into()));
+    let ctrl_root = PathBuf::from(arg_val(args, "--control-dir").unwrap_or_else(|| "target/proto-runs/g0".into()));
+    let cache_dir = PathBuf::from(arg_val(args, "--cache").unwrap_or_else(|| "target/proto-cache".into()));
+    std::fs::create_dir_all(&out_root).map_err(|e| format!("mkdir {}: {e}", out_root.display()))?;
+
+    let regs = select_regions(&region_sel)?;
+    let commit = git_short_sha();
+    let mut seed_cache: BTreeMap<u64, (WorldDefinition, Arc<BakeInputs>)> = BTreeMap::new();
+
+    for reg in regs {
+        println!(
+            "\n>>> Gate G2 Border Test: {} (shift={} reg = {:.1} km, margin={}, threads={})",
+            reg.name,
+            shift_reg,
+            shift_reg as f64 * 0.814,
+            params.margin,
+            params.threads
+        );
+        let (def, inputs) = get_or_build_seed(&mut seed_cache, reg.seed, params.threads);
+        let (stats, visuals) = run_border_test(def, inputs, reg, shift_reg, &params, &cache_dir, &ctrl_root)?;
+        println!(
+            "\n=== G2 BORDER OVERLAP: {} (10km inner guard) ===\n{:<20} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7}",
+            reg.name, "mode", "in_max", "in_p99", "in_rms", "in>1m%", "in>10%", "riv_ok%", "riv_p99", "riv_max"
+        );
+        let mut csv = String::from(
+            "region,margin,shift_reg,mode,in_max_m,in_p99_m,in_rmse_m,in_over_1m_pct,in_over_10m_pct,full_max_m,full_over_1m_pct,river_match_pct,river_p99_dz_m,river_max_dz_m\n",
+        );
+        for s in &stats {
+            println!(
+                "{:<20} {:>7.2} {:>7.2} {:>7.2} {:>6.2}% {:>6.2}% {:>6.2}% {:>7.2} {:>7.2}",
+                s.mode,
+                s.inner_max_m,
+                s.inner_p99_m,
+                s.inner_rmse_m,
+                s.inner_over_1m_pct,
+                s.inner_over_10m_pct,
+                s.river_match_pct,
+                s.river_p99_dz_m,
+                s.river_max_dz_m,
+            );
+            csv.push_str(&format!(
+                "{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.2},{:.3},{:.3}\n",
+                reg.name,
+                params.margin,
+                shift_reg,
+                s.mode,
+                s.inner_max_m,
+                s.inner_p99_m,
+                s.inner_rmse_m,
+                s.inner_over_1m_pct,
+                s.inner_over_10m_pct,
+                s.full_max_m,
+                s.full_over_1m_pct,
+                s.river_match_pct,
+                s.river_p99_dz_m,
+                s.river_max_dz_m,
+            ));
+        }
+        let csv_path = out_root.join(format!("border_{}_m{}.csv", reg.name, params.margin));
+        std::fs::write(&csv_path, csv).map_err(|e| format!("write {}: {e}", csv_path.display()))?;
+        let png_path = out_root.join(format!("border_{}_m{}.png", reg.name, params.margin));
+        write_border_sheet(reg.name, params.margin, &visuals, 100, &png_path, &commit)?;
+        println!("  wrote {} and {}", png_path.display(), csv_path.display());
+    }
+    Ok(())
+}
+
+fn cmd_mem_audit(args: &[String]) -> Result<(), String> {
+    let side: usize = arg_val(args, "--side").and_then(|s| s.parse().ok()).unwrap_or(512);
+    let threads: usize = arg_val(args, "--threads").and_then(|s| s.parse().ok()).unwrap_or(4);
+    let a = audit_landmass_memory(side, threads);
+    println!("=== Gate G2 Compact Landmass Voronoi Memory Audit ===");
+    println!("  sample patch:       {} x {} ({} sites)", side, side, a.measured_sample_n);
+    println!("  symmetry check:     {} violations (E7)", a.symmetry_violations);
+    println!("  persistent layout:  {} B/site (nbr_mask:4 + area_q16:2 + z:4 + coord:4 + k:2 + up:2 + ro:2 + flags:1)", a.persistent_b_per_site);
+    println!("  transient layout:   {} B/site (filled:4 + order:4 + mfd_area:4 + z_work:4 + recv:4 + exit:4 + heap:2)", a.transient_b_per_site);
+    println!("  total layout:       {} B/site (measured heap: {:.2} B/site)", a.total_b_per_site, a.measured_sample_b_per_site);
+    println!("  143M landmass RAM:  {:.2} GiB (budget <= 12.00 GiB, G2 target ~60 B/site)", a.projected_143m_gib);
+    if a.symmetry_violations != 0 || a.total_b_per_site > 60 {
+        return Err("Gate G2 memory/symmetry audit FAILED".into());
+    }
+    println!("G2 MEMORY AUDIT PASS (<= 60 B/site, 0 symmetry violations).");
     Ok(())
 }
 
@@ -338,9 +438,11 @@ fn main() {
             draw_four_unseen(t);
             Ok(())
         }
+        Some("mem-audit") => cmd_mem_audit(&args[1..]),
         Some("bake") => cmd_bake(&args[1..]),
+        Some("border") => cmd_border(&args[1..]),
         Some("check-det") => cmd_check_det(&args[1..]),
-        _ => Err("usage: proto-terrain <draw-unseen|bake|check-det> [options]".into()),
+        _ => Err("usage: proto-terrain <draw-unseen|mem-audit|bake|border|check-det> [options]".into()),
     };
     if let Err(e) = res {
         eprintln!("error: {e}");
