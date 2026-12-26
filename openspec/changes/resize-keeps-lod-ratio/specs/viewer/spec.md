@@ -5,7 +5,7 @@ The window surface SHALL show the terrain renderer's colour target scaled to fit
 
 Verify: A, C
 Status: active
-Source: ADR 0015, ADR 0042 point 4, owner 2026-10-30 (the 3D target kept its size after a window resize)
+Source: ADR 0015, ADR 0042 point 4, owner 2026-10-30 (the 3D target kept its size after a window resize), owner 2026-12-26 (tiles reloaded after a small turn in a maximised window), VIEW-070
 
 #### Scenario: Fit
 - **WHEN** a 4x2 frame is blitted into a square target

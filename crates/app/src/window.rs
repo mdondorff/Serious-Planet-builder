@@ -597,6 +597,12 @@ pub fn on_resized(pending: Option<((u32, u32), u64)>, width: u32, height: u32, n
     }
 }
 
+/// The plan parameters of a window resized to `height` (VIEW-006): the start's with its tolerance at the same share of the height, and the
+/// height bound in use (an edit may have raised it over the start's).
+pub fn resized_lod(start: &LodParams, current: &LodParams, height: u32) -> LodParams {
+    LodParams { max_height_m: current.max_height_m, ..start.for_target_height(height) }
+}
+
 /// The aspect (width over height) of a target size, as the camera's projection takes it.
 pub fn aspect_of(size: (u32, u32)) -> f64 {
     f64::from(size.0) / f64::from(size.1.max(1))
@@ -1057,7 +1063,7 @@ impl App<'_> {
     fn apply_resize(&mut self, new: (u32, u32)) -> Result<(), String> {
         self.size = new;
         self.pending_resize = None;
-        self.lod = LodParams { max_height_m: self.lod.max_height_m, ..self.cfg.lod.for_target_height(new.1) };
+        self.lod = resized_lod(&self.cfg.lod, &self.lod, new.1);
         let Some((look, atmosphere)) = self.state.as_ref().map(|st| (st.look, st.atmosphere)) else { return Ok(()) };
         let warm = self.lit_warm(new, &look, atmosphere)?;
         if let Some(st) = self.state.as_mut() {
@@ -3692,8 +3698,14 @@ mod resize_tests {
     #[test]
     fn the_plan_parameters_of_a_grown_window_are_those_of_a_window_opened_at_that_size() {
         let base = LodParams { cells: 16, viewport_h_px: 720.0, tau_px: 2.5, max_level: 26, ..LodParams::earth_1080p() };
-        let tall = base.for_target_height(1080);
-        assert_eq!((tall.viewport_h_px, tall.tau_px, tall.max_height_m), (1080.0, 3.75, base.max_height_m));
-        assert!(base.for_target_height(20).validate().is_ok(), "a window 20 px high keeps the start's ratio, so its parameters stay valid");
+        let raised = LodParams { max_height_m: base.max_height_m + 500.0, ..base.clone() };
+        let tall = resized_lod(&base, &raised, 1080);
+        assert_eq!((tall.viewport_h_px, tall.tau_px, tall.max_height_m), (1080.0, 3.75, raised.max_height_m));
+        // A second resize starts from the start's parameters again: no rounding gathers, and the way back is exact.
+        assert_eq!(resized_lod(&base, &tall, 720), raised);
+        assert!(
+            resized_lod(&base, &raised, 20).validate().is_ok(),
+            "a window 20 px high keeps the start's ratio, so its parameters stay valid"
+        );
     }
 }

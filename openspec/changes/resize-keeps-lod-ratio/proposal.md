@@ -16,13 +16,13 @@ Measured in the managed loop over the baked alpine region (seed 14, K5 and K7 ch
 The owner's frame 47911 had 8,086 plan nodes, which only the 480 ratio reaches at that place. The owner maximised the window by hand (owner, 2026-12-26).
 
 ## What Changes
-- `LodParams::for_target_height`: the tolerance keeps its share of the height. The window's resize uses it on the start's parameters (VIEW-006).
+- `LodParams::for_target_height`: the tolerance keeps its share of the height. The window's resize uses it on the start's parameters (`resized_lod`, VIEW-006).
 - `lod_for_size` is removed: at a constant ratio the parameters cannot fail their check. Its test pinned the kept 3 px (the fault) and is replaced by one of the new rule.
 - TEST-257: the turn and back in a grown window, tier A, counts only.
 
 ## Impact
 - Specs: VIEW-006 modified, TEST-257 added.
-- Look: a window that grew draws at the intended 6 px of 1440 instead of 3 px, so its ground is coarser than the owner has seen in a grown window, and equal to that of `--size 2560x1440`. `--tau 3` asks for the finer one, over the cap.
+- Look: a window that grew draws at the intended 6 px of 1440 instead of 3 px, so its ground is coarser than the owner has seen in a grown window, and equal to that of `--size 2560x1440`. `--tau 3` asks for the finer one, over the cap. A window that shrank keeps the start's tile count, where main gave it fewer tiles.
 - Goldens: none expected (no test resizes the plan's parameters).
 
 ## Not covered
