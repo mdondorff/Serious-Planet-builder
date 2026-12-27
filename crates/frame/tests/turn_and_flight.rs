@@ -10,7 +10,7 @@ use planet_frame::managed::ManagedFrame;
 use planet_frame::pipeline::{draw_plan_with, DrawKind, ResidentRecords};
 use planet_frame::terrain::TileState;
 use planet_frame::upload::UploadBudget;
-use planet_frame::{plan_terrain_field, residency_set_field, LodParams, SelectionCache, TerrainPlan, TerrainRequest};
+use planet_frame::{plan_terrain_field, residency_set_field, LodParams, SelectionCache, TerrainPlan, TerrainRequest, TileBounds};
 use planet_generators::height::{layer_noise_bounds_turned, layer_noise_turned, HeightField, Reference};
 use sched::{here, loop_rig_for, request_with, track, LoopRig, FRAME_MS};
 use std::collections::{BTreeMap, HashMap};
@@ -130,7 +130,39 @@ fn with_r_resident_the_cover_morphs_as_the_plan_of_its_camera_does() {
     }
 }
 
-// spec: TEST-256, LOD-017, STRM-005
+// spec: LOD-017
+#[test]
+fn a_stand_in_and_a_level_without_a_leaf_do_not_morph() {
+    let p = lod();
+    let field = Mountains;
+    let r = residency_set_field(&TangentWarp, here(), &field, &p, &mut SelectionCache::new());
+    let records = ResidentRecords::new(&field, &TangentWarp, &p);
+    let req = request_with(p.clone(), here(), 0.0, 0.15);
+    // Every third of the finest tiles is missing: their parents stand in.
+    let finest = r.tiles.iter().map(|e| e.tile.level()).max().expect("tiles");
+    let present = |i: usize, t: TileId| t.level() < finest || !i.is_multiple_of(3);
+    let held: HashMap<TileId, _> =
+        r.tiles.iter().enumerate().filter(|(i, e)| present(*i, e.tile)).map(|(_, e)| (e.tile, records.record(e.tile))).collect();
+    let cover = draw_plan_with(&req, None, &held, &r.bounds).expect("the cover");
+    assert_eq!(cover.kind, DrawKind::Cover);
+    let (mut stand_ins, mut exact) = (0, 0);
+    for n in cover.plan.nodes.iter().filter(|n| n.tile.level() > p.floor_level()) {
+        let interval = (n.morph_start_m, n.morph_end_m);
+        if n.state == TileState::Exact {
+            exact += 1;
+            assert!(n.morph_end_m < 1.0e29, "{:?} is exact and has {interval:?}", n.tile);
+        } else {
+            stand_ins += 1;
+            assert_eq!(interval, (1.0e30, 1.0e30), "{:?} stands in", n.tile);
+        }
+    }
+    assert!(stand_ins > 10 && exact > 1_000, "{stand_ins} stand-ins, {exact} exact nodes: the check does not exercise its case");
+    // Bounds without a selection have a leaf of no level.
+    let bare = draw_plan_with(&req, None, &held, &TileBounds::default()).expect("the cover without a selection");
+    assert!(bare.plan.nodes.iter().all(|n| (n.morph_start_m, n.morph_end_m) == (1.0e30, 1.0e30)));
+}
+
+// spec: TEST-256, LOD-017, STRM-015
 #[test]
 fn work_of_a_turn_and_back_and_of_a_flight() {
     let mut rows: Vec<(&str, u64, u64)> = Vec::new();

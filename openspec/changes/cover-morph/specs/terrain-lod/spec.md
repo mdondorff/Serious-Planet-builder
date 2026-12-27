@@ -5,7 +5,7 @@ An exact node of the cover (STRM-016) above the render floor SHALL carry the mor
 
 Verify: A
 Status: active
-Source: owner 2026-12-22 (flight finding in `docs/parking.md`), STRM-016, LOD-004, LOD-008
+Source: owner 2026-12-22 (flight finding in `docs/parking.md`), STRM-016, LOD-004, LOD-008, LOD-011
 
 #### Scenario: Cover against plan
 - **WHEN** every tile of R is resident and a frame with no base plan is drawn in eight directions, over the reference field and over steep ground
@@ -14,3 +14,7 @@ Source: owner 2026-12-22 (flight finding in `docs/parking.md`), STRM-016, LOD-00
 #### Scenario: Turn and flight
 - **WHEN** the managed loop turns 10 degrees and back at a loaded place and then flies 600 km
 - **THEN** no frame draws an exact node above the floor without an interval
+
+#### Scenario: Stand-ins
+- **WHEN** a third of the finest tiles is not resident
+- **THEN** every node that stands in carries `[1e30, 1e30]` and every exact node above the floor an interval

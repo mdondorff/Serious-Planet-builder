@@ -13,10 +13,10 @@ A tier-A benchmark SHALL drive the managed frame loop (STRM-017) with fakes thro
 
 Verify: A
 Status: active
-Source: owner 2026-12-26 (a performance benchmark in CI), CON-20, LOD-017, STRM-005, STRM-007
+Source: owner 2026-12-26 (a performance benchmark in CI), CON-20, LOD-017, STRM-015, STRM-007
 Detail:
 - tiles of 16 cells, viewport / tau 240, finest level 16, reference field; R is about 22,000 tiles, the capacity R plus 1,000;
-- guards: the turn draws over 50,000 exact nodes; the flight draws over 100 covers and evicts over 1,000 tiles.
+- guards: the turn draws over 50,000 exact nodes; the flight draws over 100 covers and 10,000 exact nodes and evicts over 1,000 tiles.
 
 #### Scenario: Turn, flight, turn
 - **WHEN** the script runs
