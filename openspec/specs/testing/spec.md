@@ -4035,3 +4035,68 @@ Detail:
 #### Scenario: Switch off moves no golden
 - **WHEN** `cargo xtask test gpu` runs on a build with the cover pass
 - **THEN** no golden candidate is made by the change, and the plan text of every recorded plan is what it was
+
+### Requirement: TEST-257 A turn and back in a grown window moves no tile
+A tier-A test SHALL drive the managed frame loop (STRM-017) with fakes at the parameters of a window opened 720 high and grown to 1440, with the viewer's cap of resident tiles (VIEW-070) as the capacity, through a load, a turn of 10 degrees, a load and the turn back, and SHALL gate counts only (CON-20).
+
+| Count | Limit |
+|---|---|
+| tiles of R | 24,000 (the cap) |
+| tiles of the first view not resident after the turn | 0 |
+| tiles loaded or evicted by the turn | 0 |
+| tiles loaded or evicted by the turn back | 0 |
+
+Verify: A
+Status: active
+Source: owner 2026-12-26 (detailed tiles dropped and loaded again after a small turn), CON-20, VIEW-006, VIEW-070, STRM-006
+Detail:
+- tiles of 16 cells, finest level 16, reference field; guard: R is over half the cap.
+
+#### Scenario: Turn and back
+- **WHEN** the script runs
+- **THEN** every count is at most its limit, and a failure prints all of them
+
+### Requirement: TEST-256 Work counts of a turn and back and of a flight
+A tier-A benchmark SHALL drive the managed frame loop (STRM-017) with fakes through a turn of 10 degrees and back at a loaded place, a flight of 240 km and a turn after the flight, and SHALL gate counts only (CON-20), printing each count with its limit (Detail).
+
+Verify: A
+Status: active
+Source: owner 2026-12-26 (a performance benchmark in CI), CON-20, LOD-017, STRM-015, STRM-007
+Detail:
+- tiles of 16 cells, viewport / tau 120 (twice the viewer's tolerance, so the script fits a tier-A test's time limit on a slow runner), finest level 16, reference field; R is about 6,700 tiles, the capacity R plus 1,000;
+- guards: the turn draws over 10,000 exact nodes; the flight draws over 50 covers and 2,000 exact nodes and evicts over 1,000 tiles.
+
+| Count | Limit |
+|---|---|
+| exact nodes above the floor drawn without a morph interval, turn | 0 |
+| tiles dispatched or evicted, turn and back | 0 |
+| frames until the first view is exact again | 2 |
+| exact nodes above the floor drawn without a morph interval, flight | 0 |
+| tiles of the first view not resident after the flight and a turn of 10 degrees | 0 |
+
+#### Scenario: Turn, flight, turn
+- **WHEN** the script runs
+- **THEN** every count is at most its limit, and a failure prints every count with its limit
+
+### Requirement: TEST-258 The shadow march's steps are held against a CPU twin and a limit
+A tier-C test SHALL march 4,096 receivers on steep synthetic ground over a clipmap as wide as the viewer's and SHALL gate counts only (CON-20), printing them per sun.
+
+| Sun | Most steps a ray, mean | Least saved against the walk to the world's highest terrain |
+|---|---|---|
+| 60 degrees | 6.5 | 40 % |
+| 25 degrees | 16 | 20 % |
+| 6 degrees | 49 | 3 % |
+| 2 degrees | 41 | 0 % |
+
+Verify: C
+Status: active
+Source: owner 2026-12-27 (shadow performance tested without the reference machine), CON-20, REND-049, REND-052
+Detail:
+- the twin (`crates/render/tests/support/march_twin.rs`) is the shader's walk in f32 on the CPU, without the cube and the changed-cell flag; a change of the walk changes both;
+- at most 1 % of the rays differ from the twin in steps, and at most 1 % in visibility by more than 0.02 (an adapter may contract or reorder f32 operations);
+- no ray's visibility differs from the walk to the world's highest terrain;
+- 13 levels of 256 texels, 1 m to 4,096 m; ridges of 24 km to 110 m.
+
+#### Scenario: Steps
+- **WHEN** the receivers are marched at the four suns
+- **THEN** every count is within its limit, and a failure prints all of them

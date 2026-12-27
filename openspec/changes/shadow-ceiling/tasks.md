@@ -1,5 +1,0 @@
-- [x] `beyond_clipmap_m`, the end of a ray in the shader, the three frames of highest ground
-- [x] TEST-258 with the CPU twin
-- [ ] CI green on Windows and Linux; no golden candidates
-- [ ] Numerics, spec-guardian and verifier reviews
-- [ ] `perf stream shadow-layer1` before and after (reference machine, owner's window)

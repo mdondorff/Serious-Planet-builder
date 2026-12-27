@@ -1,0 +1,1 @@
+- 2026-12-27 **shadow-ceiling** (#2155; REND-049, TEST-258: a shadow ray ends above the highest ground it can meet; the march's steps held against a CPU twin and a limit. Open: `perf stream shadow-layer1` before and after).
