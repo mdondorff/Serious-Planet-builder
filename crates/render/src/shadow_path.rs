@@ -7,7 +7,7 @@ use planet_core::TileId;
 use planet_frame::clipmap::{ClipmapPlan, TexelRect};
 use planet_frame::shadowview::ShadowView;
 
-use crate::march::{MarchParams, ShadowMarchGpu, MAX_MARCH_M, PENUMBRA_SEARCH_M, SUN_DISC_TAN};
+use crate::march::{beyond_clipmap_m, MarchParams, ShadowMarchGpu, MAX_MARCH_M, PENUMBRA_SEARCH_M, SUN_DISC_TAN};
 use crate::resolve::{march_scale_for_sun, spread_for_sun, ResolveCamera, ResolveParams, ShadowResolveGpu, MAX_HISTORY_WEIGHT};
 use crate::shadow::{ClipmapGpu, ClipmapPreview, CoarseCubeGpu, COARSE_CUBE_TEXELS};
 use crate::terrain::TerrainRenderer;
@@ -124,19 +124,22 @@ impl ShadowPath {
             self.pending_floor = if whole { self.cube.rebuild(ctx, terrain, &floor) } else { self.cube.rebuild_part(ctx, terrain, &floor) };
         }
         let camera = camera_of(&f.view);
+        let levels: Vec<([i32; 4], f32)> = f.plan.levels.iter().map(|l| (window(&l.window), l.texel_m as f32)).collect();
+        let beyond_m = beyond_clipmap_m(f.ceiling_m as f32, f.view.drop_coefficient, &levels, f.view.position);
         let march = MarchParams {
             sun: f.view.sun,
             sun_tan: SUN_DISC_TAN,
             drop_coefficient: f.view.drop_coefficient,
             max_distance_m: MAX_MARCH_M,
             penumbra_search_m: PENUMBRA_SEARCH_M,
-            levels: f.plan.levels.iter().map(|l| (window(&l.window), l.texel_m as f32)).collect(),
+            levels,
             use_cube: true,
             anchor: f.view.anchor,
             east: f.view.east,
             north: f.view.north,
             cube_texel_m: self.cube_texel_m,
             ceiling_m: f.ceiling_m as f32,
+            beyond_m,
             dirty_since: 0,
         };
         let params = ResolveParams {

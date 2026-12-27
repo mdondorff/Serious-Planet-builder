@@ -1,0 +1,68 @@
+## MODIFIED Requirements
+
+### Requirement: REND-049 The shadow march
+A compute pass SHALL compute, at half resolution, for every pixel with a depth, a sun visibility in [0, 1] by marching from the receiver toward the sun over the clipmap and the coarse cube: a texel walk (DDA) with max-mip skipping, on the finest level whose window holds the point with a margin of two texels, positions camera-relative f32 in the anchor frame; the march is at most 1,000 km long: there an f32 anchor-frame position has a step of 0.0625 m, the drop term `c rho^2` (78 km) is exact to 4 mm, and the straight ray is first-order accurate (a slope error of about 0.08 at 500 km under a 45 degree sun, which grows beyond).
+
+Verify: A, C
+Status: active
+Source: ADR 0085 points 1, 3 and 5, SPIKE-56 findings 1 and 3 and P1, CON-11, ADR 0090 (the drop coefficient `1 / (2 R)` as an f32 uniform for the horizon test and beyond the clipmap); owner 2026-12-27 (the march's work; findings of the CPU model)
+Detail:
+- A sun below the receiver's geometric horizon SHALL give 0 without a march.
+- The visibility SHALL take a penumbra from the smallest `(ray height - terrain height) / distance` along the march, mapped across the sun's disc (0.267 degrees radius), searched to 2 km.
+- The sphere's drop SHALL arrive as one precomputed f32 coefficient `1 / (2 R)` applied to anchor-relative distances, and the WGSL SHALL hold no planet-radius value (CON-11).
+- A receiver SHALL not shadow itself: the ground box is lowered by half a texel over the first four texels.
+- A coarse cell that reaches past its level's window SHALL be walked in its parts.
+- Beyond the outermost level the march SHALL continue in the cube with strides of 3 % of the distance (at least the outermost texel), sampled at mips whose dilated texels span the stride, and at mip 0 in quarters within one texel of a face edge.
+- Beyond the 2 km search only the sign of the clearance counts.
+- A march that reaches its step limit (2,048 clipmap steps, 256 cube strides) keeps the penumbra found so far (a known light leak at relief beyond the budget; the step count is reported).
+- A ray that climbs above the highest ground it can meet ends its march, inside the penumbra search not before its clearance over that height reaches the sun disc's; the coarse cube continues the march up to that point.
+- The highest ground a ray can meet is the largest of these, and at most the world's highest terrain of the frame (the field's maximum plus the bounds of the frame's preview stamps):
+  - the highest ground in the clipmap in this frame and the two before it (the top mips): a ray still meets a cell whose ground came down, whose history is rejected in the frame of the change and the next one (REND-050);
+  - the world's highest terrain less the sphere's drop at the nearest edge of the outermost window;
+  - the horizontal plane of the camera, or of the sphere's surface for a camera under it, at the clipmap's farthest corner (the ground the horizon cut left out of the clipmap lies below it).
+- A limit: a tile the gather found not resident leaves a hole in the clipmap until it lands; ground there that is higher than all of these casts no shadow in those frames.
+- The height is raised by the sun disc's tangent over 0.75 of the outermost level's texel: a step judges its clearance half a texel's diagonal further on.
+- Below a 5 degree sun (back above it from 5.5 degrees) the march SHALL run at quarter resolution, a ray per 4x4 pixels (owner, 2026-11-02: reduced quality to meet the speed), upsampled by the pass of REND-050.
+- A pixel without a receiver and a sun straight overhead give 1.
+- The ground the ray tests is lowered, as a receiver relief against self-shadowing, by half a texel of the walk's level over the first four texels and by one texel of the receiver's own level, falling to nothing over 16 texels of that level: the rendered surface is the tile mesh and the clipmap holds the lattice as boxes a texel wide, so on a flank a ray that skims the slope otherwise shadows its own receiver in contour bands (shadow acne), the more the coarser the receiver's level; a feature lower than a texel is ignored near the receiver, and a shadow ends up to one texel / tan(sun elevation) early.
+- A level whose window holds a point but whose texel no tile wrote is passed over for the next level that has ground there.
+
+#### Scenario: A wall
+- **WHEN** a synthetic clipmap holds a 100 m wall and the sun stands 10 degrees above it
+- **THEN** the receivers within 567 m behind the wall are 0 to within one texel, those beyond are 1, and the penumbra widens with distance from the wall
+
+#### Scenario: Low sun
+- **WHEN** the sun is at 4.9, 5.2 (coming from below and from above) and 5.6 degrees, and the same frame is marched at half and at quarter resolution
+- **THEN** the resolution is quarter, the previous one, and half; the quarter-resolution march has a ray per 4x4 pixels and draws the shadow of the half-resolution one within 0.05 away from the depth edges; and at 2 and 45 degrees layer 1 takes 1.5 ms (measured 1.50 to 1.54 and 1.23 on the 11-level probe); and far grazing ground (a 2 m camera, rows a third nearer than the last) stays in a wall's shadow at quarter resolution on the cut frame and after
+
+#### Scenario: Below the horizon
+- **WHEN** the sun is 1 degree below a receiver's geometric horizon
+- **THEN** its visibility is 0 and the march's step count for it is 0
+
+#### Scenario: Receivers
+- **WHEN** receivers lie on flat ground (also a few millimetres under its texel sample) and on a slope facing a sun 10 degrees above it
+- **THEN** every one is lit
+
+#### Scenario: Window edge
+- **WHEN** a level's window is not aligned to the mips and a wall stands in the next level just beyond it
+- **THEN** a ray across the window edge is blocked by that wall
+
+#### Scenario: Cube
+- **WHEN** a ridge stands in the cube across a face edge or at a corner of three faces, in line with the sun
+- **THEN** the receiver is 0, and 1 without the ridge; a low sun (0.2 degrees) over flat ground ends within 600 steps
+
+#### Scenario: No planet radius
+- **WHEN** spec-lint's shader check reads the shadow WGSL
+- **THEN** it finds no planet-scale constant
+
+#### Scenario: The end of a ray
+- **WHEN** steep ground below 2,000 m lies in a clipmap 524 km wide to each side, the world's highest terrain is 11,245 m, and the sun is at 60, 25, 6 and 2 degrees
+- **THEN** every receiver has the visibility of the walk to 11,245 m, bit for bit, in no more steps
+
+#### Scenario: The edge of the highest ground
+- **WHEN** receivers lie at 0.9 to 1.1 times the shadow length of the highest ground of the clipmap (a wall 5 m high at 15 degrees, flat hills of 10 m at 25 and 100 m at 60 degrees)
+- **THEN** each has the visibility of the longer walk, bit for bit
+
+#### Scenario: Ground that came down
+- **WHEN** the wall that is the clipmap's highest ground and shades every pixel is removed
+- **THEN** every ray is flagged as changed in that frame and the next one, and every pixel is lit at once

@@ -2,7 +2,7 @@
 //! that widens with the distance, a sun below the receiver's geometric horizon gives 0 without a march, the cube continues the march, and
 //! two runs write the same bytes.
 
-use planet_render::march::{march_shader, MarchParams, ShadowMarchGpu, PENUMBRA_SEARCH_M, SUN_DISC_TAN};
+use planet_render::march::{beyond_clipmap_m, march_shader, MarchParams, ShadowMarchGpu, PENUMBRA_SEARCH_M, SUN_DISC_TAN};
 use planet_render::shadow::{ClipmapGpu, CoarseCubeGpu, NO_DATA_M};
 use planet_render::{AdapterPolicy, GpuContext};
 
@@ -53,6 +53,7 @@ fn params(sun_elevation_deg: f32, drop_coefficient: f32) -> MarchParams {
         north: [0.0, 1.0, 0.0],
         cube_texel_m: 100.0,
         ceiling_m: f32::MAX,
+        beyond_m: f32::MAX,
         dirty_since: 0,
     }
 }
@@ -323,6 +324,10 @@ fn the_cube_still_continues_the_march_while_the_ray_is_below_the_ceiling() {
     let known = s.march.run(&s.ctx, &s.clip, &s.cube, &p, &receivers, 1, 1);
     assert_eq!(unknown.visibility[0], 0.0);
     assert_eq!(known.visibility[0], 0.0, "the plateau in the cube blocks the ray also when the ceiling is known");
+    // Nor may the clipmap's own highest ground (0 m): a flat world has no drop, so ground beyond the window can stand as high as the ceiling.
+    p.beyond_m = beyond_clipmap_m(p.ceiling_m, p.drop_coefficient, &p.levels, [0.0; 3]);
+    let bounded = s.march.run(&s.ctx, &s.clip, &s.cube, &p, &receivers, 1, 1);
+    assert_eq!(bounded.visibility[0], 0.0, "the plateau in the cube blocks the ray also when the clipmap is flat");
     // Once the ceiling is below the ray's height at the cube, nothing beyond it can shade: lit, and fewer steps.
     p.ceiling_m = 5.0;
     let low = s.march.run(&s.ctx, &s.clip, &s.cube, &p, &receivers, 1, 1);

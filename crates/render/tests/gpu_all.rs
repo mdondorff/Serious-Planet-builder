@@ -34,6 +34,8 @@ mod gpu_liquid;
 mod gpu_lit;
 #[path = "gpu_march.rs"]
 mod gpu_march;
+#[path = "gpu_march_steps.rs"]
+mod gpu_march_steps;
 #[path = "gpu_material_lit.rs"]
 mod gpu_material_lit;
 #[path = "gpu_one_material_and_nopop.rs"]
