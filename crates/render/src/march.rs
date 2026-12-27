@@ -277,8 +277,17 @@ fn march(o: vec3<f32>, highest: f32) -> vec3<f32> {
         last_level = lv;
         var tl = m.texel[lv].x;
         let cs = tl * f32(1 << u32(mip));
-        let cx = i32(floor(q.x / cs));
-        let cy = i32(floor(q.y / cs));
+        // The cell is the one a millitexel further along the ray: a step ends a millitexel past the border it crossed, which along an axis the ray hardly
+        // moves on is less than an f32 step a few kilometres from the anchor, and the point would stay in the cell it left.
+        var ahead = q;
+        if (abs(d.x) > 1.0e-9) {
+            ahead.x = ahead.x + sign(d.x) * 1.0e-3 * tl;
+        }
+        if (abs(d.y) > 1.0e-9) {
+            ahead.y = ahead.y + sign(d.y) * 1.0e-3 * tl;
+        }
+        let cx = i32(floor(ahead.x / cs));
+        let cy = i32(floor(ahead.y / cs));
         var tx = 9.0e5;
         if (d.x > 1.0e-9) {
             tx = (f32(cx + 1) * cs - q.x) / d.x;

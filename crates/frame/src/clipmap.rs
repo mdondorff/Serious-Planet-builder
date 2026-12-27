@@ -27,7 +27,7 @@ pub const CLIPMAP_FINEST_TEXEL_M: f64 = 1.0;
 pub const AFFINE_TOLERANCE_TEXELS: f64 = 0.125;
 /// The drop fit's tolerance floor, metres.
 pub const DROP_TOLERANCE_FLOOR_M: f64 = 1.0e-3;
-/// The anchor's reach in extents of level 0: the windows scroll with the camera, so a distant anchor costs nothing a frame.
+/// The anchor's reach in extents of level 0: the windows scroll with the camera, so a distant anchor needs no rebuild.
 pub const REANCHOR_EXTENTS: f64 = 4.0;
 /// The most the anchor's reach is of the body's radius (4.1 km on a body of 6,371 km): the camera's vertical leans by that angle (0.04 degrees)
 /// against the anchor's, and the plane's metric is off by less than 1e-7 there.

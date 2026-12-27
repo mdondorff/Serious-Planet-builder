@@ -172,3 +172,46 @@ fn a_ray_that_just_clears_the_highest_ground_keeps_its_penumbra() {
         assert!(short.steps.iter().zip(&long.steps).all(|(a, b)| a <= b), "{height} m at {elevation} degrees: a ray takes more steps");
     }
 }
+
+// spec: REND-046, REND-049
+#[test]
+fn a_ray_along_an_axis_far_from_the_anchor_does_not_stall_at_a_cell_border() {
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    let gpu = ClipmapGpu::new(&ctx, TEXELS, 4, 16);
+    let cube = CoarseCubeGpu::new(&ctx, 16, 16);
+    let march = ShadowMarchGpu::new(&ctx);
+    // The camera at the end of the anchor's reach on both axes; a wall 100 m high 200 to 300 m toward a sun at 15 degrees.
+    let far = 4_096.0f32;
+    let clip = Clip::around([far, far], TEXELS as i32, 4, 1.0, &|_, y, _| if y > far + 200.0 && y < far + 300.0 { 100.0 } else { 0.0 });
+    for (k, mips) in clip.mips.iter().enumerate() {
+        gpu.upload_level(&ctx, k, &mips[0]);
+    }
+    gpu.rebuild_all_mips(&ctx);
+    // Receivers within 2 cm of a texel's border, on the side the ray leaves it.
+    let count = SIDE * SIDE;
+    let receivers: Vec<[f32; 4]> =
+        (0..count).map(|i| [far + (i % SIDE) as f32 - 32.0 + 0.02 * i as f32 / count as f32, far + 0.4, 0.0, 1.0]).collect();
+    let e = 15f32.to_radians();
+    for aside in [-1.0e-3f32, -1.0e-4, -5.0e-5, 1.0e-4] {
+        let p = MarchParams {
+            sun: [aside * libm::cosf(e), libm::cosf(e), libm::sinf(e)],
+            sun_tan: SUN_DISC_TAN,
+            drop_coefficient: 0.0,
+            max_distance_m: MAX_MARCH_M,
+            penumbra_search_m: PENUMBRA_SEARCH_M,
+            levels: clip.levels.clone(),
+            use_cube: false,
+            anchor: [0.0, 0.0, 1.0],
+            east: [1.0, 0.0, 0.0],
+            north: [0.0, 1.0, 0.0],
+            cube_texel_m: 100_000.0,
+            ceiling_m: CEILING_M,
+            beyond_m: 0.0,
+            dirty_since: 0,
+        };
+        let r = march.run(&ctx, &gpu, &cube, &p, &receivers, SIDE, SIDE);
+        let lit = r.visibility.iter().filter(|v| **v > 0.0).count();
+        let most = r.steps.iter().max().expect("rays");
+        assert!(lit == 0 && *most <= 200, "{aside} aside: {lit} of {count} receivers behind the wall are lit, a ray takes {most} steps");
+    }
+}

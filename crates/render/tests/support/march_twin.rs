@@ -27,13 +27,19 @@ fn slot(c: i32, n: i32) -> usize {
 impl Clip {
     /// The levels centred on the anchor, `height(x, y, texel)` sampled at the texel centres.
     pub fn new(texels: i32, levels: usize, first_texel_m: f32, height: &dyn Fn(f32, f32, f32) -> f32) -> Clip {
+        Clip::around([0.0, 0.0], texels, levels, first_texel_m, height)
+    }
+
+    /// The levels centred on a camera at `centre` in the anchor's plane, each on its own texel grid.
+    pub fn around(centre: [f32; 2], texels: i32, levels: usize, first_texel_m: f32, height: &dyn Fn(f32, f32, f32) -> f32) -> Clip {
         let half = texels / 2;
         let mut out = Clip { texels, levels: Vec::new(), mips: Vec::new() };
         for k in 0..levels {
             let t = first_texel_m * (1u32 << k) as f32;
             let mut base = vec![0f32; (texels * texels) as usize];
-            for y in -half..half {
-                for x in -half..half {
+            let (mx, my) = ((centre[0] / t).round() as i32, (centre[1] / t).round() as i32);
+            for y in my - half..my + half {
+                for x in mx - half..mx + half {
                     base[slot(y, texels) * texels as usize + slot(x, texels)] = height((x as f32 + 0.5) * t, (y as f32 + 0.5) * t, t);
                 }
             }
@@ -56,7 +62,7 @@ impl Clip {
                 mips.push(m);
                 n /= 2;
             }
-            out.levels.push(([-half, -half, half, half], t));
+            out.levels.push(([mx - half, my - half, mx + half, my + half], t));
             out.mips.push(mips);
         }
         out
@@ -119,7 +125,8 @@ impl Clip {
             let mut lv = self.level(x, y).expect("the ray ends inside the clipmap");
             let mut tl = self.levels[lv].1;
             let cs = tl * (1i32 << mip) as f32;
-            let (cx, cy) = ((x / cs).floor() as i32, (y / cs).floor() as i32);
+            let ahead = |p: f32, d: f32| if d.abs() > 1.0e-9 { p + d.signum() * 1.0e-3 * tl } else { p };
+            let (cx, cy) = ((ahead(x, dx) / cs).floor() as i32, (ahead(y, dy) / cs).floor() as i32);
             let cross = |c: i32, p: f32, d: f32| {
                 if d > 1.0e-9 {
                     ((c + 1) as f32 * cs - p) / d

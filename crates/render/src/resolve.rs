@@ -69,6 +69,9 @@ struct Resolve {
     // x: the history weight; y: the drop coefficient 1 / (2 R) (a uniform, never R itself); z: 1 over the march's pixels per ray edge (0.5 or
     // 0.25, exact, so a multiply is exact on every adapter).
     blend: vec4<f32>,
+    // The camera's move since the previous frame. A point is taken from the camera, not from the anchor: a few kilometres off, a sum with the camera's
+    // position is rounded to half a millimetre, which is a fifth of a pixel on the ground at a walker's feet.
+    moved: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> r: Resolve;
 
@@ -85,7 +88,7 @@ const RECEIVERS_BODY: &str = r#"
 @group(0) @binding(2) var out_receivers: texture_storage_2d<rgba32float, write>;
 // The distance along the camera's forward of the receiver, 0 without one.
 @group(0) @binding(3) var out_depth: texture_storage_2d<r32float, write>;
-// The same receivers in the camera's own (Euclidean) frame, for reprojection.
+// The same receivers from the camera (Euclidean offsets), for reprojection.
 @group(0) @binding(4) var out_world: texture_storage_2d<rgba32float, write>;
 
 // A point of the anchor's Euclidean tangent frame in the clipmap's frame: the azimuthal equidistant plane position (arc length from the
@@ -135,13 +138,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var z = 0.0;
     if (best > 0.0) {
         z = r.cur.k.z / best;
-        let pos = r.cur.pos.xyz + view_dir(r.cur, vec2<f32>(bp) + vec2<f32>(0.5, 0.5)) * z;
+        let seen = view_dir(r.cur, vec2<f32>(bp) + vec2<f32>(0.5, 0.5)) * z;
+        let pos = r.cur.pos.xyz + seen;
         var w = 1.0;
         if (r.mode.x == 1u && ((u32(hp.x + hp.y) + r.mode.y) & 1u) != 0u) {
             w = -1.0;
         }
         receiver = vec4<f32>(to_plane(pos, r.blend.y), w);
-        world = vec4<f32>(pos, w);
+        world = vec4<f32>(seen, w);
     }
     textureStore(out_world, hp, world);
     textureStore(out_receivers, hp, receiver);
@@ -181,7 +185,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var out = -1.0;
     let rc = textureLoad(receivers, hp, 0);
     if (r.mode.z == 0u && !changed && rc.w < -0.5) {
-        let rel = rc.xyz - r.prev.pos.xyz;
+        let rel = rc.xyz + r.moved.xyz;
         let zc = dot(rel, r.prev.fwd.xyz);
         if (zc > r.prev.k.z) {
             let ndc = vec2<f32>(dot(rel, r.prev.right.xyz) / (zc * r.prev.k.x), dot(rel, r.prev.up.xyz) / (zc * r.prev.k.y));
@@ -346,8 +350,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     // Where the surface sat in the previous frame.
     let zf = r.cur.k.z / d;
-    let pos = r.cur.pos.xyz + view_dir(r.cur, vec2<f32>(p) + vec2<f32>(0.5, 0.5)) * zf;
-    let rel = pos - r.prev.pos.xyz;
+    let rel = view_dir(r.cur, vec2<f32>(p) + vec2<f32>(0.5, 0.5)) * zf + r.moved.xyz;
     let zc = dot(rel, r.prev.fwd.xyz);
     var reject = r.mode.z == 1u;
     var hist = 1.0;
@@ -1065,6 +1068,8 @@ impl ShadowResolveGpu {
             bytes.extend_from_slice(&v.to_le_bytes());
         }
         f(&mut bytes, &[params.history_weight.clamp(0.0, MAX_HISTORY_WEIGHT), march_params.drop_coefficient, 1.0 / scale as f32, 0.0]);
+        let (now, then) = (params.camera.position, params.previous.position);
+        f(&mut bytes, &[now[0] - then[0], now[1] - then[1], now[2] - then[2], 0.0]);
         let uniform = self.uniform.get_or_insert_with(|| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("shadow-resolve-uniform"),
