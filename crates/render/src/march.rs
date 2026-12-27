@@ -26,7 +26,8 @@ struct March {
     north: vec4<f32>,
     // The edge of a level in texels, the level count, the edge of the cube in texels, the highest mip the walk uses.
     info: vec4<u32>,
-    // x: a cube texel in metres at the middle of a face; y: the highest terrain above the sphere; z: 1 when y is known.
+    // x: a cube texel in metres at the middle of a face; y: the highest terrain above the sphere; z: 1 when y is known; w: the highest the ground
+    // that is not in the clipmap can stand in the anchor's frame.
     cube: vec4<f32>,
     // x: the generation value from which a clipmap cell counts as changed (0: never); y: the shift from texels to generation cells.
     gen: vec4<u32>,
@@ -54,6 +55,19 @@ const RELAX_REACH: f32 = 16;
 const START_MIP: i32 = 2;
 const MAX_CUBE_STEPS: i32 = 256;
 const QUARTER_TURN_ANGLE: f32 = 0.7853982;
+
+// The highest ground in the clipmap, one value a workgroup.
+var<workgroup> clipmap_top: f32;
+
+// The top mip of each level holds the maximum over the level.
+fn highest_in_clipmap() -> f32 {
+    let mip = i32(firstTrailingBit(m.info.x));
+    var top = -1.0e30;
+    for (var k = 0; k < i32(m.info.y); k = k + 1) {
+        top = max(top, textureLoad(clipmap, vec2<i32>(0, 0), k, mip).x);
+    }
+    return top;
+}
 
 fn slot(c: i32, n: i32) -> i32 {
     return ((c % n) + n) % n;
@@ -204,8 +218,8 @@ fn visibility_of(pen: f32) -> f32 {
     return clamp((pen + w) / (2.0 * w), 0.0, 1.0);
 }
 
-// (visibility, steps) of one receiver.
-fn march(o: vec3<f32>) -> vec3<f32> {
+// (visibility, steps) of one receiver; `highest` is the highest ground in the clipmap.
+fn march(o: vec3<f32>, highest: f32) -> vec3<f32> {
     let s = m.sun.xyz;
     // The drop of the sphere at a distance rho from the anchor is c rho^2 (c is a uniform, half the curvature).
     let c = m.curv.x;
@@ -229,12 +243,13 @@ fn march(o: vec3<f32>) -> vec3<f32> {
     var mip = min(START_MIP, i32(m.info.w));
     var last_level = level_at(o.x, o.y);
     let tl0 = m.texel[max(last_level, 0)].x;
-    // The ray is above the world's highest terrain from here on: nothing it passes can shade it (the sun is above the horizon here).
+    // The ray is above every ground it can meet from here on: nothing it passes can shade it (the sun is above the horizon here). That is the
+    // highest ground in the clipmap or, where the clipmap has none, the most the sphere's drop leaves of the world's highest terrain.
     // Within the penumbra search a ray clears the highest terrain for good only once its clearance over it reaches the sun disc's
     // (slope - w) tau >= H - z; beyond the search only the sign counts, so the plain height does.
     var tau_end = m.curv.y;
     if (slope > 1.0e-4 && m.cube.z > 0.5) {
-        let rise = m.cube.y - o.z;
+        let rise = min(m.cube.y, max(m.cube.w, highest)) - o.z;
         let t_plain = rise / slope;
         var t_clear = 1.0e5;
         if (slope > m.sun.w) {
@@ -373,7 +388,11 @@ fn march(o: vec3<f32>) -> vec3<f32> {
 }
 
 @compute @workgroup_size(8, 8, 1)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    if (li == 0u) {
+        clipmap_top = highest_in_clipmap();
+    }
+    let highest = workgroupUniformLoad(&clipmap_top);
     let dims = textureDimensions(receivers);
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
@@ -382,7 +401,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let r = textureLoad(receivers, p, 0);
     var result = vec3<f32>(1.0, 0.0, 0.0);
     if (r.w > 0.5) {
-        result = march(r.xyz);
+        result = march(r.xyz, highest);
     } else if (r.w < -0.5) {
         // Not marched this frame (the checkerboard of a low sun): the resolve takes it from history.
         result = vec3<f32>(-1.0, 0.0, 0.0);
@@ -422,6 +441,9 @@ pub struct MarchParams {
     pub cube_texel_m: f32,
     /// The highest terrain of the world above the sphere, metres: a ray above it ends its walk (`f32::MAX`: unknown, no early exit).
     pub ceiling_m: f32,
+    /// The highest the ground that is not in the clipmap can stand in the anchor's frame, metres ([`beyond_clipmap_m`]): a ray above it and above
+    /// the clipmap's highest ground ends its walk. `f32::MAX`: unknown, the ray walks to `ceiling_m`.
+    pub beyond_m: f32,
     /// The generation value from which a clipmap cell counts as changed (0: the march reports no change), see [`GENERATION_CELL_SHIFT`].
     pub dirty_since: u32,
 }
@@ -431,6 +453,16 @@ pub const GENERATION_CELL_SHIFT: u32 = 3;
 
 /// The bit of the step count that flags a march across a changed clipmap cell.
 pub const STEPS_CHANGED_BIT: u32 = 1 << 31;
+
+/// The highest the ground that is not in the clipmap can stand in the anchor's frame, metres (REND-049), where heights have the sphere's drop taken off:
+/// - beyond the outermost window, the world's highest terrain less the drop at the window's nearest edge;
+/// - inside it, only tiles the horizon cut dropped are missing: they lie below the camera's horizon, so below the camera.
+pub fn beyond_clipmap_m(ceiling_m: f32, drop_coefficient: f32, levels: &[([i32; 4], f32)], camera_z_m: f32) -> f32 {
+    let Some((window, texel_m)) = levels.last() else { return f32::MAX };
+    // The walk leaves a window two texels before its edge.
+    let nearest = window.iter().map(|v| v.unsigned_abs()).min().unwrap_or(0).saturating_sub(2) as f32 * texel_m;
+    (ceiling_m - drop_coefficient * nearest * nearest).max(camera_z_m)
+}
 
 /// The penumbra search distance (REND-049), metres.
 pub const PENUMBRA_SEARCH_M: f32 = 2_000.0;
@@ -531,7 +563,7 @@ impl ShadowMarchGpu {
             uniform.extend_from_slice(&v.to_le_bytes());
         }
         let known = params.ceiling_m.is_finite() && params.ceiling_m < f32::MAX;
-        f(&mut uniform, &[params.cube_texel_m, if known { params.ceiling_m } else { 0.0 }, if known { 1.0 } else { 0.0 }, 0.0]);
+        f(&mut uniform, &[params.cube_texel_m, if known { params.ceiling_m } else { 0.0 }, if known { 1.0 } else { 0.0 }, params.beyond_m]);
         for v in [params.dirty_since, GENERATION_CELL_SHIFT, 0, 0] {
             uniform.extend_from_slice(&v.to_le_bytes());
         }
@@ -697,4 +729,26 @@ pub(crate) fn read_texture(ctx: &GpuContext, texture: &wgpu::Texture, width: u32
         out.extend_from_slice(&data[y * row as usize..y * row as usize + (width * 4) as usize]);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: REND-049
+    #[test]
+    fn the_ground_beyond_the_clipmap_is_bounded_by_the_drop_and_by_the_camera() {
+        let c = 0.5 / 6_371_000.0f32;
+        let level = |half: i32, texel_m: f32| ([-half, -half, half, half], texel_m);
+        // The viewer's outermost window reaches 523 km, where the sphere has dropped 21 km: no ground of 11 km stands above the camera's height.
+        assert_eq!(beyond_clipmap_m(11_245.0, c, &[level(512, 1.0), level(512, 1_024.0)], 984.0), 984.0);
+        // A window of 131 km: ground beyond it can reach the ceiling less 1.3 km.
+        let near = beyond_clipmap_m(11_245.0, c, &[level(128, 1_024.0)], 984.0);
+        assert!((near - (11_245.0 - 1_306.0)).abs() < 2.0, "{near}");
+        // The nearest edge counts, a camera above every terrain does not shorten the walk, a flat world has no drop, and no clipmap no bound.
+        assert!(beyond_clipmap_m(11_245.0, c, &[([-100, -512, 900, 512], 1_024.0)], 0.0) > near);
+        assert_eq!(beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], 40_000.0), 40_000.0);
+        assert_eq!(beyond_clipmap_m(100.0, 0.0, &[level(512, 1_024.0)], 0.0), 100.0);
+        assert_eq!(beyond_clipmap_m(100.0, c, &[], 0.0), f32::MAX);
+    }
 }

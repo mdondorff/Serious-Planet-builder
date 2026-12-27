@@ -76,6 +76,7 @@ fn march_params(sun_elevation_deg: f32) -> MarchParams {
         north: [0.0, 1.0, 0.0],
         cube_texel_m: 100.0,
         ceiling_m: f32::MAX,
+        beyond_m: f32::MAX,
         dirty_since: 0,
     }
 }
