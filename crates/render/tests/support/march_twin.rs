@@ -117,6 +117,7 @@ impl Clip {
         let end = (rise / slope).max((rise / (slope - sun.tan)).min(w.penumbra_m)).clamp(0.0, w.max_m);
         let tl0 = self.levels[self.level(o[0], o[1]).expect("the receiver lies in the clipmap")].1;
         let (mut tau, mut pen, mut steps, mut mip) = (0f32, 1.0e5f32, 0u32, 2i32);
+        let mut crossed = (0u8, 0f32);
         for _ in 0..2048 {
             if tau > end {
                 break;
@@ -125,8 +126,17 @@ impl Clip {
             let mut lv = self.level(x, y).expect("the ray ends inside the clipmap");
             let mut tl = self.levels[lv].1;
             let cs = tl * (1i32 << mip) as f32;
-            let ahead = |p: f32, d: f32| if d.abs() > 1.0e-9 { p + d.signum() * 1.0e-3 * tl } else { p };
-            let (cx, cy) = ((ahead(x, dx) / cs).floor() as i32, (ahead(y, dy) / cs).floor() as i32);
+            // The cell of a coordinate, past the border the ray crossed last on that axis.
+            let cell = |axis: u8, p: f32, d: f32| {
+                if crossed.0 == axis && d > 0.0 && p < crossed.1 {
+                    (crossed.1 / cs).floor() as i32
+                } else if crossed.0 == axis && d < 0.0 && p >= crossed.1 {
+                    (crossed.1 / cs).ceil() as i32 - 1
+                } else {
+                    (p / cs).floor() as i32
+                }
+            };
+            let (cx, cy) = (cell(1, x, dx), cell(2, y, dy));
             let cross = |c: i32, p: f32, d: f32| {
                 if d > 1.0e-9 {
                     ((c + 1) as f32 * cs - p) / d
@@ -136,7 +146,10 @@ impl Clip {
                     9.0e5
                 }
             };
-            let dt = cross(cx, x, dx).min(cross(cy, y, dy)).max(1.0e-3 * tl) + 1.0e-3 * tl;
+            let (tx, ty) = (cross(cx, x, dx), cross(cy, y, dy));
+            let dt = tx.min(ty).max(1.0e-3 * tl) + 1.0e-3 * tl;
+            let far_side = |c: i32, d: f32| (if d > 0.0 { c + 1 } else { c }) as f32 * cs;
+            let next = if tx <= ty { (1, far_side(cx, dx)) } else { (2, far_side(cy, dy)) };
             let (ex, ey) = (o[0] + dx * (tau + dt), o[1] + dy * (tau + dt));
             if mip > 0 && self.level(ex, ey) != Some(lv) {
                 mip -= 1;
@@ -155,6 +168,7 @@ impl Clip {
             let need = if tau < w.penumbra_m { sun.tan * dist } else { 0.0 };
             if low - top >= need {
                 tau += dt;
+                crossed = next;
                 mip = (mip + 1).min(6);
             } else if mip > 0 {
                 mip -= 1;
@@ -170,6 +184,7 @@ impl Clip {
                     return (0.0, steps);
                 }
                 tau += dt;
+                crossed = next;
             }
         }
         (((pen + sun.tan) / (2.0 * sun.tan)).clamp(0.0, 1.0), steps)

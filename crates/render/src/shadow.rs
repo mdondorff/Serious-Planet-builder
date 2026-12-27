@@ -636,7 +636,7 @@ impl ClipmapGpu {
                 .collect();
             // The clear and the claim read no tile, but their layout has a tile buffer: any block, or a spare one when no job has a block.
             let spare = block_binds.is_empty().then(|| {
-                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                let no_tile = device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("clipmap-no-tile"),
                     size: 16,
                     usage: wgpu::BufferUsages::STORAGE,
@@ -645,7 +645,7 @@ impl ClipmapGpu {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("clipmap-gather-2"),
                     layout: &self.gather_bgl2,
-                    entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
+                    entries: &[wgpu::BindGroupEntry { binding: 0, resource: no_tile.as_entire_binding() }],
                 })
             });
             let any_block = spare.as_ref().or_else(|| block_binds.values().next()).expect("a tile buffer");

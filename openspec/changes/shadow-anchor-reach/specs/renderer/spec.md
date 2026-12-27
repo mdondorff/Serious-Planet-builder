@@ -99,7 +99,7 @@ Detail:
   - the world's highest terrain less the sphere's drop at the nearest edge of the outermost window;
   - the camera's height, or the sphere's surface for a camera under it, and, where the camera is farther from the anchor than from its horizon, the lean of its plane by the difference over the clipmap's farthest corner (the ground the horizon cut left out of the clipmap lies below it).
 - A limit: a tile the gather found not resident leaves a hole in the clipmap until it lands; ground there that is higher than all of these casts no shadow in those frames.
-- The walk's cell is the one a thousandth of a texel further along the ray, so a ray that hardly moves along an axis leaves the cell it crossed at any distance from the anchor within its reach.
+- After a step the ray SHALL be in the cell past the border it crossed, also where its f32 position still lies before that border (a ray that hardly moves along an axis, far from the anchor).
 - The height is raised by the sun disc's tangent over 0.75 of the outermost level's texel: a step judges its clearance half a texel's diagonal further on.
 - Below a 5 degree sun (back above it from 5.5 degrees) the march SHALL run at quarter resolution, a ray per 4x4 pixels (owner, 2026-11-02: reduced quality to meet the speed), upsampled by the pass of REND-050.
 - A pixel without a receiver and a sun straight overhead give 1.

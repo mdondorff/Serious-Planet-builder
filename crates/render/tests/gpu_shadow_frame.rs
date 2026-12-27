@@ -50,6 +50,8 @@ fn renderer(ctx: &GpuContext, p: &TerrainPlan) -> (TerrainRenderer, Vec<TileId>)
             tiles.push(n.tile);
         }
     }
+    // The planner takes the resident tiles in ascending order: it finds none of an unordered list, and the clipmap stays empty.
+    tiles.sort();
     (r, tiles)
 }
 
@@ -129,6 +131,8 @@ fn a_refreshed_tile_flags_the_marches_across_it_for_two_frames_through_the_frame
     for (i, refresh) in [false, false, false, true, false, false, false].into_iter().enumerate() {
         let cam = p.camera.position;
         let clip = planner.plan(cam, &tiles, if refresh { &tiles } else { &[] }, &[], &TangentWarp);
+        let ground: i64 = clip.levels.iter().flat_map(|l| l.blocks.iter().map(|b| b.work_in(&l.window).area().max(0))).sum();
+        assert!(ground > 10_000, "the clipmap has ground for the marches to cross: {ground} texels");
         let up = cam.0.normalized();
         let sun = (up * 0.8 + Vec3::new(0.0, 0.0, 1.0)).normalized();
         r.set_shadow_frame(ShadowFrame {

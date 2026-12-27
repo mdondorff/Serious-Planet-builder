@@ -324,9 +324,9 @@ fn ground_that_left_is_cleared_also_where_no_block_writes() {
     let mut gpu = ClipmapGpu::new(&w.ctx, TEXELS, LEVELS, CELLS);
     gpu.gather(&w.ctx, &w.terrain, &plan, &ClipmapPreview::default());
     let ground = |gpu: &ClipmapGpu, level: usize| gpu.read_level(&w.ctx, level, 0).iter().filter(|h| **h > -1.0e29).count();
+    let before: Vec<Vec<f32>> = (0..LEVELS).map(|k| gpu.read_level(&w.ctx, k, 0)).collect();
     let win = plan.levels[0].window;
-    let next = ground(&gpu, 1);
-    assert!(ground(&gpu, 0) == (TEXELS * TEXELS) as usize && next > 0);
+    assert!(ground(&gpu, 0) == (TEXELS * TEXELS) as usize && ground(&gpu, 1) > 0);
     // Every tile leaves, and one strip of level 0 is dirty: no block has a job.
     let mut gone = plan.clone();
     for l in &mut gone.levels {
@@ -336,7 +336,11 @@ fn ground_that_left_is_cleared_also_where_no_block_writes() {
     gone.levels[0].dirty = vec![TexelRect { x1: win.x0 + 10, ..win }];
     gpu.gather(&w.ctx, &w.terrain, &gone, &ClipmapPreview::default());
     assert_eq!(ground(&gpu, 0), ((TEXELS - 10) * TEXELS) as usize, "the strip holds no ground");
-    assert_eq!(ground(&gpu, 1), next, "the other levels keep theirs");
+    for (k, old) in before.iter().enumerate() {
+        let now = gpu.read_level(&w.ctx, k, 0);
+        let moved = now.iter().zip(old).filter(|(a, b)| a.to_bits() != b.to_bits() && !(k == 0 && **a < -1.0e29)).count();
+        assert_eq!(moved, 0, "level {k}: {moved} texels outside the strip changed");
+    }
 }
 
 // spec: REND-047

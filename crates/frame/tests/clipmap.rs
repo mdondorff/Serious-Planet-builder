@@ -399,7 +399,13 @@ fn the_anchors_reach_follows_level_0_and_the_body() {
 #[test]
 fn a_distant_anchor_maps_the_ground_as_well_as_a_near_one() {
     // The viewer's clipmap at the end of the anchor's reach, reached in one step and in many: the same blocks, within the same tolerances.
-    let lod = LodParams { cells: 32, viewport_h_px: 1440.0, tau_px: 6.0, max_level: 16, ..LodParams::earth_1080p() };
+    let lod = LodParams {
+        cells: 32,
+        viewport_h_px: 1440.0,
+        tau_px: 6.0,
+        max_level: planet_frame::production_finest_level(32),
+        ..LodParams::earth_1080p()
+    };
     let dir = Vec3::new(0.3, 0.5, 0.8).normalized();
     let at = |m: f64| PlanetFixed(moved(dir, m) * (R + 100.0));
     let resident_of = |c: PlanetFixed| -> Vec<TileId> {
@@ -429,7 +435,13 @@ fn a_distant_anchor_maps_the_ground_as_well_as_a_near_one() {
 // spec: TEST-260, REND-046
 #[test]
 fn a_flight_rebuilds_the_clipmap_once_every_few_kilometres() {
-    let lod = LodParams { cells: 32, viewport_h_px: 1440.0, tau_px: 6.0, max_level: 16, ..LodParams::earth_1080p() };
+    let lod = LodParams {
+        cells: 32,
+        viewport_h_px: 1440.0,
+        tau_px: 6.0,
+        max_level: planet_frame::production_finest_level(32),
+        ..LodParams::earth_1080p()
+    };
     let dir = Vec3::new(0.3, 0.5, 0.8).normalized();
     let mut planner = ClipmapPlanner::new(ClipmapParams::new(R, 32));
     let mut cache = SelectionCache::new();

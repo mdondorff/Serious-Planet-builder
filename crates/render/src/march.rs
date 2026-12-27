@@ -264,6 +264,9 @@ fn march(o: vec3<f32>, highest: f32) -> vec3<f32> {
         tau_end = clamp(max(t_plain, min(t_clear, m.curv.z)), 0.0, m.curv.y);
     }
     var left = false;
+    // The border the last step crossed: 1 on x, 2 on y (0: none yet), and where it is.
+    var crossed = 0;
+    var border = 0.0;
     for (var it = 0; it < MAX_STEPS; it = it + 1) {
         if (tau > tau_end) {
             break;
@@ -277,17 +280,19 @@ fn march(o: vec3<f32>, highest: f32) -> vec3<f32> {
         last_level = lv;
         var tl = m.texel[lv].x;
         let cs = tl * f32(1 << u32(mip));
-        // The cell is the one a millitexel further along the ray: a step ends a millitexel past the border it crossed, which along an axis the ray hardly
-        // moves on is less than an f32 step a few kilometres from the anchor, and the point would stay in the cell it left.
-        var ahead = q;
-        if (abs(d.x) > 1.0e-9) {
-            ahead.x = ahead.x + sign(d.x) * 1.0e-3 * tl;
+        var cx = i32(floor(q.x / cs));
+        var cy = i32(floor(q.y / cs));
+        // The ray is past the border it crossed last, also where the point says otherwise: along an axis it hardly moves on, a few kilometres from the
+        // anchor, the way past the border is less than an f32 step, and the point stays in the cell the ray has left.
+        if (crossed == 1 && d.x > 0.0 && q.x < border) {
+            cx = i32(floor(border / cs));
+        } else if (crossed == 1 && d.x < 0.0 && q.x >= border) {
+            cx = i32(ceil(border / cs)) - 1;
+        } else if (crossed == 2 && d.y > 0.0 && q.y < border) {
+            cy = i32(floor(border / cs));
+        } else if (crossed == 2 && d.y < 0.0 && q.y >= border) {
+            cy = i32(ceil(border / cs)) - 1;
         }
-        if (abs(d.y) > 1.0e-9) {
-            ahead.y = ahead.y + sign(d.y) * 1.0e-3 * tl;
-        }
-        let cx = i32(floor(ahead.x / cs));
-        let cy = i32(floor(ahead.y / cs));
         var tx = 9.0e5;
         if (d.x > 1.0e-9) {
             tx = (f32(cx + 1) * cs - q.x) / d.x;
@@ -301,6 +306,9 @@ fn march(o: vec3<f32>, highest: f32) -> vec3<f32> {
             ty = (f32(cy) * cs - q.y) / d.y;
         }
         let dt = max(min(tx, ty), 1.0e-3 * tl) + 1.0e-3 * tl;
+        // The border this step ends behind, kept once the step is taken.
+        let next_crossed = select(2, 1, tx <= ty);
+        let next_border = select(f32(select(cy, cy + 1, d.y > 0.0)), f32(select(cx, cx + 1, d.x > 0.0)), tx <= ty) * cs;
         // A coarse cell that reaches past the level's window is looked at in its parts, so no part is judged by the far side of the torus.
         let exit = o.xy + d * (tau + dt);
         if (mip > 0 && level_near(exit.x, exit.y, lv) != lv) {
@@ -332,6 +340,8 @@ fn march(o: vec3<f32>, highest: f32) -> vec3<f32> {
         }
         if (low - top >= need) {
             tau = tau + dt;
+            crossed = next_crossed;
+            border = next_border;
             mip = min(mip + 1, i32(m.info.w));
         } else if (mip > 0) {
             // A near miss or a hit against a maximum: look at the cells inside, down to the texels, where the clearance is exact.
@@ -351,6 +361,8 @@ fn march(o: vec3<f32>, highest: f32) -> vec3<f32> {
                 break;
             }
             tau = tau + dt;
+            crossed = next_crossed;
+            border = next_border;
         }
     }
     // Beyond the outermost level the coarse cube continues the march, in steps that grow with the distance. Each sample is a mip whose
