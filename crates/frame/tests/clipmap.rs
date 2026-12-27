@@ -173,7 +173,13 @@ fn a_small_move_dirties_only_the_uncovered_strips_and_a_large_one_re_anchors() {
         assert_eq!(area, moved_texels * n, "level {k}: dirty area is the uncovered strips only");
     }
 
-    let third = planner.plan(PlanetFixed(moved(dir, 0.5 * n as f64 * texel0) * (R + 300.0)), &resident, &[], &[], &TangentWarp);
+    // Half of level 0's extent on, half of its texels are new, and the anchor stays.
+    let half = planner.plan(PlanetFixed(moved(dir, 0.5 * n as f64 * texel0) * (R + 300.0)), &resident, &[], &[], &TangentWarp);
+    assert!(!half.reanchored && half.generation == first.generation);
+
+    let reach = params().reanchor_m(texel0);
+    assert!((reach - R / 1_536.0).abs() < 1e-6 && reach > 0.5 * n as f64 * texel0, "{reach} m at a texel of {texel0} m");
+    let third = planner.plan(PlanetFixed(moved(dir, 1.01 * reach) * (R + 300.0)), &resident, &[], &[], &TangentWarp);
     assert!(third.reanchored && third.generation > second.generation);
     assert!(third.levels.iter().all(|l| l.dirty == vec![l.window]), "a re-anchor dirties every level");
 }
@@ -376,4 +382,77 @@ fn the_work_of_a_full_rebuild_is_that_of_the_ground_it_writes() {
     assert!(plan.reanchored && whole > 10 * windows, "the case has no small tiles in large blocks: {line}");
     // A tile that lies askew in the grid fills about half of its box: four windows' worth, where the whole blocks take twenty.
     assert!(cut <= 4 * windows, "{line}");
+}
+
+// spec: REND-046
+#[test]
+fn the_anchors_reach_follows_level_0_and_the_body() {
+    let viewer = ClipmapParams::new(R, 32);
+    // Four extents at 1 m texels; 1/1536 of the radius where that is less; a quarter of level 0 where even that is more (a high camera, a small body).
+    assert_eq!(viewer.reanchor_m(1.0), 4_096.0);
+    assert!((viewer.reanchor_m(4.0) - R / 1_536.0).abs() < 1e-6);
+    assert_eq!(viewer.reanchor_m(1_024.0), 262_144.0);
+    assert_eq!(ClipmapParams::new(100_000.0, 32).reanchor_m(1.0), 256.0);
+}
+
+// spec: REND-046
+#[test]
+fn a_distant_anchor_maps_the_ground_as_well_as_a_near_one() {
+    // The viewer's clipmap at the end of the anchor's reach, reached in one step and in many: the same blocks, within the same tolerances.
+    let lod = LodParams { cells: 32, viewport_h_px: 1440.0, tau_px: 6.0, max_level: 16, ..LodParams::earth_1080p() };
+    let dir = Vec3::new(0.3, 0.5, 0.8).normalized();
+    let at = |m: f64| PlanetFixed(moved(dir, m) * (R + 100.0));
+    let resident_of = |c: PlanetFixed| -> Vec<TileId> {
+        residency_set(&TangentWarp, c, &lod, &mut SelectionCache::new()).tiles.iter().map(|e| e.tile).collect()
+    };
+    let params = ClipmapParams::new(R, 32);
+    let end = 0.99 * params.reanchor_m(1.0);
+    let flown = |stops: &[f64]| {
+        let mut planner = ClipmapPlanner::new(params);
+        for m in stops {
+            planner.plan(at(*m), &resident_of(at(*m)), &[], &[], &TangentWarp);
+        }
+        planner.plan(at(end), &resident_of(at(end)), &[], &[], &TangentWarp)
+    };
+    let (one, many) = (flown(&[0.0]), flown(&[0.0, 300.0, 1_100.0, 2_300.0, 3_900.0]));
+    assert!(!one.reanchored && !many.reanchored && one.generation == 1 && many.generation == 1);
+    for (k, (a, b)) in one.levels.iter().zip(&many.levels).enumerate() {
+        assert_eq!(a.window, b.window, "level {k}");
+        assert_eq!(a.blocks, b.blocks, "level {k}: the blocks depend on the way there");
+        for b in a.blocks.iter() {
+            check_block(&one, a.texel_m, b);
+        }
+    }
+    assert_windows_covered(&one, &resident_of(at(end)), "at the end of the reach");
+}
+
+// spec: TEST-260, REND-046
+#[test]
+fn a_flight_rebuilds_the_clipmap_once_every_few_kilometres() {
+    let lod = LodParams { cells: 32, viewport_h_px: 1440.0, tau_px: 6.0, max_level: 16, ..LodParams::earth_1080p() };
+    let dir = Vec3::new(0.3, 0.5, 0.8).normalized();
+    let mut planner = ClipmapPlanner::new(ClipmapParams::new(R, 32));
+    let mut cache = SelectionCache::new();
+    let (mut rebuilds, mut rebuild, mut most, mut total) = (0, 0, 0, 0);
+    // 10 km in steps of 100 m, 100 m above the ground.
+    let steps = 100;
+    for k in 0..=steps {
+        let camera = PlanetFixed(moved(dir, 100.0 * f64::from(k)) * (R + 100.0));
+        let resident: Vec<TileId> = residency_set(&TangentWarp, camera, &lod, &mut cache).tiles.iter().map(|e| e.tile).collect();
+        let plan = planner.plan(camera, &resident, &[], &[], &TangentWarp);
+        let (work, _) = workgroups(&plan);
+        if k == 0 {
+            rebuild = work;
+        } else if plan.reanchored {
+            rebuilds += 1;
+        } else {
+            most = most.max(work);
+            total += work;
+        }
+    }
+    let line =
+        format!("{rebuilds} rebuilds of {rebuild} workgroups in 10 km; the other updates: at most {most}, mean {}", total / steps as u64);
+    println!("test260: {line}");
+    assert!(rebuilds <= 2, "{line}");
+    assert!(10 * most <= rebuild, "{line}");
 }

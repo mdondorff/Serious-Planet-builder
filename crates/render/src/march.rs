@@ -462,8 +462,10 @@ pub const STEPS_CHANGED_BIT: u32 = 1 << 31;
 
 /// The highest the ground that is not in the clipmap can stand in the anchor's frame, metres (REND-049), where heights have the sphere's drop taken off:
 /// - beyond the outermost window, the world's highest terrain less the drop at the window's nearest edge;
-/// - inside it, only tiles the horizon cut dropped are missing: they lie below the horizontal plane of the camera (of the sphere's surface for a camera
-///   under it), which leans against the anchor's by the camera's distance from the anchor.
+/// - inside it, only tiles the horizon cut dropped are missing. Seen from a camera `H` above the sphere, ground at a distance `s` past the horizon `h`
+///   (`c h^2 = H`) is hidden up to `c (s - h)^2`; with the camera `r` from the anchor its drop there is at least `c (s - r)^2`. What stands out is at
+///   most `c (r - h) (2 s - h - r)`: nothing while the camera is nearer to the anchor than to its horizon, else under `2 c (r - h) s`. The camera's
+///   height and the sphere's surface stay as a floor.
 ///
 /// `camera_m` is the camera in the anchor's frame.
 pub fn beyond_clipmap_m(ceiling_m: f32, drop_coefficient: f32, levels: &[([i32; 4], f32)], camera_m: [f32; 3]) -> f32 {
@@ -473,7 +475,9 @@ pub fn beyond_clipmap_m(ceiling_m: f32, drop_coefficient: f32, levels: &[([i32; 
     let nearest = edges().min().unwrap_or(0).saturating_sub(2) as f32 * texel_m;
     let corner = core::f32::consts::SQRT_2 * edges().max().unwrap_or(0) as f32 * texel_m;
     let offset = (camera_m[0] * camera_m[0] + camera_m[1] * camera_m[1]).sqrt();
-    let hidden = camera_m[2].max(0.0) + 2.0 * drop_coefficient * offset * (corner + offset);
+    let above = (camera_m[2] + drop_coefficient * offset * offset).max(0.0);
+    let horizon = if drop_coefficient > 0.0 { (above / drop_coefficient).sqrt() } else { f32::MAX };
+    let hidden = camera_m[2].max(0.0) + 2.0 * drop_coefficient * (offset - horizon).max(0.0) * (corner + offset);
     (ceiling_m - drop_coefficient * nearest * nearest).max(hidden)
 }
 
@@ -774,9 +778,25 @@ mod tests {
         assert_eq!(beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], at(40_000.0)), 40_000.0);
         assert_eq!(beyond_clipmap_m(100.0, 0.0, &[level(512, 1_024.0)], at(0.0)), 100.0);
         assert_eq!(beyond_clipmap_m(100.0, c, &[], at(0.0)), f32::MAX);
-        // A camera on a sea bed: the horizon cut places it on the sphere. A camera 362 m from the anchor sees a plane that leans by 42 m at the corner.
+        // A camera on a sea bed: the horizon cut places it on the sphere.
         assert_eq!(beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], at(-3_990.0)), 0.0);
-        let leaning = beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], [362.0, 0.0, 100.0]);
-        assert!((140.0..145.0).contains(&leaning), "{leaning}");
+        // 5.8 km from the anchor and 100 m up, the horizon is 36 km away: the anchor's distance adds nothing. Under the sphere there is no horizon, and the
+        // camera's plane leans by 2 c 5,800 m over the 747 km to the farthest corner.
+        assert_eq!(beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], [4_100.0, -4_100.0, 100.0]), 100.0);
+        let leaning = beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], [5_800.0, 0.0, -20.0]);
+        assert!((675.0..685.0).contains(&leaning), "{leaning}");
+        // The hidden ground itself, over the whole clipmap: never above the bound.
+        for (r, height) in [(5_800.0f32, 0.5f32), (5_800.0, 2.0), (4_000.0, 0.1), (300.0, 0.0), (5_800.0, 900.0)] {
+            let bound = beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], [r, 0.0, height - c * r * r]);
+            let horizon = (height / c).sqrt();
+            for i in 0..=7_400 {
+                let s = horizon + 100.0 * i as f32;
+                let stands = c * (s - horizon) * (s - horizon) - c * (s - r) * (s - r);
+                assert!(
+                    (s - r).abs() > 741_500.0 || stands <= bound + 0.1,
+                    "camera {r} m away, {height} m up: ground {s} m off stands {stands} m, bound {bound} m"
+                );
+            }
+        }
     }
 }
