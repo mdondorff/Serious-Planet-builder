@@ -127,6 +127,8 @@ pub struct BlockMap {
     pub v: [f32; 3],
     /// `c0 + c1 x + c2 y + c3 (x^2 + y^2)`, the sphere's drop at the texel's centre, `(x, y)` in metres from the block's centre.
     pub drop: [f32; 4],
+    /// The texels of `rect` that can lie inside the tile: every texel [`BlockMap::covers`] accepts and few others. A gather needs no other texel.
+    pub cover: TexelRect,
     /// The largest deviation of the affine map from the f64 projection on the check grid, in texels.
     pub fit_error_texels: f32,
     /// The largest deviation of the drop quadratic from the f64 sphere on the check grid, metres.
@@ -148,6 +150,45 @@ impl BlockMap {
         let (u, v) = self.uv_at(i, j);
         let m = 0.25 * f64::from((self.u[1].abs() + self.u[2].abs()).max(self.v[1].abs() + self.v[2].abs()));
         (-m..=1.0 + m).contains(&u) && (-m..=1.0 + m).contains(&v)
+    }
+
+    /// The texels the gather runs over for this block and one dirty rectangle.
+    pub fn work_in(&self, dirty: &TexelRect) -> TexelRect {
+        self.cover.intersect(dirty)
+    }
+
+    /// The box of the texels whose `(u, v)` can lie in the tile: the tile's square with the margin of [`BlockMap::covers`], seen through the inverse of
+    /// the affine map. The gather evaluates the map and the margin in f32: the square is wider by the rounding of that.
+    fn cover_box(&self) -> TexelRect {
+        let [u0, ua, ub] = self.u.map(f64::from);
+        let [v0, va, vb] = self.v.map(f64::from);
+        let det = ua * vb - ub * va;
+        if det == 0.0 || !det.is_finite() {
+            return self.rect;
+        }
+        let (w, h) = (self.rect.width(), self.rect.height());
+        // The largest value a step of the evaluation can hold: two products and two sums, each off by at most half a unit in the last place.
+        let reach = |c0: f64, ca: f64, cb: f64| c0.abs() + ca.abs() * w as f64 + cb.abs() * h as f64;
+        let rounding = 4.0 * f64::from(f32::EPSILON) * (1.0 + reach(u0, ua, ub).max(reach(v0, va, vb)));
+        let m = 0.25 * (ua.abs() + ub.abs()).max(va.abs() + vb.abs()) + rounding;
+        let (mut a, mut b) = ((f64::INFINITY, f64::NEG_INFINITY), (f64::INFINITY, f64::NEG_INFINITY));
+        for u in [-m, 1.0 + m] {
+            for v in [-m, 1.0 + m] {
+                let (du, dv) = (u - u0, v - v0);
+                let (x, y) = ((du * vb - dv * ub) / det, (dv * ua - du * va) / det);
+                a = (a.0.min(x), a.1.max(x));
+                b = (b.0.min(y), b.1.max(y));
+            }
+        }
+        // Clamped before the cast: a thin map can put a corner far outside the integers.
+        let at = |x: f64, edge: i64| x.clamp(-1.0, (edge + 1) as f64) as i64;
+        TexelRect {
+            x0: self.rect.x0 + at(libm::ceil(a.0), w),
+            y0: self.rect.y0 + at(libm::ceil(b.0), h),
+            x1: self.rect.x0 + at(libm::floor(a.1), w) + 1,
+            y1: self.rect.y0 + at(libm::floor(b.1), h) + 1,
+        }
+        .intersect(&self.rect)
     }
 
     pub fn drop_at(&self, i: i64, j: i64, texel_m: f64) -> f64 {
@@ -686,9 +727,11 @@ fn fit_block(frame: &Frame, map: &dyn FaceMapping, tile: TileId, rect: TexelRect
         u: [u0 as f32, u1[0] as f32, u1[1] as f32],
         v: [v0 as f32, v1[0] as f32, v1[1] as f32],
         drop: [coef[0] as f32, coef[1] as f32, coef[2] as f32, coef[3] as f32],
+        cover: rect,
         fit_error_texels: 0.0,
         drop_error_m: 0.0,
     };
+    let blk = BlockMap { cover: blk.cover_box(), ..blk };
     let det = f64::from(blk.u[1]) * f64::from(blk.v[2]) - f64::from(blk.u[2]) * f64::from(blk.v[1]);
     let (mut fit_err, mut drop_err) = (0.0f64, 0.0f64);
     for (pt, &dr) in pts.iter().zip(&drops) {

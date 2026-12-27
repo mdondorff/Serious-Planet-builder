@@ -3,7 +3,7 @@
 
 use planet_core::cube::TangentWarp;
 use planet_core::{PlanetFixed, TileId, Vec3};
-use planet_frame::clipmap::{BlockMap, ClipmapParams, ClipmapPlan, ClipmapPlanner};
+use planet_frame::clipmap::{BlockMap, ClipmapParams, ClipmapPlan, ClipmapPlanner, TexelRect};
 use planet_frame::pool::compact_format_pool_with;
 use planet_frame::{residency_set, LodParams, SelectionCache};
 use planet_generators::compact::{compact_tile_field, CompactTile};
@@ -135,6 +135,46 @@ fn sample_texels_read_the_tile_height_minus_the_drop_and_the_mips_are_dilated_ma
             }
             below = here;
             edge = child;
+        }
+    }
+}
+
+// spec: REND-047, TEST-259
+#[test]
+fn a_gather_over_the_covers_writes_the_bytes_of_one_over_whole_blocks() {
+    let w = world();
+    let plan = ClipmapPlanner::new(params()).plan(camera(), &w.resident, &[], &[], &TangentWarp);
+    let mut whole_plan = plan.clone();
+    let mut wider = 0;
+    for l in &mut whole_plan.levels {
+        let blocks: Vec<BlockMap> = l.blocks.iter().map(|b| BlockMap { cover: b.rect, ..*b }).collect();
+        wider += blocks.iter().zip(l.blocks.iter()).filter(|(a, b)| a.cover != b.cover).count();
+        l.blocks = blocks.into();
+    }
+    assert!(wider > 100, "only {wider} blocks reach beyond their tile: the check does not exercise its case");
+    let gathered = |plan: &ClipmapPlan| {
+        let mut gpu = ClipmapGpu::new(&w.ctx, TEXELS, LEVELS, CELLS);
+        gpu.gather(&w.ctx, &w.terrain, plan, &ClipmapPreview::default());
+        gpu
+    };
+    let (cut, whole) = (gathered(&plan), gathered(&whole_plan));
+    // The gather itself runs over the covers: the plan's own count, well under the one of whole blocks.
+    let groups = |plan: &ClipmapPlan| -> u64 {
+        let of = |r: TexelRect| if r.is_empty() { 0 } else { (r.width() as u64).div_ceil(8) * (r.height() as u64).div_ceil(8) };
+        plan.levels.iter().flat_map(|l| l.blocks.iter().flat_map(|b| l.dirty.iter().map(|d| of(b.cover.intersect(d))))).sum()
+    };
+    assert_eq!((cut.gathered_workgroups(), whole.gathered_workgroups()), (groups(&plan), groups(&whole_plan)));
+    assert!(
+        2 * cut.gathered_workgroups() < whole.gathered_workgroups(),
+        "{} of {}",
+        cut.gathered_workgroups(),
+        whole.gathered_workgroups()
+    );
+    for level in 0..LEVELS {
+        for mip in [0u32, 8] {
+            let (a, b) = (cut.read_level(&w.ctx, level, mip), whole.read_level(&w.ctx, level, mip));
+            let off = a.iter().zip(&b).filter(|(x, y)| x.to_bits() != y.to_bits()).count();
+            assert_eq!(off, 0, "level {level} mip {mip}: {off} texels differ from the gather over whole blocks");
         }
     }
 }

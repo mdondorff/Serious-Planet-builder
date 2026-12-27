@@ -298,6 +298,8 @@ pub struct ClipmapGpu {
     owner: wgpu::Buffer,
     /// The top mip of each level in the last [`TOP_FRAMES`] frames, one value every [`TOP_STRIDE_BYTES`].
     tops: wgpu::Buffer,
+    /// The workgroups one pass of the last gather ran over blocks.
+    gathered: u64,
     gather_bgl0: wgpu::BindGroupLayout,
     gather_bgl1: wgpu::BindGroupLayout,
     gather_bgl2: wgpu::BindGroupLayout,
@@ -441,6 +443,7 @@ impl ClipmapGpu {
             gather_pipeline,
             owner,
             tops,
+            gathered: 0,
             gather_bgl0,
             gather_bgl1,
             gather_bgl2,
@@ -502,6 +505,11 @@ impl ClipmapGpu {
         );
     }
 
+    /// The workgroups of 8 x 8 texels one pass of the last [`ClipmapGpu::gather`] ran over blocks (TEST-259).
+    pub fn gathered_workgroups(&self) -> u64 {
+        self.gathered
+    }
+
     /// What [`ClipmapGpu::record_tops`] wrote.
     pub(crate) fn tops(&self) -> &wgpu::Buffer {
         &self.tops
@@ -540,7 +548,8 @@ impl ClipmapGpu {
                 };
                 buffers.insert(block, buffer);
                 for d in &level.dirty {
-                    let cut = b.rect.intersect(d);
+                    // Only the texels the tile can cover: the block's rectangle is a whole cell of the grid, however small the tile.
+                    let cut = b.work_in(d);
                     if cut.is_empty() {
                         continue;
                     }
@@ -550,6 +559,11 @@ impl ClipmapGpu {
                 }
             }
         }
+        self.gathered = jobs
+            .iter()
+            .map(|(_, bytes)| job_dirty(bytes))
+            .map(|d| ((d.x1 - d.x0) as u64).div_ceil(8) * ((d.y1 - d.y0) as u64).div_ceil(8))
+            .sum();
         let mut stamps = vec![0f32; 4 + 64 * 4];
         let count = preview.stamps.len().min(MAX_CLIPMAP_STAMPS);
         stamps[3] = count as f32 + 64.0 * preview.delta_count.min(count as u32) as f32;

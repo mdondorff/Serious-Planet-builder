@@ -299,3 +299,81 @@ fn incremental_plan_times() {
     }
     println!("scroll by a texel, mean of 20 {:?}", t.elapsed() / 20);
 }
+
+/// The workgroups of 8 x 8 texels one pass of the gather runs for a plan (`ClipmapGpu::gather`: one dispatch per block and dirty rectangle), and of the
+/// same plan if every block ran over its whole rectangle.
+fn workgroups(plan: &ClipmapPlan) -> (u64, u64) {
+    let groups = |r: TexelRect| if r.is_empty() { 0 } else { (r.width() as u64).div_ceil(8) * (r.height() as u64).div_ceil(8) };
+    let (mut cut, mut whole) = (0, 0);
+    for l in &plan.levels {
+        for b in l.blocks.iter() {
+            for d in &l.dirty {
+                cut += groups(b.work_in(d));
+                whole += groups(b.rect.intersect(d));
+            }
+        }
+    }
+    (cut, whole)
+}
+
+/// The gather's own test of a texel, in f32 as the shader makes it (`coords`, `covered` and the margin of `job_bytes` in `crates/render/src/shadow.rs`).
+fn covers_f32(b: &BlockMap, i: i64, j: i64) -> bool {
+    let (x, y) = ((i - b.rect.x0) as f32, (j - b.rect.y0) as f32);
+    let (u, v) = (b.u[0] + b.u[1] * x + b.u[2] * y, b.v[0] + b.v[1] * x + b.v[2] * y);
+    let m = 0.25 * (b.u[1].abs() + b.u[2].abs()).max(b.v[1].abs() + b.v[2].abs());
+    !(u < -m || u > 1.0 + m || v < -m || v > 1.0 + m)
+}
+
+// spec: REND-046
+#[test]
+fn a_blocks_cover_holds_every_texel_its_tile_covers() {
+    // A face centre, a cube corner, a cube edge and a common place; the coarse tiles behind fine levels included.
+    let corner = Vec3::new(1.0, 1.0, 1.0).normalized();
+    let edge = Vec3::new(1.0, 1.0, 0.1).normalized();
+    let (mut covered, mut boxed) = (0u64, 0u64);
+    for dir in [Vec3::new(1.0, 0.02, 0.01).normalized(), corner, edge, Vec3::new(0.3, 0.5, 0.8).normalized()] {
+        let (_, plan, _) = plan_for(dir);
+        for l in &plan.levels {
+            for b in l.blocks.iter() {
+                assert_eq!(b.cover.intersect(&b.rect), b.cover, "{b:?}: the cover leaves the block");
+                for j in b.rect.y0..b.rect.y1 {
+                    for i in b.rect.x0..b.rect.x1 {
+                        if b.covers(i, j) || covers_f32(b, i, j) {
+                            covered += 1;
+                            assert!(b.cover.contains(i, j), "level texel {}: {b:?} covers ({i}, {j}) outside its box", l.texel_m);
+                        }
+                    }
+                }
+                boxed += b.cover.area().max(0) as u64;
+            }
+        }
+    }
+    println!("cover: {covered} texels covered, {boxed} in the boxes");
+    assert!(covered > 1_000_000 && (boxed as f64) < 1.5 * covered as f64, "{covered} texels covered, {boxed} in the boxes");
+}
+
+// spec: TEST-259, REND-046
+#[test]
+fn the_work_of_a_full_rebuild_is_that_of_the_ground_it_writes() {
+    // The viewer's clipmap over the viewer's tiles, 100 m above the ground.
+    let lod = LodParams {
+        cells: 32,
+        viewport_h_px: 1440.0,
+        tau_px: 6.0,
+        max_level: planet_frame::production_finest_level(32),
+        ..LodParams::earth_1080p()
+    };
+    let dir = Vec3::new(0.3, 0.5, 0.8).normalized();
+    let camera = PlanetFixed(dir * (R + 100.0));
+    let resident: Vec<TileId> =
+        residency_set(&TangentWarp, camera, &lod, &mut SelectionCache::new()).tiles.iter().map(|e| e.tile).collect();
+    let plan = ClipmapPlanner::new(ClipmapParams::new(R, 32)).plan(camera, &resident, &[], &[], &TangentWarp);
+    let (cut, whole) = workgroups(&plan);
+    let windows = plan.levels.len() as u64 * 128 * 128;
+    let jobs: usize = plan.levels.iter().map(|l| l.blocks.len()).sum();
+    let line = format!("{jobs} blocks, {cut} workgroups a pass (whole blocks {whole}), the windows hold {windows}");
+    println!("test259: {line}");
+    assert!(plan.reanchored && whole > 10 * windows, "the case has no small tiles in large blocks: {line}");
+    // A tile that lies askew in the grid fills about half of its box: four windows' worth, where the whole blocks take twenty.
+    assert!(cut <= 4 * windows, "{line}");
+}
