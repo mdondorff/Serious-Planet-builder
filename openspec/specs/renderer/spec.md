@@ -1045,11 +1045,11 @@ Detail:
 - **THEN** the two pictures agree within TEST-153's bounds on the lit stage, and the lit-with-atmosphere stage's mean difference is within its bound
 
 ### Requirement: REND-046 The frame's height clipmap plan
-`planet_frame::clipmap` SHALL decide, GPU-free, the height clipmap of a frame: the four parts of the Detail table.
+`planet_frame::clipmap` SHALL decide, GPU-free, the height clipmap of a frame: the five parts of the Detail table.
 
 Verify: A
 Status: active
-Source: ADR 0085 points 2 and 3, SPIKE-56 finding 2 and P2, CON-03, CON-11, STRM-015
+Source: ADR 0085 points 2 and 3, SPIKE-56 finding 2 and P2, CON-03, CON-11, STRM-015; owner 2026-12-27 (stalls when the shadow map updates)
 Detail:
 
 | Part | What the plan holds |
@@ -1057,6 +1057,7 @@ Detail:
 | levels | `CLIPMAP_LEVELS` nested square levels of `CLIPMAP_TEXELS`^2 texels around the anchor (the camera's ground point in its tangent frame, kept in f64), each level's texel twice the last's, each centre snapped to its own texel grid and addressed toroidally |
 | tiles | per level the resident tiles of R that cover it, the finest available per region |
 | blocks | per tile one or more blocks (a tile whose footprint is too curved or too large for one map is split), each with an affine map from clipmap texels to the tile's `(u, v)` and the coefficients `c0 + c1 x + c2 y + c3 (x^2 + y^2)` of the sphere's drop in the anchor frame, both fitted in f64 and handed over tile-local f32 (CON-11) |
+| covers | per block the box of its texels that can lie in its tile: it holds every texel the gather's f32 map puts inside the tile (within a quarter texel of its edge) |
 | dirty rectangles | the dirty rectangles of the frame (tiles landed, evicted to an ancestor or refreshed, strips uncovered by a scroll, the reach of each preview stamp) |
 
 #### Scenario: Mapping and drop
@@ -1071,6 +1072,10 @@ Detail:
 - **WHEN** the plan is made twice from the same R, camera and preview list
 - **THEN** both plans are equal, and a tile finer than a level's texel is replaced in that level by its resident ancestor
 
+#### Scenario: Covers
+- **WHEN** plans are made over a face centre, a face edge, a cube corner and a common place
+- **THEN** no block has a texel inside its tile and outside its cover, and the covers hold less than 1.5 times the texels inside the tiles
+
 ### Requirement: REND-047 The clipmap gather applies the frame's preview stamps
 A compute pass SHALL write each dirty rectangle of each level from the tile slots (the compact heights over the biquadratic base, as the vertex stage reads them), bilinear in `(u, v)`, minus the tile's drop, into an `R32Float` array texture, and SHALL apply the frame's preview stamps exactly where the vertex stage applies them (REND-033, REND-045), with the same WGSL stamp function.
 
@@ -1082,6 +1087,7 @@ Detail:
 - Where blocks overlap, the finest block (the last in the plan's order) SHALL win whichever order the adapter runs the dispatches in, and a texel within a quarter texel of a tile's edge MAY be taken from either tile.
 - The stamps are applied at plane positions around the clipmap's anchor (distances in that plane, which differ from the vertex stage's tangent-plane distances by a term of the order of the reach squared over the planet radius).
 - An incremental update SHALL write the same bytes as a full rebuild of the same plan.
+- A block SHALL run over the part of its cover inside a dirty rectangle, not over its whole rectangle.
 
 #### Scenario: Readback
 - **WHEN** a plan of 256^2-texel levels is gathered on the software adapter
@@ -1094,6 +1100,10 @@ Detail:
 #### Scenario: Preview
 - **WHEN** a preview stamp is dragged over a flagged and an unflagged stale node
 - **THEN** the clipmap carries the stamp's delta over the flagged node only, as the drawn ground does
+
+#### Scenario: Cover equals block
+- **WHEN** a plan is gathered over the covers and again over the whole blocks
+- **THEN** the two textures are byte-identical
 
 ### Requirement: REND-048 The coarse max-height cube
 A cube of 6 x 512^2 `R32Float` texels with max mips SHALL hold, per texel, the maximum height of the floor tiles (levels 3 and 4, LOD-011) over it, rebuilt only when a floor tile changes; a ray that leaves the outermost clipmap level SHALL continue in it.

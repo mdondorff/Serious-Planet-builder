@@ -1,0 +1,1 @@
+- 2026-12-27 **clipmap-trim** (#2157; REND-046, REND-047, TEST-259: the clipmap gather runs over the texels a tile can cover, not over whole blocks; same bytes, a full rebuild takes about a twelfth of the workgroups at the measured place).
