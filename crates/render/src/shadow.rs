@@ -588,7 +588,8 @@ impl ClipmapGpu {
         });
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("clipmap-gather") });
-        if !jobs.is_empty() {
+        // The dirty texels are cleared also where no block writes them: ground that left must not stay.
+        if plan.levels.iter().any(|l| !l.dirty.is_empty()) {
             let jobs_buffer = job_buffer(ctx, "clipmap-jobs", align, jobs.iter().map(|(_, b)| b.as_slice()));
             let clears: Vec<Vec<u8>> = plan
                 .levels
@@ -633,7 +634,21 @@ impl ClipmapGpu {
                     (*block, bind)
                 })
                 .collect();
-            let any_block = block_binds.values().next().expect("a job has a block");
+            // The clear and the claim read no tile, but their layout has a tile buffer: any block, or a spare one when no job has a block.
+            let spare = block_binds.is_empty().then(|| {
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("clipmap-no-tile"),
+                    size: 16,
+                    usage: wgpu::BufferUsages::STORAGE,
+                    mapped_at_creation: false,
+                });
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("clipmap-gather-2"),
+                    layout: &self.gather_bgl2,
+                    entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
+                })
+            });
+            let any_block = spare.as_ref().or_else(|| block_binds.values().next()).expect("a tile buffer");
             // Three passes, so no texel is written by two dispatches that the adapter may run in either order: clear the owner of every
             // dirty texel, let every job claim the texels it covers (the highest job index wins: the finest block), then let each job
             // write the texels it owns.

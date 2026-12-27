@@ -13,11 +13,12 @@ Compared with a CPU model of the march (not in the repository) over the baked al
 ## What Changes
 - The anchor's reach is 4 extents of level 0 within 1/1536 of the body's radius, and never less than today's quarter extent (REND-046): 4.1 km near the ground on a body of 6,371 km, a sixteenth of the rebuilds.
 - The bound of the hidden ground (REND-049) takes the horizon into account, so a distant anchor does not lengthen the rays over low ground.
+- An update without any block still clears its dirty texels (REND-047); before, ground that left could stay when nothing replaced it.
 - TEST-260: rebuilds and update work of a flight.
 
 ## Impact
-- Specs: REND-046 and REND-049 modified, TEST-260 added.
-- Code: `crates/frame/src/clipmap.rs`, `crates/render/src/march.rs`.
+- Specs: REND-046, REND-047 and REND-049 modified, TEST-260 added.
+- Code: `crates/frame/src/clipmap.rs`, `crates/render/src/{march,shadow}.rs`.
 - Look: a shadow's edge no longer moves by a fraction of a texel every 256 m, and its history is kept. Goldens: none expected (a still's first plan anchors at the camera).
 - Time: not measured.
 

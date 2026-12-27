@@ -44,6 +44,40 @@ Detail:
 - **WHEN** the camera reaches the end of the anchor's reach in one step and in several
 - **THEN** the blocks are the same, their maps and drops hold the tolerances of the first scenario, and every window is covered
 
+### Requirement: REND-047 The clipmap gather applies the frame's preview stamps
+A compute pass SHALL write each dirty rectangle of each level from the tile slots (the compact heights over the biquadratic base, as the vertex stage reads them), bilinear in `(u, v)`, minus the tile's drop, into an `R32Float` array texture, and SHALL apply the frame's preview stamps exactly where the vertex stage applies them (REND-033, REND-045), with the same WGSL stamp function.
+
+Verify: C
+Status: active
+Source: ADR 0085 point 2, SPIKE-56 finding 2 and P5, REND-016, REND-033, REND-045
+Detail:
+- It SHALL then rebuild the max-height mips of the touched region, each texel the maximum over the 3x3-dilated footprint of its parent's texels.
+- Where blocks overlap, the finest block (the last in the plan's order) SHALL win whichever order the adapter runs the dispatches in, and a texel within a quarter texel of a tile's edge MAY be taken from either tile.
+- The stamps are applied at plane positions around the clipmap's anchor (distances in that plane, which differ from the vertex stage's tangent-plane distances by a term of the order of the reach squared over the planet radius).
+- An incremental update SHALL write the same bytes as a full rebuild of the same plan.
+- A block SHALL run over the part of its cover inside a dirty rectangle, not over its whole rectangle.
+- A dirty texel no block writes SHALL hold no ground, also in an update without any block.
+
+#### Scenario: Readback
+- **WHEN** a plan of 256^2-texel levels is gathered on the software adapter
+- **THEN** sample texels read the tile height minus the drop within 1 mm (0.1 m on a seam texel) plus the f32 rounding of the value, and each mip texel equals the maximum of its dilated footprint
+
+#### Scenario: Incremental equals full
+- **WHEN** one tile is refreshed and its rectangle is gathered, and the same plan is gathered from scratch
+- **THEN** the two textures are byte-identical
+
+#### Scenario: Preview
+- **WHEN** a preview stamp is dragged over a flagged and an unflagged stale node
+- **THEN** the clipmap carries the stamp's delta over the flagged node only, as the drawn ground does
+
+#### Scenario: Cover equals block
+- **WHEN** a plan is gathered over the covers and again over the whole blocks
+- **THEN** the two textures are byte-identical
+
+#### Scenario: Ground that left
+- **WHEN** every block leaves the plan and a strip of level 0 is dirty
+- **THEN** the strip holds no ground and every other texel keeps its height
+
 ### Requirement: REND-049 The shadow march
 A compute pass SHALL compute, at half resolution, for every pixel with a depth, a sun visibility in [0, 1] by marching from the receiver toward the sun over the clipmap and the coarse cube: a texel walk (DDA) with max-mip skipping, on the finest level whose window holds the point with a margin of two texels, positions camera-relative f32 in the anchor frame; the march is at most 1,000 km long: there an f32 anchor-frame position has a step of 0.0625 m, the drop term `c rho^2` (78 km) is exact to 4 mm, and the straight ray is first-order accurate (a slope error of about 0.08 at 500 km under a 45 degree sun, which grows beyond).
 
