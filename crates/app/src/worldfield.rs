@@ -926,20 +926,15 @@ impl WorldTerrain {
     }
 
     /// Replace the definition by one that differs from the live one in the surface-material table alone (a live drag of a curve, WDEF-021): the
-    /// table is outside `hash` and `base_hash` (WDEF-022), so no height, region or lake changes. The field, the floods, the geometry epoch and
-    /// every cache keyed on it stay; the probe and the material plan read the new table from the definition. A definition whose `hash` or `base_hash`
-    /// differs is refused and nothing changes (an edit of the items takes [`WorldTerrain::set_definition`]). The guard is the two hashes: a caller must build `def` from the live definition with only the table replaced
-    /// (`worldload::apply_surface_material_preserving_items`), because the hashes do not cover a region's surface type, its mode-0 points or the relief table.
+    /// table is outside `hash` and `base_hash` (WDEF-022), so no height, region, relief, cover or lake changes. The field, the floods, the geometry
+    /// epoch and every cache keyed on it stay; the probe and the material plan read the new table from the definition. A definition that differs in
+    /// `hash`, `base_hash`, any body's regions (including surface types and mode-0 points omitted from `Stamp::content_hash`, WDEF-012/WDEF-022),
+    /// any body's relief table (WDEF-023), or any body's cover kind table (WDEF-024) is refused and nothing changes (use
+    /// [`WorldTerrain::set_definition`] or [`WorldTerrain::try_set_relief_definition`] instead).
     pub fn set_surface_material_only(&self, def: Arc<WorldDefinition>) -> Result<(), String> {
         let mut current = crate::stall::write(&self.def, "definition lock (write)");
-        if def.base_hash() != current.base_hash() || def.hash() != current.hash() {
-            return Err(format!(
-                "not a surface-material-only change (hash {:016x} against {:016x}, base {:016x} against {:016x}): use set_definition",
-                def.hash(),
-                current.hash(),
-                def.base_hash(),
-                current.base_hash()
-            ));
+        if let Some(reason) = non_surface_material_difference(&current, &def) {
+            return Err(reason);
         }
         *current = def;
         Ok(())
@@ -2014,6 +2009,58 @@ impl StoreCheck {
             ),
         ]
     }
+}
+
+/// Returns an actionable refusal reason if `next` differs from `current` in anything other than surface-material tables:
+/// `base_hash`, `hash`, any body's regions (including surface types and mode-0 polygon points omitted from
+/// `Stamp::content_hash`, WDEF-012/WDEF-022), any body's relief table (WDEF-023), or any body's cover kind
+/// table (WDEF-024).
+fn non_surface_material_difference(current: &WorldDefinition, next: &WorldDefinition) -> Option<String> {
+    if next.base_hash() != current.base_hash() || next.hash() != current.hash() {
+        return Some(format!(
+            "not a surface-material-only change (hash {:016x} against {:016x}, base {:016x} against {:016x}): use set_definition",
+            next.hash(),
+            current.hash(),
+            next.base_hash(),
+            current.base_hash()
+        ));
+    }
+    // Every body that can hold items has a `body.<n>.radius_m` node (`WorldDefinition::put_item_spec`); since
+    // `base_hash` already matched, `current` and `next` share the exact same set of radius bodies.
+    let mut item_bodies = std::collections::BTreeSet::from([BodyId::PLANET]);
+    for (path, _) in current.nodes() {
+        if let Some(n) = path.strip_prefix("body.").and_then(|s| s.strip_suffix(".radius_m")) {
+            if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) {
+                if let Ok(idx) = n.parse::<u32>() {
+                    item_bodies.insert(BodyId(idx));
+                }
+            }
+        }
+    }
+    for body in item_bodies {
+        if next.regions(body) != current.regions(body) {
+            return Some(format!(
+                "not a surface-material-only change (body {} regions differ in surface type or mode-0 points): use set_definition",
+                body.0
+            ));
+        }
+    }
+    let relief_bodies: std::collections::BTreeSet<BodyId> = current.relief_bodies().chain(next.relief_bodies()).collect();
+    for body in relief_bodies {
+        if next.relief(body) != current.relief(body) && next.relief_canonical_bytes(body) != current.relief_canonical_bytes(body) {
+            return Some(format!("not a surface-material-only change (body {} relief table differs): use set_definition", body.0));
+        }
+    }
+    let cover_bodies: std::collections::BTreeSet<BodyId> = current.cover_bodies().chain(next.cover_bodies()).collect();
+    for body in cover_bodies {
+        if next.explicit_cover(body) != current.explicit_cover(body)
+            && next.explicit_cover(body).map(planet_world_def::cover::CoverKindTable::words)
+                != current.explicit_cover(body).map(planet_world_def::cover::CoverKindTable::words)
+        {
+            return Some(format!("not a surface-material-only change (body {} cover kind table differs): use set_definition", body.0));
+        }
+    }
+    None
 }
 
 #[cfg(test)]
