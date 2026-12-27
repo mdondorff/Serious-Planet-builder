@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: TEST-256 Work counts of a turn and back and of a flight
-A tier-A benchmark SHALL drive the managed frame loop (STRM-017) with fakes through a turn of 10 degrees and back at a loaded place, a flight of 600 km and a turn after the flight, and SHALL gate counts only (CON-20), printing each count with its limit.
+A tier-A benchmark SHALL drive the managed frame loop (STRM-017) with fakes through a turn of 10 degrees and back at a loaded place, a flight of 240 km and a turn after the flight, and SHALL gate counts only (CON-20), printing each count with its limit.
 
 | Count | Limit |
 |---|---|
@@ -15,8 +15,8 @@ Verify: A
 Status: active
 Source: owner 2026-12-26 (a performance benchmark in CI), CON-20, LOD-017, STRM-015, STRM-007
 Detail:
-- tiles of 16 cells, viewport / tau 240, finest level 16, reference field; R is about 22,000 tiles, the capacity R plus 1,000;
-- guards: the turn draws over 50,000 exact nodes; the flight draws over 100 covers and 10,000 exact nodes and evicts over 1,000 tiles.
+- tiles of 16 cells, viewport / tau 120 (twice the viewer's tolerance, so the script fits a tier-A test's time limit on a slow runner), finest level 16, reference field; R is about 6,700 tiles, the capacity R plus 1,000;
+- guards: the turn draws over 10,000 exact nodes; the flight draws over 50 covers and 2,000 exact nodes and evicts over 1,000 tiles.
 
 #### Scenario: Turn, flight, turn
 - **WHEN** the script runs

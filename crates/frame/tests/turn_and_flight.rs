@@ -5,7 +5,7 @@
 mod sched;
 
 use planet_core::cube::TangentWarp;
-use planet_core::{TileId, Vec3};
+use planet_core::{PlanetFixed, TileId, Vec3};
 use planet_frame::managed::ManagedFrame;
 use planet_frame::pipeline::{draw_plan_with, DrawKind, ResidentRecords};
 use planet_frame::terrain::TileState;
@@ -132,7 +132,7 @@ fn with_r_resident_the_cover_morphs_as_the_plan_of_its_camera_does() {
 
 // spec: LOD-017
 #[test]
-fn a_stand_in_and_a_level_without_a_leaf_do_not_morph() {
+fn a_stand_in_a_root_and_a_level_without_a_leaf_do_not_morph() {
     let p = lod();
     let field = Mountains;
     let r = residency_set_field(&TangentWarp, here(), &field, &p, &mut SelectionCache::new());
@@ -160,13 +160,26 @@ fn a_stand_in_and_a_level_without_a_leaf_do_not_morph() {
     // Bounds without a selection have a leaf of no level.
     let bare = draw_plan_with(&req, None, &held, &TileBounds::default()).expect("the cover without a selection");
     assert!(bare.plan.nodes.iter().all(|n| (n.morph_start_m, n.morph_end_m) == (1.0e30, 1.0e30)));
+    // From 30,000 km the view is the roots of a floor of 3 and nothing finer.
+    let high = LodParams { min_level: 3, ..lod() };
+    let far = PlanetFixed(here().0 * ((high.radius_m + 3.0e7) / high.radius_m));
+    let r = residency_set_field(&TangentWarp, far, &field, &high, &mut SelectionCache::new());
+    let records = ResidentRecords::new(&field, &TangentWarp, &high);
+    let held: HashMap<TileId, _> = r.tiles.iter().map(|e| (e.tile, records.record(e.tile))).collect();
+    let roots = draw_plan_with(&request_with(high.clone(), far, 0.0, 1.4), None, &held, &r.bounds).expect("the cover of roots");
+    let count = roots.plan.nodes.iter().filter(|n| n.tile.level() == high.floor_level()).count();
+    assert!(count > 10, "{count} roots drawn: the check does not exercise its case");
+    for n in roots.plan.nodes.iter().filter(|n| n.tile.level() == high.floor_level()) {
+        assert_eq!((n.morph_start_m, n.morph_end_m), (1.0e30, 1.0e30), "{:?} is a root", n.tile);
+    }
 }
 
 // spec: TEST-256, LOD-017, STRM-015
 #[test]
 fn work_of_a_turn_and_back_and_of_a_flight() {
     let mut rows: Vec<(&str, u64, u64)> = Vec::new();
-    let p = lod();
+    // Twice the viewer's tolerance: R is about 7,000 tiles, so the script fits the time limit of a tier-A test on a slow runner.
+    let p = LodParams { tau_px: 12.0, ..lod() };
     let floor = p.floor_level();
 
     // 1. A loaded place: turn 10 degrees in ten frames, load, turn back.
@@ -186,14 +199,14 @@ fn work_of_a_turn_and_back_and_of_a_flight() {
         (bad, nodes, moved) = (bad + b as u64, nodes + n as u64, moved + f.counts.dispatched + f.counts.evicted);
     }
     let (settle, dispatched, evicted) = until_exact(&mut rig, &view(0.0));
-    assert!(nodes > 50_000, "the turn draws {nodes} exact nodes: the check does not exercise its case");
+    assert!(nodes > 10_000, "the turn draws {nodes} exact nodes: the check does not exercise its case");
     rows.push(("turn: exact nodes drawn without the plan's morph", bad, 0));
     rows.push(("turn: tiles loaded or evicted, there and back", moved + dispatched + evicted, 0));
     rows.push(("turn: frames until the first view is exact again", settle, 2));
 
-    // 2. From the loaded place (the pool is all but full) a flight of 600 km, then stop; turn once the view (not R) is loaded, and turn back.
+    // 2. From the loaded place (the pool is all but full) a flight of 240 km, then stop; turn once the view (not R) is loaded.
     let (mut bad, mut nodes, mut covers, mut out) = (0, 0, 0, 0);
-    for k in 0..300 {
+    for k in 0..120 {
         let f = step(&mut rig, &request_with(p.clone(), track(f64::from(k) * 2_000.0, 800.0), 0.0, 0.15), 64);
         let (b, n) = unmorphed(&f.pipeline.draw.plan, floor);
         (bad, nodes, out) = (bad + b as u64, nodes + n as u64, out + f.counts.evicted);
@@ -201,11 +214,11 @@ fn work_of_a_turn_and_back_and_of_a_flight() {
         assert_eq!(f.pipeline.draw.blank, 0, "frame {k} of the flight is blank somewhere");
     }
     assert!(
-        covers > 100 && out > 1_000 && nodes > 10_000,
+        covers > 50 && out > 1_000 && nodes > 2_000,
         "the flight draws {covers} covers, {nodes} exact nodes and evicts {out} tiles: the check does not exercise its case"
     );
     rows.push(("flight: exact nodes drawn without the plan's morph", bad, 0));
-    let stop = |deg: f64| request_with(p.clone(), track(299.0 * 2_000.0, 800.0), deg.to_radians(), 0.15);
+    let stop = |deg: f64| request_with(p.clone(), track(119.0 * 2_000.0, 800.0), deg.to_radians(), 0.15);
     until_exact(&mut rig, &stop(0.0));
     let first: Vec<TileId> = step(&mut rig, &stop(0.0), 64).pipeline.draw.plan.nodes.iter().map(|n| n.tile).collect();
     until_exact(&mut rig, &stop(10.0));

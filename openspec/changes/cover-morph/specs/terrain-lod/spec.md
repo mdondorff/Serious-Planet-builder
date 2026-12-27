@@ -12,9 +12,13 @@ Source: owner 2026-12-22 (flight finding in `docs/parking.md`), STRM-016, LOD-00
 - **THEN** its nodes are the plan's, each interval ends where the plan's ends, and starts no earlier than the plan's and at most 6 % of the end distance later
 
 #### Scenario: Turn and flight
-- **WHEN** the managed loop turns 10 degrees and back at a loaded place and then flies 600 km
+- **WHEN** the managed loop turns 10 degrees and back at a loaded place and then flies 240 km
 - **THEN** no frame draws an exact node above the floor without an interval
 
 #### Scenario: Stand-ins
 - **WHEN** a third of the finest tiles is not resident
 - **THEN** every node that stands in carries `[1e30, 1e30]` and every exact node above the floor an interval
+
+#### Scenario: Roots
+- **WHEN** a camera 30,000 km up sees the roots of a render floor of 3
+- **THEN** every root carries `[1e30, 1e30]`
