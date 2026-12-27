@@ -1,0 +1,5 @@
+- [x] Failing tests on main's rule: VIEW-006, TEST-257 (`crates/frame/tests/window_growth.rs`)
+- [x] `LodParams::for_target_height`, used by the window's resize
+- [ ] CI green on Windows and Linux
+- [ ] Spec-guardian and verifier reviews
+- [ ] Owner's look: a maximised window, turn and back

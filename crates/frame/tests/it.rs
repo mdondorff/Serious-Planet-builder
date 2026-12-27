@@ -156,3 +156,5 @@ mod water_lake;
 mod water_plan;
 #[path = "water_summary.rs"]
 mod water_summary;
+#[path = "window_growth.rs"]
+mod window_growth;
