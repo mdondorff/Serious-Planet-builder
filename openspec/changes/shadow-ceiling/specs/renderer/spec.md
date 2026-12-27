@@ -17,10 +17,10 @@ Detail:
 - A march that reaches its step limit (2,048 clipmap steps, 256 cube strides) keeps the penumbra found so far (a known light leak at relief beyond the budget; the step count is reported).
 - A ray that climbs above the highest ground it can meet ends its march, inside the penumbra search not before its clearance over that height reaches the sun disc's; the coarse cube continues the march up to that point.
 - The highest ground a ray can meet is the largest of these, and at most the world's highest terrain of the frame (the field's maximum plus the bounds of the frame's preview stamps):
-  - the highest ground in the clipmap (the top mips, read once a workgroup);
+  - the highest ground in the clipmap in this frame and the two before it (the top mips): a ray still meets a cell whose ground came down, whose history is rejected in the frame of the change and the next one (REND-050);
   - the world's highest terrain less the sphere's drop at the nearest edge of the outermost window;
-  - the camera's height in the anchor's frame (the ground the horizon cut left out of the clipmap lies below it).
-- While an edit is previewed and in the two frames after it, the height is the world's highest terrain of the frame, so a ray passes the cells the edit changed and their history is rejected (REND-050).
+  - the horizontal plane of the camera, or of the sphere's surface for a camera under it, at the clipmap's farthest corner (the ground the horizon cut left out of the clipmap lies below it).
+- The height is raised by the sun disc's tangent over 0.75 of the outermost level's texel: a step judges its clearance half a texel's diagonal further on.
 - Below a 5 degree sun (back above it from 5.5 degrees) the march SHALL run at quarter resolution, a ray per 4x4 pixels (owner, 2026-11-02: reduced quality to meet the speed), upsampled by the pass of REND-050.
 - A pixel without a receiver and a sun straight overhead give 1.
 - The ground the ray tests is lowered, as a receiver relief against self-shadowing, by half a texel of the walk's level over the first four texels and by one texel of the receiver's own level, falling to nothing over 16 texels of that level: the rendered surface is the tile mesh and the clipmap holds the lattice as boxes a texel wide, so on a flank a ray that skims the slope otherwise shadows its own receiver in contour bands (shadow acne), the more the coarser the receiver's level; a feature lower than a texel is ignored near the receiver, and a shadow ends up to one texel / tan(sun elevation) early.
@@ -57,3 +57,11 @@ Detail:
 #### Scenario: The end of a ray
 - **WHEN** steep ground up to 1,600 m lies in a clipmap 524 km wide to each side, the world's highest terrain is 11,245 m, and the sun is at 60, 25, 6 and 2 degrees
 - **THEN** every receiver has the visibility of the walk to 11,245 m, bit for bit, in no more steps
+
+#### Scenario: The edge of the highest ground
+- **WHEN** receivers lie at 0.9 to 1.1 times the shadow length of the highest ground of the clipmap (a wall 5 m high at 15 degrees, flat hills of 10 m at 25 and 100 m at 60 degrees)
+- **THEN** each has the visibility of the longer walk, bit for bit
+
+#### Scenario: Ground that came down
+- **WHEN** the wall that is the clipmap's highest ground and shades every pixel is removed
+- **THEN** every ray is flagged as changed in that frame and the next one, and every pixel is lit at once

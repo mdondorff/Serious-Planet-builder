@@ -107,7 +107,7 @@ impl Clip {
         let hl = (s[0] * s[0] + s[1] * s[1]).sqrt();
         let (dx, dy, slope) = (s[0] / hl, s[1] / hl, s[2] / hl);
         assert!(slope > sun.tan, "the twin is for a sun whose disc is above the horizon");
-        let rise = w.end_m - o[2];
+        let rise = w.end_m + 0.75 * sun.tan * self.levels[self.levels.len() - 1].1 - o[2];
         let end = (rise / slope).max((rise / (slope - sun.tan)).min(w.penumbra_m)).clamp(0.0, w.max_m);
         let tl0 = self.levels[self.level(o[0], o[1]).expect("the receiver lies in the clipmap")].1;
         let (mut tau, mut pen, mut steps, mut mip) = (0f32, 1.0e5f32, 0u32, 2i32);

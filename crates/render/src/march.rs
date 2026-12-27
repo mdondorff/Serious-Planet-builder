@@ -43,6 +43,8 @@ struct March {
 @group(0) @binding(5) var out_steps: texture_storage_2d<r32uint, write>;
 // Per level, the frame at which each generation cell of the clipmap last changed (REND-050).
 @group(0) @binding(6) var gens: texture_2d_array<u32>;
+// The highest ground of each level in this frame and the two before it (`ClipmapGpu::record_tops`), one value every TOP_STRIDE.
+@group(0) @binding(7) var<storage, read> tops: array<f32>;
 
 const MAX_STEPS: i32 = 2048;
 // The rendered surface is the tile mesh and the clipmap holds the lattice as boxes a texel wide, so on a flank the two differ by a fraction of
@@ -56,15 +58,18 @@ const START_MIP: i32 = 2;
 const MAX_CUBE_STEPS: i32 = 256;
 const QUARTER_TURN_ANGLE: f32 = 0.7853982;
 
+const TOP_FRAMES: u32 = 3u;
+const TOP_STRIDE: u32 = 64u;
+
 // The highest ground in the clipmap, one value a workgroup.
 var<workgroup> clipmap_top: f32;
 
-// The top mip of each level holds the maximum over the level.
+// The highest over three frames: a cell counts as changed in the frame of its change and the next one (REND-050), so a ray walks as far as the ground
+// that was there before the change and meets the changed cell also where the ground came down.
 fn highest_in_clipmap() -> f32 {
-    let mip = i32(firstTrailingBit(m.info.x));
     var top = -1.0e30;
-    for (var k = 0; k < i32(m.info.y); k = k + 1) {
-        top = max(top, textureLoad(clipmap, vec2<i32>(0, 0), k, mip).x);
+    for (var i = 0u; i < TOP_FRAMES * m.info.y; i = i + 1u) {
+        top = max(top, tops[i * TOP_STRIDE]);
     }
     return top;
 }
@@ -246,10 +251,11 @@ fn march(o: vec3<f32>, highest: f32) -> vec3<f32> {
     // The ray is above every ground it can meet from here on: nothing it passes can shade it (the sun is above the horizon here). That is the
     // highest ground in the clipmap or, where the clipmap has none, the most the sphere's drop leaves of the world's highest terrain.
     // Within the penumbra search a ray clears the highest terrain for good only once its clearance over it reaches the sun disc's
-    // (slope - w) tau >= H - z; beyond the search only the sign counts, so the plain height does.
+    // (slope - w) tau >= H - z; beyond the search only the sign counts, so the plain height does. A step judges its clearance at its middle, half a
+    // texel's diagonal further on: the height is raised by the disc over 0.75 of the widest texel.
     var tau_end = m.curv.y;
     if (slope > 1.0e-4 && m.cube.z > 0.5) {
-        let rise = min(m.cube.y, max(m.cube.w, highest)) - o.z;
+        let rise = min(m.cube.y, max(m.cube.w, highest)) + 0.75 * m.sun.w * m.texel[m.info.y - 1u].x - o.z;
         let t_plain = rise / slope;
         var t_clear = 1.0e5;
         if (slope > m.sun.w) {
@@ -456,12 +462,19 @@ pub const STEPS_CHANGED_BIT: u32 = 1 << 31;
 
 /// The highest the ground that is not in the clipmap can stand in the anchor's frame, metres (REND-049), where heights have the sphere's drop taken off:
 /// - beyond the outermost window, the world's highest terrain less the drop at the window's nearest edge;
-/// - inside it, only tiles the horizon cut dropped are missing: they lie below the camera's horizon, so below the camera.
-pub fn beyond_clipmap_m(ceiling_m: f32, drop_coefficient: f32, levels: &[([i32; 4], f32)], camera_z_m: f32) -> f32 {
+/// - inside it, only tiles the horizon cut dropped are missing: they lie below the horizontal plane of the camera (of the sphere's surface for a camera
+///   under it), which leans against the anchor's by the camera's distance from the anchor.
+///
+/// `camera_m` is the camera in the anchor's frame.
+pub fn beyond_clipmap_m(ceiling_m: f32, drop_coefficient: f32, levels: &[([i32; 4], f32)], camera_m: [f32; 3]) -> f32 {
     let Some((window, texel_m)) = levels.last() else { return f32::MAX };
+    let edges = || window.iter().map(|v| v.unsigned_abs());
     // The walk leaves a window two texels before its edge.
-    let nearest = window.iter().map(|v| v.unsigned_abs()).min().unwrap_or(0).saturating_sub(2) as f32 * texel_m;
-    (ceiling_m - drop_coefficient * nearest * nearest).max(camera_z_m)
+    let nearest = edges().min().unwrap_or(0).saturating_sub(2) as f32 * texel_m;
+    let corner = core::f32::consts::SQRT_2 * edges().max().unwrap_or(0) as f32 * texel_m;
+    let offset = (camera_m[0] * camera_m[0] + camera_m[1] * camera_m[1]).sqrt();
+    let hidden = camera_m[2].max(0.0) + 2.0 * drop_coefficient * offset * (corner + offset);
+    (ceiling_m - drop_coefficient * nearest * nearest).max(hidden)
 }
 
 /// The penumbra search distance (REND-049), metres.
@@ -515,6 +528,14 @@ impl ShadowMarchGpu {
                 entry(
                     0,
                     wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                ),
+                entry(
+                    7,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
                 ),
                 entry(1, tex(wgpu::TextureViewDimension::D2Array)),
                 entry(2, tex(wgpu::TextureViewDimension::D2Array)),
@@ -609,6 +630,7 @@ impl ShadowMarchGpu {
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(vis_view) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(steps_view) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(gens_view) },
+                wgpu::BindGroupEntry { binding: 7, resource: clip.tops().as_entire_binding() },
             ],
         });
         let mut pass =
@@ -678,6 +700,7 @@ impl ShadowMarchGpu {
             steps_tex.create_view(&Default::default()),
         );
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("shadow-march") });
+        clip.record_tops(&mut encoder, 0);
         self.encode(
             ctx,
             &mut encoder,
@@ -741,14 +764,19 @@ mod tests {
         let c = 0.5 / 6_371_000.0f32;
         let level = |half: i32, texel_m: f32| ([-half, -half, half, half], texel_m);
         // The viewer's outermost window reaches 523 km, where the sphere has dropped 21 km: no ground of 11 km stands above the camera's height.
-        assert_eq!(beyond_clipmap_m(11_245.0, c, &[level(512, 1.0), level(512, 1_024.0)], 984.0), 984.0);
+        let at = |z: f32| [0.0, 0.0, z];
+        assert_eq!(beyond_clipmap_m(11_245.0, c, &[level(512, 1.0), level(512, 1_024.0)], at(984.0)), 984.0);
         // A window of 131 km: ground beyond it can reach the ceiling less 1.3 km.
-        let near = beyond_clipmap_m(11_245.0, c, &[level(128, 1_024.0)], 984.0);
+        let near = beyond_clipmap_m(11_245.0, c, &[level(128, 1_024.0)], at(984.0));
         assert!((near - (11_245.0 - 1_306.0)).abs() < 2.0, "{near}");
         // The nearest edge counts, a camera above every terrain does not shorten the walk, a flat world has no drop, and no clipmap no bound.
-        assert!(beyond_clipmap_m(11_245.0, c, &[([-100, -512, 900, 512], 1_024.0)], 0.0) > near);
-        assert_eq!(beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], 40_000.0), 40_000.0);
-        assert_eq!(beyond_clipmap_m(100.0, 0.0, &[level(512, 1_024.0)], 0.0), 100.0);
-        assert_eq!(beyond_clipmap_m(100.0, c, &[], 0.0), f32::MAX);
+        assert!(beyond_clipmap_m(11_245.0, c, &[([-100, -512, 900, 512], 1_024.0)], at(0.0)) > near);
+        assert_eq!(beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], at(40_000.0)), 40_000.0);
+        assert_eq!(beyond_clipmap_m(100.0, 0.0, &[level(512, 1_024.0)], at(0.0)), 100.0);
+        assert_eq!(beyond_clipmap_m(100.0, c, &[], at(0.0)), f32::MAX);
+        // A camera on a sea bed: the horizon cut places it on the sphere. A camera 362 m from the anchor sees a plane that leans by 42 m at the corner.
+        assert_eq!(beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], at(-3_990.0)), 0.0);
+        let leaning = beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], [362.0, 0.0, 100.0]);
+        assert!((140.0..145.0).contains(&leaning), "{leaning}");
     }
 }

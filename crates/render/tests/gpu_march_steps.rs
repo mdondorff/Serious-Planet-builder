@@ -68,8 +68,7 @@ fn the_march_takes_its_twins_steps_and_ends_above_the_ground_it_can_meet() {
             [x, y, clip.ground(x, y), 1.0]
         })
         .collect();
-    let camera_z = 1_500.0;
-    let beyond = beyond_clipmap_m(CEILING_M, DROP, &clip.levels, camera_z);
+    let beyond = beyond_clipmap_m(CEILING_M, DROP, &clip.levels, [0.0, 0.0, 1_500.0]);
     let end = CEILING_M.min(beyond.max(clip.highest()));
     assert!(end < 2_000.0, "the ray ends at {end} m, the clipmap's highest ground is {} m", clip.highest());
     let run = |s: &Sun, beyond_m: f32| -> MarchResult {
@@ -108,7 +107,13 @@ fn the_march_takes_its_twins_steps_and_ends_above_the_ground_it_can_meet() {
         let twin_mean = mean(&twin.iter().map(|t| t.1).collect::<Vec<_>>());
         let (l, h) = (mean(&long.steps), mean(&short.steps));
         let shadowed = short.visibility.iter().filter(|v| **v < 0.5).count();
-        let ok = differ == 0 && h <= most && h <= (1.0 - saved) * l && off * 100 <= receivers.len() && vis_off * 100 <= receivers.len();
+        let longer = short.steps.iter().zip(&long.steps).filter(|(a, b)| a > b).count();
+        let ok = differ == 0
+            && longer == 0
+            && h <= most
+            && h <= (1.0 - saved) * l
+            && off * 100 <= receivers.len()
+            && vis_off * 100 <= receivers.len();
         failed |= !ok;
         table.push(format!(
             "sun {elevation:4.0}: steps {h:.2} (at most {most}), longer walk {l:.2}, twin {twin_mean:.2}; rays whose answer the longer walk changes \
@@ -119,4 +124,51 @@ fn the_march_takes_its_twins_steps_and_ends_above_the_ground_it_can_meet() {
     }
     println!("test258:\n{}", table.join("\n"));
     assert!(!failed, "the march's work or its answer moved:\n{}", table.join("\n"));
+}
+
+// spec: REND-049
+#[test]
+fn a_ray_that_just_clears_the_highest_ground_keeps_its_penumbra() {
+    let ctx = GpuContext::new(AdapterPolicy::from_env()).expect("adapter");
+    let gpu = ClipmapGpu::new(&ctx, TEXELS, 4, 16);
+    let cube = CoarseCubeGpu::new(&ctx, 16, 16);
+    let march = ShadowMarchGpu::new(&ctx);
+    // The highest ground of the clipmap, its height and its width toward the sun, and the sun: a thin wall and two flat hills.
+    for (height, width, elevation) in [(5.0f32, 2.0f32, 15.0f32), (10.0, 300.0, 25.0), (100.0, 300.0, 60.0)] {
+        let clip = Clip::new(TEXELS as i32, 4, 1.0, &|x, _, _| if x < 0.0 && x > -width { height } else { 0.0 });
+        for (k, mips) in clip.mips.iter().enumerate() {
+            gpu.upload_level(&ctx, k, &mips[0]);
+        }
+        gpu.rebuild_all_mips(&ctx);
+        // Receivers over the edge of the shadow, 0.9 to 1.1 times its length.
+        let tip = height / libm::tanf(elevation.to_radians());
+        let receivers: Vec<[f32; 4]> =
+            (0..SIDE * SIDE).map(|i| [tip * (0.9 + 0.2 * i as f32 / (SIDE * SIDE) as f32), 0.3, 0.0, 1.0]).collect();
+        let e = elevation.to_radians();
+        let run = |beyond_m: f32| {
+            let p = MarchParams {
+                sun: [-libm::cosf(e), 0.0, libm::sinf(e)],
+                sun_tan: SUN_DISC_TAN,
+                drop_coefficient: 0.0,
+                max_distance_m: MAX_MARCH_M,
+                penumbra_search_m: PENUMBRA_SEARCH_M,
+                levels: clip.levels.clone(),
+                use_cube: false,
+                anchor: [0.0, 0.0, 1.0],
+                east: [1.0, 0.0, 0.0],
+                north: [0.0, 1.0, 0.0],
+                cube_texel_m: 100_000.0,
+                ceiling_m: CEILING_M,
+                beyond_m,
+                dirty_since: 0,
+            };
+            march.run(&ctx, &gpu, &cube, &p, &receivers, SIDE, SIDE)
+        };
+        let (long, short) = (run(f32::MAX), run(0.0));
+        let part = long.visibility.iter().filter(|v| **v > 0.0 && **v < 1.0).count();
+        assert!(part > 100, "{height} m at {elevation} degrees: {part} receivers in the penumbra, the check does not exercise its case");
+        let worst = long.visibility.iter().zip(&short.visibility).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert_eq!(worst, 0.0, "{height} m at {elevation} degrees: the shorter walk moves a visibility by {worst}");
+        assert!(short.steps.iter().zip(&long.steps).all(|(a, b)| a <= b), "{height} m at {elevation} degrees: a ray takes more steps");
+    }
 }

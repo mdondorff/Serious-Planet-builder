@@ -232,6 +232,33 @@ fn a_march_across_a_changed_cell_is_flagged_and_one_elsewhere_is_not() {
     }
 }
 
+// spec: REND-049, REND-050
+#[test]
+fn ground_that_came_down_is_still_met_by_the_rays_it_shaded() {
+    let s = scene();
+    let depth = depth_target(&s, &depths(None, 0));
+    let mut r = ShadowResolveGpu::new(&s.ctx, &s.clip);
+    // The world can reach 10 km, the ground outside the clipmap 0 m: a ray ends above the clipmap's highest ground.
+    let params = MarchParams { ceiling_m: 10_000.0, beyond_m: 0.0, ..march_params(10.0) };
+    let all = (W / 2 * (H / 2)) as usize;
+    let mut resolve = |frame: u32| {
+        r.resolve(&s.ctx, &s.march, &s.clip, &s.cube, &params, &depth, &frame_params(frame, frame == 1, 0.8, false));
+        let flagged = r.read_half_changed(&s.ctx).into_iter().filter(|c| *c).count();
+        let lit = r.read_shadow(&s.ctx).into_iter().filter(|v| *v >= 1.0 - 1.0 / 255.0).count();
+        if frame == 1 {
+            // The wall goes: the clipmap is flat from here on.
+            set_wall(&s, None);
+            r.generations_mut().mark(&s.ctx, 2, 0, &TexelRect { x0: -12, y0: -128, x1: -11, y1: 128 });
+        }
+        (flagged, lit)
+    };
+    set_wall(&s, Some(-96));
+    assert_eq!(resolve(1).1, 0, "the wall shades every pixel");
+    assert_eq!(resolve(2), (all, (W * H) as usize), "the frame the wall is gone: every ray meets the changed cell, no history is left");
+    assert_eq!(resolve(3), (all, (W * H) as usize), "the next frame");
+    assert_eq!(resolve(4), (0, (W * H) as usize), "two frames later nothing counts as changed");
+}
+
 fn shadow_of_drag(weight: f32, mark: bool) -> (Vec<f32>, f32) {
     let s = scene();
     let mut r = ShadowResolveGpu::new(&s.ctx, &s.clip);

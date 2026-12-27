@@ -280,6 +280,11 @@ pub fn parent_rect(r: &TexelRect, child_edge: i64) -> TexelRect {
     TexelRect { x0, y0, x1: x1.min(x0 + child_edge), y1: y1.min(y0 + child_edge) }
 }
 
+/// Frames whose highest ground the march reads: the current one and the two before it (REND-049).
+const TOP_FRAMES: u32 = 3;
+/// A texture is copied to a buffer in rows of 256 bytes.
+const TOP_STRIDE_BYTES: u32 = 256;
+
 pub struct ClipmapGpu {
     cells: u32,
     texels: u32,
@@ -291,6 +296,8 @@ pub struct ClipmapGpu {
     claim_pipeline: wgpu::ComputePipeline,
     gather_pipeline: wgpu::ComputePipeline,
     owner: wgpu::Buffer,
+    /// The top mip of each level in the last [`TOP_FRAMES`] frames, one value every [`TOP_STRIDE_BYTES`].
+    tops: wgpu::Buffer,
     gather_bgl0: wgpu::BindGroupLayout,
     gather_bgl1: wgpu::BindGroupLayout,
     gather_bgl2: wgpu::BindGroupLayout,
@@ -415,6 +422,12 @@ impl ClipmapGpu {
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
+        let tops = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("clipmap-tops"),
+            size: u64::from(TOP_FRAMES) * levels as u64 * u64::from(TOP_STRIDE_BYTES),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let mip_pipeline = pipeline("clipmap-mip", "main", &[&mip_bgl0, &mip_bgl1], MIP_SHADER.to_string());
         ClipmapGpu {
             cells,
@@ -427,6 +440,7 @@ impl ClipmapGpu {
             claim_pipeline,
             gather_pipeline,
             owner,
+            tops,
             gather_bgl0,
             gather_bgl1,
             gather_bgl2,
@@ -467,6 +481,30 @@ impl ClipmapGpu {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         })
+    }
+
+    /// Record the highest ground of each level (its top mip) as frame `frame`'s, over the oldest of the three the march reads. Once a frame, after the
+    /// gather and before the march. A frame not recorded yet holds 0 m, which only lets a ray walk further.
+    pub(crate) fn record_tops(&self, encoder: &mut wgpu::CommandEncoder, frame: u32) {
+        let slot = u64::from(frame % TOP_FRAMES) * self.levels as u64 * u64::from(TOP_STRIDE_BYTES);
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: self.mips - 1,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.tops,
+                layout: wgpu::TexelCopyBufferLayout { offset: slot, bytes_per_row: Some(TOP_STRIDE_BYTES), rows_per_image: Some(1) },
+            },
+            wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: self.levels as u32 },
+        );
+    }
+
+    /// What [`ClipmapGpu::record_tops`] wrote.
+    pub(crate) fn tops(&self) -> &wgpu::Buffer {
+        &self.tops
     }
 
     pub fn levels(&self) -> usize {

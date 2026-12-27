@@ -51,10 +51,6 @@ pub struct ShadowFrame {
     pub ceiling_m: f64,
 }
 
-/// Frames after a preview in which the march keeps the world's highest terrain as its ceiling: a cell counts as changed in the frame of its change and
-/// the next one.
-const EDIT_HOLD_FRAMES: u32 = 2;
-
 /// The GPU side of the shadow pass.
 pub struct ShadowPath {
     clip: ClipmapGpu,
@@ -69,9 +65,6 @@ pub struct ShadowPath {
     march_scale: u32,
     /// Floor tiles the cube found not resident: asked for again next frame.
     pending_floor: Vec<TileId>,
-    /// Frames left in which a ray walks to the world's highest terrain: while an edit is previewed and [`EDIT_HOLD_FRAMES`] after it, so a ray passes the
-    /// cells an edit changed and their history is rejected (REND-050) also where the ground came down.
-    edit_hold: u32,
     grey: Option<wgpu::RenderPipeline>,
 }
 
@@ -99,7 +92,6 @@ impl ShadowPath {
             previous: None,
             march_scale: crate::resolve::HALF_RES_SCALE,
             pending_floor: Vec::new(),
-            edit_hold: 0,
             grey: None,
         }
     }
@@ -133,12 +125,7 @@ impl ShadowPath {
         }
         let camera = camera_of(&f.view);
         let levels: Vec<([i32; 4], f32)> = f.plan.levels.iter().map(|l| (window(&l.window), l.texel_m as f32)).collect();
-        self.edit_hold = if f.preview.stamps.is_empty() { self.edit_hold.saturating_sub(1) } else { EDIT_HOLD_FRAMES + 1 };
-        let beyond_m = if self.edit_hold > 0 {
-            f32::MAX
-        } else {
-            beyond_clipmap_m(f.ceiling_m as f32, f.view.drop_coefficient, &levels, f.view.position[2])
-        };
+        let beyond_m = beyond_clipmap_m(f.ceiling_m as f32, f.view.drop_coefficient, &levels, f.view.position);
         let march = MarchParams {
             sun: f.view.sun,
             sun_tan: SUN_DISC_TAN,

@@ -11,13 +11,13 @@ Counted with a CPU model of the march over the baked alpine region (seed 14), at
 | 2 degrees | 63.1 | 62.9 | 0 |
 
 ## What Changes
-- A ray ends above the highest ground it can meet (REND-049): the clipmap's top mips, bounded below by what can stand outside the clipmap. The shader reads the top mips once a workgroup.
-- During an edit's preview and two frames after it the old end stays, so the history of rays across lowered ground is still rejected.
+- A ray ends above the highest ground it can meet (REND-049): the clipmap's top mips, bounded below by what can stand outside the clipmap. The top mips are copied to a buffer each frame and read once a workgroup.
+- The buffer holds three frames, so a ray still meets ground that came down and its history is rejected (REND-050); this covers edits, streaming and scrolling.
 - TEST-258: the shader's steps against a CPU twin and a limit per sun.
 
 ## Impact
 - Specs: REND-049 modified, TEST-258 added.
-- Code: `crates/render/src/{march,shadow_path}.rs`, `crates/render/tests/{gpu_march_steps,support/march_twin}.rs`.
+- Code: `crates/render/src/{march,shadow,shadow_path,resolve}.rs`, `crates/render/tests/{gpu_march_steps,support/march_twin}.rs`.
 - Look: none intended. Goldens: none expected.
 - Time: not measured. Fewer steps do not promise the same share of time; `perf stream shadow-layer1` on the reference machine decides.
 

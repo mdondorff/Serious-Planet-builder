@@ -1105,6 +1105,7 @@ impl ShadowResolveGpu {
             pass.set_bind_group(0, &bind, &[]);
             pass.dispatch_workgroups(hw.div_ceil(8), hh.div_ceil(8), 1);
         }
+        clip.record_tops(&mut encoder, params.frame);
         march.encode(
             ctx,
             &mut encoder,
