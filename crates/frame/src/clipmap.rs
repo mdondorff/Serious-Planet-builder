@@ -27,6 +27,11 @@ pub const CLIPMAP_FINEST_TEXEL_M: f64 = 1.0;
 pub const AFFINE_TOLERANCE_TEXELS: f64 = 0.125;
 /// The drop fit's tolerance floor, metres.
 pub const DROP_TOLERANCE_FLOOR_M: f64 = 1.0e-3;
+/// The anchor's reach in extents of level 0: the windows scroll with the camera, so a distant anchor needs no rebuild.
+pub const REANCHOR_EXTENTS: f64 = 4.0;
+/// The most the anchor's reach is of the body's radius (4.1 km on a body of 6,371 km): the camera's vertical leans by that angle (0.04 degrees)
+/// against the anchor's, and the plane's metric is off by less than 1e-7 there.
+pub const REANCHOR_RADIUS_SHARE: f64 = 1.0 / 1536.0;
 /// Frames a different finest level under the camera (so a different level-0 texel) must hold before the clipmap re-anchors to it: a camera
 /// hovering on the boundary of two tile levels does not thrash the generation and void every level's history.
 pub const TEXEL_CHANGE_HYSTERESIS_FRAMES: u32 = 30;
@@ -52,6 +57,14 @@ pub struct ClipmapParams {
 impl ClipmapParams {
     pub fn new(radius_m: f64, tile_cells: u32) -> ClipmapParams {
         ClipmapParams { radius_m, tile_cells, texels: CLIPMAP_TEXELS, levels: CLIPMAP_LEVELS }
+    }
+
+    /// How far the camera may be from the anchor, metres along an axis, with a level-0 texel of `texel0_m`: beyond it the clipmap re-anchors, which rebuilds
+    /// every level in one frame. A quarter of level 0's extent, and where that is short, up to [`REANCHOR_EXTENTS`] extents within
+    /// [`REANCHOR_RADIUS_SHARE`] of the body's radius.
+    pub fn reanchor_m(&self, texel0_m: f64) -> f64 {
+        let extent = f64::from(self.texels) * texel0_m;
+        (0.25 * extent).max((REANCHOR_EXTENTS * extent).min(REANCHOR_RADIUS_SHARE * self.radius_m))
     }
 
     /// The sample spacing of a tile of `level` at the nominal quarter-turn face, metres.
@@ -400,7 +413,7 @@ impl ClipmapPlanner {
             Some(s)
                 if s.texel0 == texel0 && {
                     let (x, y) = s.frame.project(cam);
-                    x.abs().max(y.abs()) <= 0.25 * f64::from(p.texels) * texel0
+                    x.abs().max(y.abs()) <= p.reanchor_m(texel0)
                 } =>
             {
                 (s.frame, s.generation, false)
@@ -437,7 +450,7 @@ impl ClipmapPlanner {
             };
             let deepest = p.deepest_level_for(texel_m);
             // The farthest a window's corner can be from the anchor, for the cheap reject of tiles that can never reach it.
-            let max_reach_m = f64::from(p.texels) * (0.5 * texel_m + 0.25 * texel0) + 2.0 * texel_m;
+            let max_reach_m = 0.5 * f64::from(p.texels) * texel_m + p.reanchor_m(texel0) + 2.0 * texel_m;
             let max_reach_m = max_reach_m * core::f64::consts::SQRT_2;
             let mut cache = old_caches.as_mut().map(|c| std::mem::take(&mut c[k])).unwrap_or_default();
             let mut modified = old_caches.is_none();

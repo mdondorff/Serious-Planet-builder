@@ -27,13 +27,19 @@ fn slot(c: i32, n: i32) -> usize {
 impl Clip {
     /// The levels centred on the anchor, `height(x, y, texel)` sampled at the texel centres.
     pub fn new(texels: i32, levels: usize, first_texel_m: f32, height: &dyn Fn(f32, f32, f32) -> f32) -> Clip {
+        Clip::around([0.0, 0.0], texels, levels, first_texel_m, height)
+    }
+
+    /// The levels centred on a camera at `centre` in the anchor's plane, each on its own texel grid.
+    pub fn around(centre: [f32; 2], texels: i32, levels: usize, first_texel_m: f32, height: &dyn Fn(f32, f32, f32) -> f32) -> Clip {
         let half = texels / 2;
         let mut out = Clip { texels, levels: Vec::new(), mips: Vec::new() };
         for k in 0..levels {
             let t = first_texel_m * (1u32 << k) as f32;
             let mut base = vec![0f32; (texels * texels) as usize];
-            for y in -half..half {
-                for x in -half..half {
+            let (mx, my) = ((centre[0] / t).round() as i32, (centre[1] / t).round() as i32);
+            for y in my - half..my + half {
+                for x in mx - half..mx + half {
                     base[slot(y, texels) * texels as usize + slot(x, texels)] = height((x as f32 + 0.5) * t, (y as f32 + 0.5) * t, t);
                 }
             }
@@ -56,7 +62,7 @@ impl Clip {
                 mips.push(m);
                 n /= 2;
             }
-            out.levels.push(([-half, -half, half, half], t));
+            out.levels.push(([mx - half, my - half, mx + half, my + half], t));
             out.mips.push(mips);
         }
         out
@@ -111,6 +117,7 @@ impl Clip {
         let end = (rise / slope).max((rise / (slope - sun.tan)).min(w.penumbra_m)).clamp(0.0, w.max_m);
         let tl0 = self.levels[self.level(o[0], o[1]).expect("the receiver lies in the clipmap")].1;
         let (mut tau, mut pen, mut steps, mut mip) = (0f32, 1.0e5f32, 0u32, 2i32);
+        let mut crossed = (0u8, 0f32);
         for _ in 0..2048 {
             if tau > end {
                 break;
@@ -119,7 +126,20 @@ impl Clip {
             let mut lv = self.level(x, y).expect("the ray ends inside the clipmap");
             let mut tl = self.levels[lv].1;
             let cs = tl * (1i32 << mip) as f32;
-            let (cx, cy) = ((x / cs).floor() as i32, (y / cs).floor() as i32);
+            // The cell of a coordinate, past the border the ray crossed last on that axis.
+            let at = crossed.1 / cs;
+            let rounding = 1.0e-6 * at.abs();
+            let cell = |axis: u8, p: f32, d: f32| {
+                let c = (p / cs).floor() as i32;
+                if crossed.0 != axis {
+                    c
+                } else if d > 0.0 {
+                    c.max((at + rounding).floor() as i32)
+                } else {
+                    c.min((at - rounding).ceil() as i32 - 1)
+                }
+            };
+            let (cx, cy) = (cell(1, x, dx), cell(2, y, dy));
             let cross = |c: i32, p: f32, d: f32| {
                 if d > 1.0e-9 {
                     ((c + 1) as f32 * cs - p) / d
@@ -129,7 +149,10 @@ impl Clip {
                     9.0e5
                 }
             };
-            let dt = cross(cx, x, dx).min(cross(cy, y, dy)).max(1.0e-3 * tl) + 1.0e-3 * tl;
+            let (tx, ty) = (cross(cx, x, dx), cross(cy, y, dy));
+            let dt = tx.min(ty).max(1.0e-3 * tl) + 1.0e-3 * tl;
+            let far_side = |c: i32, d: f32| (if d > 0.0 { c + 1 } else { c }) as f32 * cs;
+            let next = if tx <= ty { (1, far_side(cx, dx)) } else { (2, far_side(cy, dy)) };
             let (ex, ey) = (o[0] + dx * (tau + dt), o[1] + dy * (tau + dt));
             if mip > 0 && self.level(ex, ey) != Some(lv) {
                 mip -= 1;
@@ -148,6 +171,7 @@ impl Clip {
             let need = if tau < w.penumbra_m { sun.tan * dist } else { 0.0 };
             if low - top >= need {
                 tau += dt;
+                crossed = next;
                 mip = (mip + 1).min(6);
             } else if mip > 0 {
                 mip -= 1;
@@ -163,6 +187,7 @@ impl Clip {
                     return (0.0, steps);
                 }
                 tau += dt;
+                crossed = next;
             }
         }
         (((pen + sun.tan) / (2.0 * sun.tan)).clamp(0.0, 1.0), steps)

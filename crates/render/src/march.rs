@@ -264,6 +264,9 @@ fn march(o: vec3<f32>, highest: f32) -> vec3<f32> {
         tau_end = clamp(max(t_plain, min(t_clear, m.curv.z)), 0.0, m.curv.y);
     }
     var left = false;
+    // The border the last step crossed: 1 on x, 2 on y (0: none yet), and where it is.
+    var crossed = 0;
+    var border = 0.0;
     for (var it = 0; it < MAX_STEPS; it = it + 1) {
         if (tau > tau_end) {
             break;
@@ -277,8 +280,22 @@ fn march(o: vec3<f32>, highest: f32) -> vec3<f32> {
         last_level = lv;
         var tl = m.texel[lv].x;
         let cs = tl * f32(1 << u32(mip));
-        let cx = i32(floor(q.x / cs));
-        let cy = i32(floor(q.y / cs));
+        var cx = i32(floor(q.x / cs));
+        var cy = i32(floor(q.y / cs));
+        // The ray is past the border it crossed last, also where the point says otherwise: along an axis it hardly moves on, a few kilometres from the
+        // anchor, the way past the border is less than an f32 step, and the point stays in the cell the ray has left. The border lies on a cell of
+        // this size or on a quarter of one, so the allowance for the rounding of the quotients never reaches another cell.
+        let at = border / cs;
+        let rounding = 1.0e-6 * abs(at);
+        if (crossed == 1 && d.x > 0.0) {
+            cx = max(cx, i32(floor(at + rounding)));
+        } else if (crossed == 1) {
+            cx = min(cx, i32(ceil(at - rounding)) - 1);
+        } else if (crossed == 2 && d.y > 0.0) {
+            cy = max(cy, i32(floor(at + rounding)));
+        } else if (crossed == 2) {
+            cy = min(cy, i32(ceil(at - rounding)) - 1);
+        }
         var tx = 9.0e5;
         if (d.x > 1.0e-9) {
             tx = (f32(cx + 1) * cs - q.x) / d.x;
@@ -292,6 +309,9 @@ fn march(o: vec3<f32>, highest: f32) -> vec3<f32> {
             ty = (f32(cy) * cs - q.y) / d.y;
         }
         let dt = max(min(tx, ty), 1.0e-3 * tl) + 1.0e-3 * tl;
+        // The border this step ends behind, kept once the step is taken.
+        let next_crossed = select(2, 1, tx <= ty);
+        let next_border = select(f32(select(cy, cy + 1, d.y > 0.0)), f32(select(cx, cx + 1, d.x > 0.0)), tx <= ty) * cs;
         // A coarse cell that reaches past the level's window is looked at in its parts, so no part is judged by the far side of the torus.
         let exit = o.xy + d * (tau + dt);
         if (mip > 0 && level_near(exit.x, exit.y, lv) != lv) {
@@ -323,6 +343,8 @@ fn march(o: vec3<f32>, highest: f32) -> vec3<f32> {
         }
         if (low - top >= need) {
             tau = tau + dt;
+            crossed = next_crossed;
+            border = next_border;
             mip = min(mip + 1, i32(m.info.w));
         } else if (mip > 0) {
             // A near miss or a hit against a maximum: look at the cells inside, down to the texels, where the clearance is exact.
@@ -342,6 +364,8 @@ fn march(o: vec3<f32>, highest: f32) -> vec3<f32> {
                 break;
             }
             tau = tau + dt;
+            crossed = next_crossed;
+            border = next_border;
         }
     }
     // Beyond the outermost level the coarse cube continues the march, in steps that grow with the distance. Each sample is a mip whose
@@ -462,8 +486,10 @@ pub const STEPS_CHANGED_BIT: u32 = 1 << 31;
 
 /// The highest the ground that is not in the clipmap can stand in the anchor's frame, metres (REND-049), where heights have the sphere's drop taken off:
 /// - beyond the outermost window, the world's highest terrain less the drop at the window's nearest edge;
-/// - inside it, only tiles the horizon cut dropped are missing: they lie below the horizontal plane of the camera (of the sphere's surface for a camera
-///   under it), which leans against the anchor's by the camera's distance from the anchor.
+/// - inside it, only tiles the horizon cut dropped are missing. Seen from a camera `H` above the sphere, ground at a distance `s` past the horizon `h`
+///   (`c h^2 = H`) is hidden up to `c (s - h)^2`; with the camera `r` from the anchor its drop there is at least `c (s - r)^2`. What stands out is at
+///   most `c (r - h) (2 s - h - r)`: nothing while the camera is nearer to the anchor than to its horizon, else under `2 c (r - h) s`. The camera's
+///   height and the sphere's surface stay as a floor.
 ///
 /// `camera_m` is the camera in the anchor's frame.
 pub fn beyond_clipmap_m(ceiling_m: f32, drop_coefficient: f32, levels: &[([i32; 4], f32)], camera_m: [f32; 3]) -> f32 {
@@ -473,7 +499,9 @@ pub fn beyond_clipmap_m(ceiling_m: f32, drop_coefficient: f32, levels: &[([i32; 
     let nearest = edges().min().unwrap_or(0).saturating_sub(2) as f32 * texel_m;
     let corner = core::f32::consts::SQRT_2 * edges().max().unwrap_or(0) as f32 * texel_m;
     let offset = (camera_m[0] * camera_m[0] + camera_m[1] * camera_m[1]).sqrt();
-    let hidden = camera_m[2].max(0.0) + 2.0 * drop_coefficient * offset * (corner + offset);
+    let above = (camera_m[2] + drop_coefficient * offset * offset).max(0.0);
+    let horizon = if drop_coefficient > 0.0 { (above / drop_coefficient).sqrt() } else { f32::MAX };
+    let hidden = camera_m[2].max(0.0) + 2.0 * drop_coefficient * (offset - horizon).max(0.0) * (corner + offset);
     (ceiling_m - drop_coefficient * nearest * nearest).max(hidden)
 }
 
@@ -774,9 +802,25 @@ mod tests {
         assert_eq!(beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], at(40_000.0)), 40_000.0);
         assert_eq!(beyond_clipmap_m(100.0, 0.0, &[level(512, 1_024.0)], at(0.0)), 100.0);
         assert_eq!(beyond_clipmap_m(100.0, c, &[], at(0.0)), f32::MAX);
-        // A camera on a sea bed: the horizon cut places it on the sphere. A camera 362 m from the anchor sees a plane that leans by 42 m at the corner.
+        // A camera on a sea bed: the horizon cut places it on the sphere.
         assert_eq!(beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], at(-3_990.0)), 0.0);
-        let leaning = beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], [362.0, 0.0, 100.0]);
-        assert!((140.0..145.0).contains(&leaning), "{leaning}");
+        // 5.8 km from the anchor and 100 m up, the horizon is 36 km away: the anchor's distance adds nothing. Under the sphere there is no horizon, and the
+        // camera's plane leans by 2 c 5,800 m over the 747 km to the farthest corner.
+        assert_eq!(beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], [4_100.0, -4_100.0, 100.0]), 100.0);
+        let leaning = beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], [5_800.0, 0.0, -20.0]);
+        assert!((675.0..685.0).contains(&leaning), "{leaning}");
+        // The hidden ground itself, over the whole clipmap: never above the bound.
+        for (r, height) in [(5_800.0f32, 0.5f32), (5_800.0, 2.0), (4_000.0, 0.1), (300.0, 0.0), (5_800.0, 900.0)] {
+            let bound = beyond_clipmap_m(11_245.0, c, &[level(512, 1_024.0)], [r, 0.0, height - c * r * r]);
+            let horizon = (height / c).sqrt();
+            for i in 0..=7_400 {
+                let s = horizon + 100.0 * i as f32;
+                let stands = c * (s - horizon) * (s - horizon) - c * (s - r) * (s - r);
+                assert!(
+                    (s - r).abs() > 741_500.0 || stands <= bound + 0.1,
+                    "camera {r} m away, {height} m up: ground {s} m off stands {stands} m, bound {bound} m"
+                );
+            }
+        }
     }
 }
