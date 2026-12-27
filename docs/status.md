@@ -22,6 +22,7 @@ O8 is the later planet-bake gate, after ground-textures O5 on the bench (owner, 
 - K5 and K7 rib follow-ups (S-Erosion-9 E4 record: K5's 814 m family, a receiver-free K7 incision) and any kind-21 channel-range change ground-textures O1-O4 finds.
 
 ## Tracked
+- **Shadow history up to 0.18 px aside far from the anchor** (REND-050's limit, 2026-12-27): the fix needs a golden review.
 - **ADR 0147 mean bound, open case** (#2144): grass over evenly spaced rocks 1.074 against 0.05; owner 2026-12-23: fine as an intermediate state; recheck with the next tuning.
 - **Cover kind-table hash not in the repro bundle** (CON-19, ADR 0145 point 7): no bundle field; needs editwin.rs after O2/O3; instancing O1 open (2026-12-23); only the `cdraw` keys carry it.
 - **TEST-252 count drift** (verifier, 2026-12-21): plain `completed` 1319 against the frozen 1320 on 33c08384d (-1, 0.08 %); inside the bars, but residencies and capped must stay equal; on a recurrence keep the full table.
