@@ -283,15 +283,18 @@ fn march(o: vec3<f32>, highest: f32) -> vec3<f32> {
         var cx = i32(floor(q.x / cs));
         var cy = i32(floor(q.y / cs));
         // The ray is past the border it crossed last, also where the point says otherwise: along an axis it hardly moves on, a few kilometres from the
-        // anchor, the way past the border is less than an f32 step, and the point stays in the cell the ray has left.
-        if (crossed == 1 && d.x > 0.0 && q.x < border) {
-            cx = i32(floor(border / cs));
-        } else if (crossed == 1 && d.x < 0.0 && q.x >= border) {
-            cx = i32(ceil(border / cs)) - 1;
-        } else if (crossed == 2 && d.y > 0.0 && q.y < border) {
-            cy = i32(floor(border / cs));
-        } else if (crossed == 2 && d.y < 0.0 && q.y >= border) {
-            cy = i32(ceil(border / cs)) - 1;
+        // anchor, the way past the border is less than an f32 step, and the point stays in the cell the ray has left. The border lies on a cell of
+        // this size or on a quarter of one, so the allowance for the rounding of the quotients never reaches another cell.
+        let at = border / cs;
+        let rounding = 1.0e-6 * abs(at);
+        if (crossed == 1 && d.x > 0.0) {
+            cx = max(cx, i32(floor(at + rounding)));
+        } else if (crossed == 1) {
+            cx = min(cx, i32(ceil(at - rounding)) - 1);
+        } else if (crossed == 2 && d.y > 0.0) {
+            cy = max(cy, i32(floor(at + rounding)));
+        } else if (crossed == 2) {
+            cy = min(cy, i32(ceil(at - rounding)) - 1);
         }
         var tx = 9.0e5;
         if (d.x > 1.0e-9) {

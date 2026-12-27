@@ -13,7 +13,7 @@ Compared with a CPU model of the march (not in the repository) over the baked al
 ## What Changes
 - The anchor's reach is 4 extents of level 0 within 1/1536 of the body's radius, and never less than today's quarter extent (REND-046): 4.1 km near the ground on a body of 6,371 km, a sixteenth of the rebuilds there. The factor falls as the finest texel grows with the camera's height; from a texel of about 16 m on the reach is the old one.
 - The bound of the hidden ground (REND-049) takes the horizon into account, so a distant anchor does not lengthen the rays over low ground.
-- After a step the march is in the cell past the border it crossed (REND-049). A few kilometres from the anchor an f32 position is half a millimetre coarse, and a ray almost along a grid axis crept along a cell's border to the step limit, which lit ground in full shadow (found by the numerics review). In the CPU twin no visibility of 120,000 rays changes at the anchor, one at 256 m.
+- After a step the march is in the cell past the border it crossed (REND-049). A few kilometres from the anchor an f32 position is half a millimetre coarse, and a ray almost along a grid axis crept along a cell's border to the step limit, which lit ground in full shadow (found by the numerics review; its second pass found the same at texels that are no power of two, where the quotient rounds). In the CPU twin no visibility of 120,000 rays changes at the anchor, one at 256 m.
 - An update without any block still clears its dirty texels (REND-047); before, ground that left could stay when nothing replaced it.
 - TEST-260: rebuilds and update work of a flight.
 

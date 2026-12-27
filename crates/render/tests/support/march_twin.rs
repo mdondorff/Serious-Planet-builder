@@ -127,13 +127,16 @@ impl Clip {
             let mut tl = self.levels[lv].1;
             let cs = tl * (1i32 << mip) as f32;
             // The cell of a coordinate, past the border the ray crossed last on that axis.
+            let at = crossed.1 / cs;
+            let rounding = 1.0e-6 * at.abs();
             let cell = |axis: u8, p: f32, d: f32| {
-                if crossed.0 == axis && d > 0.0 && p < crossed.1 {
-                    (crossed.1 / cs).floor() as i32
-                } else if crossed.0 == axis && d < 0.0 && p >= crossed.1 {
-                    (crossed.1 / cs).ceil() as i32 - 1
+                let c = (p / cs).floor() as i32;
+                if crossed.0 != axis {
+                    c
+                } else if d > 0.0 {
+                    c.max((at + rounding).floor() as i32)
                 } else {
-                    (p / cs).floor() as i32
+                    c.min((at - rounding).ceil() as i32 - 1)
                 }
             };
             let (cx, cy) = (cell(1, x, dx), cell(2, y, dy));
