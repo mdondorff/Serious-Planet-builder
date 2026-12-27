@@ -141,6 +141,34 @@ fn sample_texels_read_the_tile_height_minus_the_drop_and_the_mips_are_dilated_ma
 
 // spec: REND-047
 #[test]
+fn a_gather_over_the_covers_writes_the_bytes_of_one_over_whole_blocks() {
+    let w = world();
+    let plan = ClipmapPlanner::new(params()).plan(camera(), &w.resident, &[], &[], &TangentWarp);
+    let mut whole_plan = plan.clone();
+    let mut wider = 0;
+    for l in &mut whole_plan.levels {
+        let blocks: Vec<BlockMap> = l.blocks.iter().map(|b| BlockMap { cover: b.rect, ..*b }).collect();
+        wider += blocks.iter().zip(l.blocks.iter()).filter(|(a, b)| a.cover != b.cover).count();
+        l.blocks = blocks.into();
+    }
+    assert!(wider > 100, "only {wider} blocks reach beyond their tile: the check does not exercise its case");
+    let gathered = |plan: &ClipmapPlan| {
+        let mut gpu = ClipmapGpu::new(&w.ctx, TEXELS, LEVELS, CELLS);
+        gpu.gather(&w.ctx, &w.terrain, plan, &ClipmapPreview::default());
+        gpu
+    };
+    let (cut, whole) = (gathered(&plan), gathered(&whole_plan));
+    for level in 0..LEVELS {
+        for mip in [0u32, 8] {
+            let (a, b) = (cut.read_level(&w.ctx, level, mip), whole.read_level(&w.ctx, level, mip));
+            let off = a.iter().zip(&b).filter(|(x, y)| x.to_bits() != y.to_bits()).count();
+            assert_eq!(off, 0, "level {level} mip {mip}: {off} texels differ from the gather over whole blocks");
+        }
+    }
+}
+
+// spec: REND-047
+#[test]
 fn an_incremental_gather_writes_the_bytes_of_a_full_rebuild() {
     let mut w = world();
     let mut planner = ClipmapPlanner::new(params());

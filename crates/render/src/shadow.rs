@@ -540,7 +540,8 @@ impl ClipmapGpu {
                 };
                 buffers.insert(block, buffer);
                 for d in &level.dirty {
-                    let cut = b.rect.intersect(d);
+                    // Only the texels the tile can cover: the block's rectangle is a whole cell of the grid, however small the tile.
+                    let cut = b.cover.intersect(d);
                     if cut.is_empty() {
                         continue;
                     }

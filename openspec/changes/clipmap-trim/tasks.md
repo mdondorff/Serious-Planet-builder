@@ -1,0 +1,5 @@
+- [x] Covers in the plan, the gather over them
+- [x] Tests: REND-046, REND-047, TEST-259
+- [ ] CI green on Windows and Linux; no golden candidates
+- [ ] Numerics, spec-guardian and verifier reviews
+- [ ] Frame times of a flight before and after (reference machine, owner)
