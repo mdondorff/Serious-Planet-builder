@@ -102,6 +102,129 @@ fn a_material_only_swap_refuses_a_definition_whose_hash_or_base_differs() {
     assert_eq!(world.geometry_epoch(), epoch);
 }
 
+fn region_item(id: u128, surface: usize, mode: f64, lon_shift: f64) -> ItemSpec {
+    let dirs: Vec<Vec3> = [(19.98, 29.98), (19.98, 30.02 + lon_shift), (20.02, 30.02 + lon_shift), (20.02, 29.98)]
+        .iter()
+        .map(|(la, lo)| unit(*la, *lo))
+        .collect();
+    ItemSpec { id, layer: "stamps".into(), priority: 0, dir: dirs[0], content_hash: 0, reach_m: 10_000.0, max_delta_m: 0.0, stamp: None }
+        .with_stamp(Stamp::new(StampKind::Region, [surface as f64, mode, 0.0]).with_points(&dirs))
+}
+
+// spec: WDEF-012, WDEF-022, WDEF-023, WDEF-024, CON-29
+#[test]
+fn a_material_only_swap_refuses_region_surface_type_mode0_points_relief_and_cover_changes() {
+    use planet_world_def::cover::CoverKindTable;
+    use planet_world_def::relief::{Method, ReliefTable};
+
+    let mut base = definition_with_a_hill();
+    base.put_item_spec(BodyId::PLANET, region_item(100, 1, 0.0, 0.0)).unwrap();
+    base.put_item_spec(BodyId::PLANET, region_item(101, 1, 2.0, 0.0)).unwrap();
+    base.set_relief(BodyId::PLANET, ReliefTable::earth());
+    base.set_cover(BodyId::PLANET, CoverKindTable::earth()).unwrap();
+
+    let world = WorldTerrain::open(base, 16).unwrap();
+    let epoch = world.geometry_epoch();
+    let current = world.definition();
+
+    // 1. Mode-0 region surface type change (hashes stay equal, WDEF-012/WDEF-022).
+    let mut mode0_surface = (*current).clone();
+    mode0_surface.put_item_spec(BodyId::PLANET, region_item(100, 2, 0.0, 0.0)).unwrap();
+    assert_eq!(mode0_surface.hash(), current.hash(), "mode-0 surface type is outside definition hash");
+    assert_eq!(mode0_surface.base_hash(), current.base_hash());
+    let err = world.set_surface_material_only(Arc::new(mode0_surface)).unwrap_err();
+    assert!(err.contains("region"), "error should name region mismatch: {err}");
+
+    // 2. Mode-0 region polygon points change (hashes stay equal, WDEF-012/WDEF-022).
+    let mut mode0_points = (*current).clone();
+    mode0_points.put_item_spec(BodyId::PLANET, region_item(100, 1, 0.0, 0.01)).unwrap();
+    assert_eq!(mode0_points.hash(), current.hash(), "mode-0 polygon points are outside definition hash");
+    assert_eq!(mode0_points.base_hash(), current.base_hash());
+    let err = world.set_surface_material_only(Arc::new(mode0_points)).unwrap_err();
+    assert!(err.contains("region"), "error should name region mismatch: {err}");
+
+    // 3. Mode-2 region surface type change (hashes stay equal, WDEF-012/WDEF-022).
+    let mut mode2_surface = (*current).clone();
+    mode2_surface.put_item_spec(BodyId::PLANET, region_item(101, 3, 2.0, 0.0)).unwrap();
+    assert_eq!(mode2_surface.hash(), current.hash(), "mode-2 surface type is outside definition hash");
+    assert_eq!(mode2_surface.base_hash(), current.base_hash());
+    let err = world.set_surface_material_only(Arc::new(mode2_surface)).unwrap_err();
+    assert!(err.contains("region"), "error should name region mismatch: {err}");
+
+    // 4. Relief table mutation (hashes stay equal, WDEF-023).
+    let mut relief_edited = (*current).clone();
+    let mut relief = ReliefTable::earth();
+    relief.recipes[0].amplitude_m += 1.0;
+    if let Method::Noise(ref mut n) = relief.recipes[0].method {
+        n.wavelength_m += 5.0;
+    }
+    relief_edited.set_relief(BodyId::PLANET, relief);
+    assert_eq!(relief_edited.hash(), current.hash(), "relief table is outside definition hash");
+    assert_eq!(relief_edited.base_hash(), current.base_hash());
+    let err = world.set_surface_material_only(Arc::new(relief_edited)).unwrap_err();
+    assert!(err.contains("relief"), "error should name relief mismatch: {err}");
+
+    // 5. Relief table added on a world that had none (hashes stay equal, WDEF-023).
+    let no_relief_world = WorldTerrain::open(definition_with_a_hill(), 16).unwrap();
+    let mut with_relief = (*no_relief_world.definition()).clone();
+    with_relief.set_relief(BodyId::PLANET, ReliefTable::earth());
+    assert_eq!(with_relief.hash(), no_relief_world.definition().hash());
+    assert_eq!(with_relief.base_hash(), no_relief_world.definition().base_hash());
+    let err = no_relief_world.set_surface_material_only(Arc::new(with_relief)).unwrap_err();
+    assert!(err.contains("relief"), "error should name relief mismatch: {err}");
+
+    // 6. Cover kind table mutation (hashes stay equal, WDEF-024).
+    let mut cover_edited = (*current).clone();
+    let mut cover = CoverKindTable::earth();
+    cover.kinds[0].spacing_m += 0.5;
+    cover_edited.set_cover(BodyId::PLANET, cover).unwrap();
+    assert_eq!(cover_edited.hash(), current.hash(), "cover kind table is outside definition hash");
+    assert_eq!(cover_edited.base_hash(), current.base_hash());
+    let err = world.set_surface_material_only(Arc::new(cover_edited)).unwrap_err();
+    assert!(err.contains("cover"), "error should name cover mismatch: {err}");
+
+    // 7. Cover kind table added on a world that had none (hashes stay equal, WDEF-024).
+    let mut with_cover = (*no_relief_world.definition()).clone();
+    with_cover.set_cover(BodyId::PLANET, CoverKindTable::earth()).unwrap();
+    assert_eq!(with_cover.hash(), no_relief_world.definition().hash());
+    assert_eq!(with_cover.base_hash(), no_relief_world.definition().base_hash());
+    let err = no_relief_world.set_surface_material_only(Arc::new(with_cover)).unwrap_err();
+    assert!(err.contains("cover"), "error should name cover mismatch: {err}");
+
+    // 8. Relief table removed from a world that holds one (hashes stay equal, WDEF-023).
+    let mut relief_removed = definition_with_a_hill();
+    relief_removed.put_item_spec(BodyId::PLANET, region_item(100, 1, 0.0, 0.0)).unwrap();
+    relief_removed.put_item_spec(BodyId::PLANET, region_item(101, 1, 2.0, 0.0)).unwrap();
+    relief_removed.set_cover(BodyId::PLANET, CoverKindTable::earth()).unwrap();
+    assert_eq!(relief_removed.hash(), current.hash());
+    assert_eq!(relief_removed.base_hash(), current.base_hash());
+    let err = world.set_surface_material_only(Arc::new(relief_removed)).unwrap_err();
+    assert!(err.contains("relief"), "error should name relief mismatch on removal: {err}");
+
+    // 9. Cover kind table removed from a world that holds one (hashes stay equal, WDEF-024).
+    let mut cover_removed = definition_with_a_hill();
+    cover_removed.put_item_spec(BodyId::PLANET, region_item(100, 1, 0.0, 0.0)).unwrap();
+    cover_removed.put_item_spec(BodyId::PLANET, region_item(101, 1, 2.0, 0.0)).unwrap();
+    cover_removed.set_relief(BodyId::PLANET, ReliefTable::earth());
+    assert_eq!(cover_removed.hash(), current.hash());
+    assert_eq!(cover_removed.base_hash(), current.base_hash());
+    let err = world.set_surface_material_only(Arc::new(cover_removed)).unwrap_err();
+    assert!(err.contains("cover"), "error should name cover mismatch on removal: {err}");
+
+    // Nothing mutated on any refusal.
+    assert!(Arc::ptr_eq(&current, &world.definition()), "refused swaps leave live definition unchanged");
+    assert_eq!(world.geometry_epoch(), epoch, "refused swaps leave geometry_epoch unchanged");
+
+    // 10. A pure surface-material swap on the same world (with regions, relief, and cover present) still succeeds without rebuild.
+    let first_field = world.field().unwrap();
+    let builds = world.counters().field_builds;
+    let next = with_table(&world.definition(), dragged(0.25));
+    world.set_surface_material_only(next).unwrap();
+    assert_eq!(world.geometry_epoch(), epoch, "pure surface-material swap keeps geometry_epoch");
+    assert!(Arc::ptr_eq(&first_field, &world.field().unwrap()), "pure surface-material swap keeps cached field");
+    assert_eq!(world.counters().field_builds, builds, "pure surface-material swap triggers zero field rebuilds");
+}
+
 fn node(tile: TileId, d: Vec3) -> TerrainDraw {
     TerrainDraw {
         tile,

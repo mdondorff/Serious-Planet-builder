@@ -1,0 +1,1 @@
+- 2026-12-27 **material-swap-guard** (`S-Instancing-3` side track S1; WDEF-012, WDEF-022, WDEF-023, WDEF-024, CON-29: tightened `WorldTerrain::set_surface_material_only` to also refuse region surface-type/mode-0 point, relief-table, and cover-kind-table mutations that leave `hash`/`base_hash` unchanged).
