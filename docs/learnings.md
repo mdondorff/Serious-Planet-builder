@@ -180,3 +180,7 @@ Scope: process (lane waiters on shared outboxes and logs)
 ## 2026-12-26 A pixel tolerance taken from the start size is wrong after a resize
 Scope: viewer (VIEW-006, VIEW-070)
 - A window maximised from 1280x720 kept 3 px at 1440 high: four times the tiles, R over the resident cap, and tiles dropped on every turn. A value derived from the window's size is derived again on a resize. Look for the window's history before a streaming fault is chased in the streamer.
+
+## 2026-12-27 The clipmap planner finds no tile in an unordered list
+Scope: renderer tests (REND-046)
+- `gpu_shadow_frame` gave the planner its tiles in draw order. The plan was empty without an error, and the marches crossed a texture never written, so the test passed without ground. The planner takes resident tiles in ascending order; a test that builds a clipmap asserts that it has ground.

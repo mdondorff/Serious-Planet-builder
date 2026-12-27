@@ -1,5 +1,0 @@
-- [x] The anchor's reach; the bound of the hidden ground
-- [x] Tests: REND-046, REND-049, TEST-260
-- [ ] CI green on Windows and Linux; no golden candidates
-- [ ] Numerics, spec-guardian and verifier reviews
-- [ ] Frame times of a flight before and after (reference machine, owner)

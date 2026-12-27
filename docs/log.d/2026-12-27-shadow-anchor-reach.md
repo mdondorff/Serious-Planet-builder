@@ -1,0 +1,1 @@
+- 2026-12-27 **shadow-anchor-reach** (#2158: REND-046, REND-047, REND-049; TEST-260; near the ground the shadow map is rebuilt whole every 4.1 km instead of every 256 m).

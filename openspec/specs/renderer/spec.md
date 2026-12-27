@@ -1060,13 +1060,21 @@ Detail:
 | covers | per block the box of its texels that can lie in its tile: it holds every texel the gather's f32 map puts inside the tile (within a quarter texel of its edge) |
 | dirty rectangles | the dirty rectangles of the frame (tiles landed, evicted to an ancestor or refreshed, strips uncovered by a scroll, the reach of each preview stamp) |
 
+- the anchor's reach is the farthest the camera may be from the anchor, along an axis of the plane; beyond it, and when the finest texel changes, the clipmap re-anchors, which rebuilds every level in one frame:
+
+| Bound | Value |
+|---|---|
+| reach | the larger of a quarter of level 0's extent and the smaller of the next two |
+| `REANCHOR_EXTENTS` | 4 extents of level 0 |
+| `REANCHOR_RADIUS_SHARE` | 1/1536 of the body's radius (4.1 km on a body of 6,371 km: the camera's vertical leans 0.04 degrees against the anchor's) |
+
 #### Scenario: Mapping and drop
 - **WHEN** the plan is made for a camera over a face corner and over a face centre
 - **THEN** every block's affine map lands within 1/8 texel of the f64 projection at its corners and centre, and its drop coefficients reproduce the f64 sphere's drop within the larger of 1 mm and a 1024th of the level's texel, plus the f32 rounding of `c0`, and every texel of every window where R holds a tile is covered by a block of the finest resident tile no finer than the level's texel
 
 #### Scenario: Scroll
-- **WHEN** the camera moves by three texels of level 0 and by half of level 0's extent
-- **THEN** the first dirties only the uncovered strips of the levels whose snapped centre moved, and the second re-anchors when more than a quarter of level 0's extent away and dirties every level
+- **WHEN** the camera moves by three texels of level 0, by half of level 0's extent, and beyond the anchor's reach
+- **THEN** the first two keep the anchor, the first dirties only the uncovered strips of the levels whose snapped centre moved, and the third re-anchors and dirties every level
 
 #### Scenario: Same input, same plan
 - **WHEN** the plan is made twice from the same R, camera and preview list
@@ -1075,6 +1083,10 @@ Detail:
 #### Scenario: Covers
 - **WHEN** plans are made over a face centre, a face edge, a cube corner and a common place
 - **THEN** no block has a texel inside its tile and outside its cover, and the covers hold less than 1.5 times the texels inside the tiles
+
+#### Scenario: A distant anchor
+- **WHEN** the camera reaches the end of the anchor's reach in one step and in several
+- **THEN** the blocks are the same, their maps and drops hold the tolerances of the first scenario, and every window is covered
 
 ### Requirement: REND-047 The clipmap gather applies the frame's preview stamps
 A compute pass SHALL write each dirty rectangle of each level from the tile slots (the compact heights over the biquadratic base, as the vertex stage reads them), bilinear in `(u, v)`, minus the tile's drop, into an `R32Float` array texture, and SHALL apply the frame's preview stamps exactly where the vertex stage applies them (REND-033, REND-045), with the same WGSL stamp function.
@@ -1088,6 +1100,7 @@ Detail:
 - The stamps are applied at plane positions around the clipmap's anchor (distances in that plane, which differ from the vertex stage's tangent-plane distances by a term of the order of the reach squared over the planet radius).
 - An incremental update SHALL write the same bytes as a full rebuild of the same plan.
 - A block SHALL run over the part of its cover inside a dirty rectangle, not over its whole rectangle.
+- A dirty texel no block writes SHALL hold no ground, also in an update without any block.
 
 #### Scenario: Readback
 - **WHEN** a plan of 256^2-texel levels is gathered on the software adapter
@@ -1104,6 +1117,10 @@ Detail:
 #### Scenario: Cover equals block
 - **WHEN** a plan is gathered over the covers and again over the whole blocks
 - **THEN** the two textures are byte-identical
+
+#### Scenario: Ground that left
+- **WHEN** every block leaves the plan and a strip of level 0 is dirty
+- **THEN** the strip holds no ground and every other texel keeps its height
 
 ### Requirement: REND-048 The coarse max-height cube
 A cube of 6 x 512^2 `R32Float` texels with max mips SHALL hold, per texel, the maximum height of the floor tiles (levels 3 and 4, LOD-011) over it, rebuilt only when a floor tile changes; a ray that leaves the outermost clipmap level SHALL continue in it.
@@ -1135,8 +1152,9 @@ Detail:
 - The highest ground a ray can meet is the largest of these, and at most the world's highest terrain of the frame (the field's maximum plus the bounds of the frame's preview stamps):
   - the highest ground in the clipmap in this frame and the two before it (the top mips): a ray still meets a cell whose ground came down, whose history is rejected in the frame of the change and the next one (REND-050);
   - the world's highest terrain less the sphere's drop at the nearest edge of the outermost window;
-  - the horizontal plane of the camera, or of the sphere's surface for a camera under it, at the clipmap's farthest corner (the ground the horizon cut left out of the clipmap lies below it).
+  - the camera's height, or the sphere's surface for a camera under it, and, where the camera is farther from the anchor than from its horizon, the lean of its plane by the difference over the clipmap's farthest corner (the ground the horizon cut left out of the clipmap lies below it).
 - A limit: a tile the gather found not resident leaves a hole in the clipmap until it lands; ground there that is higher than all of these casts no shadow in those frames.
+- After a step the ray SHALL be in the cell past the border it crossed, also where its f32 position still lies before that border (a ray that hardly moves along an axis, far from the anchor), and at any texel size, also where the quotient of border and cell rounds.
 - The height is raised by the sun disc's tangent over 0.75 of the outermost level's texel: a step judges its clearance half a texel's diagonal further on.
 - Below a 5 degree sun (back above it from 5.5 degrees) the march SHALL run at quarter resolution, a ray per 4x4 pixels (owner, 2026-11-02: reduced quality to meet the speed), upsampled by the pass of REND-050.
 - A pixel without a receiver and a sun straight overhead give 1.
@@ -1183,6 +1201,10 @@ Detail:
 - **WHEN** the wall that is the clipmap's highest ground and shades every pixel is removed
 - **THEN** every ray is flagged as changed in that frame and the next one, and every pixel is lit at once
 
+#### Scenario: Along an axis, far from the anchor
+- **WHEN** a camera 4,096 m from the anchor on both axes sees ground behind a wall 100 m high, the sun stands at 15 degrees within 0.06 degrees of a grid axis, and receivers lie within 2 cm of a texel's border; the same at a texel of 1.193 m, 1,024 to 4,096 m from the anchor
+- **THEN** every receiver is in shadow and no ray takes more than 200 steps
+
 ### Requirement: REND-050 Upsample and temporal accumulation of the shadow
 A pass SHALL reconstruct the half-resolution receivers from the depth buffer (the nearest of each 2x2 pixels, camera-relative f32 in the anchor's tangent frame), the march SHALL run over them, and a pass SHALL bring the half-resolution visibility to full resolution by a depth-aware 4-tap upsample (a tap on another surface counts for little: its weight falls with the relative depth difference) and accumulate it over frames: reprojection with the previous camera, a clamp to the 3x3 neighbourhood, a history weight of at most 0.8, history rejected where the march crossed a clipmap cell that changed this frame or the last and after a camera cut.
 
@@ -1192,6 +1214,7 @@ Source: ADR 0085 point 5, SPIKE-56 finding 6 and P1
 Detail:
 - The changes are kept in a per-level generation texture of 8x8-texel cells with a max mip chain, so a march step of any mip reads the one generation cell that holds it.
 - Below 5 degrees of sun, half of the half-resolution rays SHALL be marched each frame in a checkerboard and the other half taken from history; the first frame and a camera cut march every ray.
+- A limit: the reprojection sums positions from the anchor in f32. At 4 to 5.8 km from the anchor (REND-046) a point 1.7 m from the camera is looked up to 0.18 pixels aside, against 0.011 at 256 m (a calculation).
 
 #### Scenario: Receivers and edges
 - **WHEN** a frame of flat ground with a sky band and a ledge over its right half stands in the shadow of a wall the ledge clears
