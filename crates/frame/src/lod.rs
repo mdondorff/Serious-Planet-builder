@@ -1226,9 +1226,27 @@ pub struct TileBounds {
     /// The ceiling R was selected with (ADR 0074): the cover applies it as the plan does, so that with every tile of R resident the two are
     /// the same nodes.
     ceiling: std::sync::Arc<Ceiling>,
+    /// The morph start of each level in the position-only selection R was made from (0: the level has no leaf): what an exact node of the
+    /// cover morphs by, so that a frame drawn from the cover has the geometry of the plan it stands for (LOD-017).
+    level_start: [f64; 32],
 }
 
 impl TileBounds {
+    /// These bounds with the morph starts of `nodes`, the selection R was made from (LOD-017).
+    pub(crate) fn with_level_starts(mut self, nodes: &[SelectedNode], floor: u8) -> TileBounds {
+        for n in nodes.iter().filter(|n| n.tile.level() > floor) {
+            let s = &mut self.level_start[n.tile.level() as usize];
+            *s = s.max(n.morph_start_m);
+        }
+        self
+    }
+
+    /// The morph interval of a leaf of `level`; `None` for a root (LOD-011) and where R has no leaf of the level.
+    pub(crate) fn morph_interval(&self, level: u8, p: &LodParams) -> Option<(f64, f64)> {
+        let start = self.level_start[level as usize];
+        (level > p.floor_level() && start > 0.0).then(|| (start, p.split_distance(level - 1)))
+    }
+
     /// The distance from `camera` to the tile's height-bounds volume, metres (0 inside), as the selection computes it for the plan's draw order
     /// (REND-089); `None` for a tile the bounds do not hold.
     pub fn distance(&self, tile: TileId, camera: PlanetFixed) -> Option<f64> {
@@ -1270,7 +1288,12 @@ impl SelectionCache {
         self.prepare(map, field, p);
         let SelectionCache { tiles: geom_memo, volumes, misses, hashes, certs, caps, .. } = self;
         let mut geoms = GeomCache { map, field, p, tiles: geom_memo, volumes, misses, hashes, certs, caps };
-        let mut out = TileBounds { for_view: Some((position, p.clone())), tiles: IdMap::default(), ceiling: Default::default() };
+        let mut out = TileBounds {
+            for_view: Some((position, p.clone())),
+            tiles: IdMap::default(),
+            ceiling: Default::default(),
+            level_start: [0.0; 32],
+        };
         for t in tiles {
             let v = geoms.volume(t);
             out.tiles.insert(t, (geoms.get(t), v));

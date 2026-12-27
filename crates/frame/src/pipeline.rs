@@ -165,7 +165,7 @@ fn draw_of(req: &TerrainRequest, tile: TileId, r: ResidentTile) -> TerrainDraw {
         origin: r.origin,
         camera_relative_origin: [rel.x as f32, rel.y as f32, rel.z as f32],
         morph: 0.0,
-        // A tile drawn for its own level or as a stand-in for finer ones does not morph (like a root): its geometry is its own.
+        // Without a plan's interval a tile does not morph (like a root): its geometry is its own. An exact tile of the cover gets R's interval (LOD-017).
         morph_start_m: 1.0e30,
         morph_end_m: 1.0e30,
         color: node_color(req.view, tile),
@@ -426,7 +426,12 @@ pub fn draw_plan_states(
             // The cover is the plan of this camera over what is resident: a tile at the plan's level is exact, and only what stands in for a
             // tile that is not resident (a coarser tile, or a part of one) is a stand-in.
             let state = if exact { TileState::Exact } else { TileState::StandIn };
-            shown.insert(t, TerrainDraw { quadrants, state, ..draw_of(req, t, r) });
+            let mut node = TerrainDraw { quadrants, state, ..draw_of(req, t, r) };
+            // An exact tile of the cover is a leaf of the plan's selection: it morphs by R's interval of its level (LOD-017). A stand-in keeps its own geometry.
+            if let Some((start, end)) = exact.then(|| bounds.morph_interval(t.level(), &req.lod)).flatten() {
+                (node.morph_start_m, node.morph_end_m) = (start as f32, end as f32);
+            }
+            shown.insert(t, node);
         }
     }
     let plan = match (kind, base) {

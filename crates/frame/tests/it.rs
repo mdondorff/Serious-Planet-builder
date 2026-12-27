@@ -134,6 +134,8 @@ mod surface_material_part;
 mod terrain;
 #[path = "terrain_field.rs"]
 mod terrain_field;
+#[path = "turn_and_flight.rs"]
+mod turn_and_flight;
 #[path = "upload_budget.rs"]
 mod upload_budget;
 #[path = "upload_bytes.rs"]

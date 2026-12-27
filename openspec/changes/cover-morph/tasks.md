@@ -1,0 +1,5 @@
+- [x] Failing tests on main: LOD-017, TEST-256 (`crates/frame/tests/turn_and_flight.rs`)
+- [x] Morph starts in `TileBounds`, interval of the exact cover nodes
+- [ ] CI green on Windows and Linux; golden candidates reviewed
+- [ ] Numerics, spec-guardian and verifier reviews
+- [ ] Owner's look: turn and flight in the viewer
