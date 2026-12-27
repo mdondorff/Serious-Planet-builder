@@ -1,0 +1,1 @@
+- 2026-12-26 **resize-keeps-lod-ratio** (#2154; VIEW-006, TEST-257: a grown window keeps the start's ratio of tolerance to height, so R stays under the resident cap and a turn drops no tile. Open: the owner's look at a maximised window).
