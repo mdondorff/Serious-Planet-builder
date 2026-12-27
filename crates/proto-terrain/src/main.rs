@@ -170,6 +170,7 @@ fn parse_params(args: &[String]) -> Result<Params, String> {
         params.switches.fine_base = true;
         params.switches.mesh_erosion = true;
         params.switches.fixed_rivers = !has_flag(args, "--no-fixed-rivers");
+        params.switches.l13_hollows = !has_flag(args, "--no-l13");
     }
     Ok(params)
 }

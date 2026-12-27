@@ -172,3 +172,42 @@ Single log of what was tried, measured vs inferred, and decided.
 ### Decision
 - **Gate G2 PASS.** Compact landmass Voronoi memory layout (`47 B/site`, `6.26 GiB` for 143M cells, `0` symmetry violations), thread-invariant determinism (`0` bit-diffs), and overlapping-box border agreement (`0.00 m` max diff, `100.00%` river agreement inside the 10 km guard on both `F1` and `M1b`) are all verified.
 - Stopping and reporting Step 3 (Gate G2) for owner visual review before refining erosion across all 8 regions in Step 4 (Gate G3).
+
+---
+
+## Pre-Step-4 Checks (`Spec v4`: `W8`, `L13` Hollows-Before-Beds & `F1`/`n2` 10 km Relief Diagnosis)
+
+### 1. Measured Explanation of Low `10 km` Relief in `F1` (`32 m`, lab `49 m`) and `n2` (`172 m`, lab `277 m`)
+- **Surface elevation distributions (`102 m` region box, `m = 200`, MEASURED):**
+  - Ridges (`p95`) match Control `K5` on all three regions (`F1`: `100.3` vs `99.6 m`; `n2`: `709.2` vs `704.7 m`; `M1b`: `6237` vs `6217 m`). The entire relief gap is **shallower valley incision (`p05`)**: `F1` `50.9` vs `4.5 m` (`dp05 = -4.7` vs `-48.8 m`), `n2` `468.7` vs `210.0 m` (`dp05 = -121.8` vs `-386.7 m`).
+- **8-case controlled `814 m` ablation (`592×592` cached Voronoi windows, `192×192` inner box, MEASURED):**
+  - **`F1` (base `R10 = 22.9 m`, Step 3 `27.6 m` at `814 m` = `31.6 m` at `102 m`):**
+    - Dropping frozen border `exit_b` (`window_cut`, keeping exact Step 3 MFD + `diff = 0.05`) jumps `R10` from **`27.6 → 47.0 m`** (`~51 m` at `102 m`, matching lab `49 m`) and drops `p05` from `51.0 → 4.1 m`. **Primary cause (`+19.4 m`):** missing `WP1` real coarse exits — `F1`'s rivers exit through raw uneroded land-border cells at `~45–55 m` (`exit_b` locks valley floors at `51 m`).
+    - Setting `diff_kappa = 0` adds a secondary `+3.6 m` (`+7.7 m` when unlocked).
+  - **`n2` (base `R10 = 112.2 m`, Step 3 `157.1 m` at `814 m` = `169.0 m` at `102 m`):**
+    - **Cause 1 — Per-step unattenuated diffusion (`+34.0` to `+43.0 m` `R10`, `+29%` `R2`, MEASURED):** `diff_kappa = 0.05` ran on all 20 steps (`1.0` cumulative smoothing weight), while `ridge_slope = 0.14` never triggers on `n2`'s gentle `0.02–0.10` slopes (`C_nodiff`: `157.1 → 191.1 m`; `F_wcut+nodiff`: `157.1 → 208.8 m`, `~225 m` at `102 m`).
+    - **Cause 2 — Inland window with `0` sea cells and no `WP1` coarse exits (`min(base) = 369.7 m`, `border min = 372.3 m`, MEASURED):** frozen raw border prevents valleys from cutting down to their continent-scale long profile (`WP1` + `WP2` basin crossing).
+  - **Ruled out by measurement:** MFD vs single-receiver stream power/area (`D`, `E`) changed `R10` by `< 1 m` on `F1` and slightly reduced `R10` (`-2.1` to `-4.6 m`) on `n2`.
+
+### 2. Measured `W8` Baseline on `M1b`, `F1`, `n2` (BEFORE Any Ground Raised Beside Rivers)
+- Implemented Spec v4 `W8` (`measure_w8_on_102`: river height above lowest ground within `600 m` with along-river slope removed, plus direct ground beneath river, `600 m` box rim excluded).
+- **Measured `W8` BEFORE `L13` (on `surf_102_start = base204 + dz_broad`, zero ground raised, `>= 200 km²`):**
+  - **`M1b` (`1,314 km`):** **`W8 > 20 m = 15.53%`** (`p99 = 119.5 m`, **`max = 154.4 m`**), **`under > 5 m = 11.60%`** (`max = 148.4 m`). Reproduces the exact `L13` dyke fault (lab M1b: `11.8%`, `90 m`). Step 3's unconditional bed-stamping and floor-lifting hid this (`POST-204M` looked like `1.98%` only because ground had been lifted into dykes).
+  - **`F1` (`2,015 km`):** `W8 > 20 m = 0.00%` (`max = 11.5 m`), `under > 5 m = 0.02%` (`max = 5.3 m`).
+  - **`n2` (`1,475 km`):** `W8 > 20 m = 0.00%` (`max = 15.1 m`), `under > 5 m = 1.12%` (`max = 13.8 m`).
+
+### 3. `run_fine_204_from_coarse` Updated (`L13` Hollows-Before-Beds, Switch `l13_hollows`)
+- *First attempt (discarded):* priority-flooding raw `z204_start = base204 + dz_broad` directly misclassified `80–89%` of rivers (including `88.9%` on `F1` where `W8 = 0%`) as "hollows" because `R = 4.0` MLS blurs narrow `814 m` valley rims shut.
+- *Kept implementation:* build `z204_with_cuts = min(z204_start, zb)` along `814 m` `≥ 50 km²` river cores (lowering only, **never lifting ground**), then priority-flood `z204_with_cuts` to isolate **true `204 m` hollows** where `z204_start` dips below the river/spill rim. Do not fix beds or raise ground inside true hollows (`depth > 0.5 m` or `z_riv > z204_start + 5 m`), clamp active fixed beds to `zb.min(z204_start)`, and never pre-raise lower ground on the fade strip (`floor_z` only prevents future `204 m` incision below `zb_safe`). Large hollows (`>= 0.5 km² & >= 5 m`) are reported only (lakes come in Step 5).
+- **Measured results AFTER `L13` (`m = 200`, `4t`, `0` warnings):**
+
+| Region | Large hollows (`≥0.5 km² & ≥5 m`) | Skipped in hollows (`≥200 km²`) | `W8` pre-204m `>20m` (`Before → After L13`) | `W8` pre-204m `under>5m` (`Before → After L13`) | `W8` post-204m `>20m` / `under>5m` | `up%` / `blk%` (no lakes yet) |
+|---|---|---:|---:|---:|---:|---:|
+| **M1b** | `386` (`1,570 km²`, max `428.8 m`; `46` on `≥200 km²`) | `24.4%` (`325.7 km`) | 15.53% → **4.88%** (`max 154→123 m`) | 11.60% → **0.03%** (`max 148→13.5 m`) | 6.54% / 4.84% | 57.8% / 13.19% |
+| **F1** | `54` (`720.5 km²`, max `12.3 m`; `8` on `≥200 km²`) | `25.6%` (`523.4 km`) | 0.00% → **0.00%** (`max 11.5 m`) | 0.02% → **0.00%** (`max 0.6 m`) | 0.01% / 0.00% | 4.6% / 0.78% |
+| **n2** | `522` (`1,458 km²`, max `49.9 m`; `14` on `≥200 km²`) | `3.4%` (`51.2 km`) | 0.00% → **0.00%** (`max 14.6 m`) | 1.12% → **0.00%** (`max 2.6 m`) | 0.00% / 0.00% | 11.9% / 3.24% |
+
+- **Two findings carried into Step 4 / Step 5 / Step 6:**
+  1. On `M1b`, `W8` post-204m `under > 5 m` rose from `0.03%` (pre-204m) to `4.84%` (`max 37.4 m`) because unscaled `204 m` `k_dt = 0.05` over-incised steep alpine walls next to fixed beds (`R = 2.4` MLS then pulled `surf_102` below `zb`), and `4.88%` lateral `W8 > 20 m` remains until Step 6's `LR5` river fit moves non-migrating `814 m` chords into the `204 m` thalweg (within `460 m`).
+  2. **Gate G2 border re-check with `L13`:** `F1` stayed **`0.00 m` / `100.00%`**. On `M1b`, `98.04%` of the inner overlap (including the full central seam) stayed `0.00 m`; the sole `1.23%` (`in_max = 402 m`) diff sits inside one `263.8 km²`, `363.8 m`-deep hollow straddling Box A's NE edge (confirming Step 5 `L6` must supply shared lake/hollow state across borders).
+  3. **D1 determinism (`n2 --mesh`, `L13` on, 1t vs 4t):** **PASS** (`0` bit-diffs across all stages).

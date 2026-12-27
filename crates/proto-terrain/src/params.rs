@@ -11,6 +11,8 @@ pub struct StageSwitches {
     pub mesh_erosion: bool,
     /// Step 3+: fix >=50 km^2 river beds from 814 m down into 204 m (E4).
     pub fixed_rivers: bool,
+    /// Step 4+ (L13): compare 814 m rivers against true 204 m ground, never fix beds inside hollows or raise ground into dykes.
+    pub l13_hollows: bool,
     /// Step 5+: pre-erosion & post-erosion lakes with downstream-to-upstream mesh outlets.
     pub lakes: bool,
     /// Step 6+: analytical valleys, banks, and beds from smooth river curves (KR3).
@@ -39,6 +41,9 @@ impl StageSwitches {
         }
         if self.fixed_rivers {
             on.push("fixed_riv");
+        }
+        if self.l13_hollows {
+            on.push("l13");
         }
         if self.lakes {
             on.push("lakes");

@@ -449,6 +449,270 @@ pub struct RiverEdge204 {
     pub x1: f64,
     pub y1: f64,
     pub z1: f64,
+    /// Upstream geometric drainage area (m^2) at `p0`.
+    pub area_m2: f64,
+}
+
+/// Spec v4 W8 measurement: river height above lowest ground within 600 m (along-river slope removed)
+/// and directly beneath the river, excluding a 600 m rim inside the region box.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct W8Stats {
+    pub total_len_km: f64,
+    pub over_20m_pct: f64,
+    #[allow(dead_code)]
+    pub over_5m_pct: f64,
+    pub w8_p99_m: f64,
+    pub w8_max_m: f64,
+    pub under_over_5m_pct: f64,
+    #[allow(dead_code)]
+    pub under_p99_m: f64,
+    pub under_max_m: f64,
+    /// Fraction of `over_20m` length whose midpoint lies inside a 204 m hollow.
+    pub over_20m_in_hollow_pct: f64,
+    /// Fraction of `under_over_5m` length whose midpoint lies inside a 204 m hollow.
+    pub under_over_5m_in_hollow_pct: f64,
+}
+
+/// One detected topological hollow (closed depression) on the 204 m ground `z204_start`.
+#[derive(Clone, Copy, Debug)]
+pub struct HollowInfo {
+    pub id: u32,
+    #[allow(dead_code)]
+    pub cells: usize,
+    pub area_km2: f64,
+    pub max_depth_m: f64,
+    pub spill_z_m: f64,
+    pub min_z_m: f64,
+    pub cx_204: f64,
+    pub cy_204: f64,
+    pub touches_river_50: bool,
+    pub touches_river_200: bool,
+}
+
+/// Priority-floods `z204_start` on `mesh204` to find every topological hollow (depth > 0.05 m),
+/// returning `(filled, site_hollow_id, site_depth_m, hollows)` where `site_hollow_id[i] == u32::MAX` if not in a hollow.
+fn detect_hollows_204(mesh: &CompactVoronoi, z: &[f64]) -> (Vec<f64>, Vec<u32>, Vec<f64>, Vec<HollowInfo>) {
+    let n = mesh.len();
+    let mut outlet = vec![false; n];
+    for y in 0..mesh.h {
+        for x in 0..mesh.w {
+            let i = y * mesh.w + x;
+            if x == 0 || y == 0 || x + 1 == mesh.w || y + 1 == mesh.h || z[i] <= 0.0 {
+                outlet[i] = true;
+            }
+        }
+    }
+    let (filled, _order) = voronoi_priority_flood(mesh, z, &outlet, 1.0e-3);
+    let mut depth = vec![0.0f64; n];
+    for i in 0..n {
+        depth[i] = (filled[i] - z[i]).max(0.0);
+    }
+
+    // Group connected depressed sites (`depth > 0.05 m`) via BFS over Voronoi adjacency
+    let mut comp_id = vec![u32::MAX; n];
+    let mut hollows = Vec::new();
+    let mut queue = std::collections::VecDeque::new();
+    for start in 0..n {
+        if comp_id[start] != u32::MAX || depth[start] <= 0.05 {
+            continue;
+        }
+        let cid = hollows.len() as u32;
+        comp_id[start] = cid;
+        queue.push_back(start);
+        let mut cells = 0usize;
+        let mut area_m2 = 0.0f64;
+        let mut max_d = 0.0f64;
+        let mut spill_z = f64::INFINITY;
+        let mut min_z = f64::INFINITY;
+        let mut sum_x = 0.0f64;
+        let mut sum_y = 0.0f64;
+        while let Some(u) = queue.pop_front() {
+            cells += 1;
+            let pa = mesh.poly_area_m2(u);
+            area_m2 += pa;
+            if depth[u] > max_d {
+                max_d = depth[u];
+            }
+            if filled[u] < spill_z {
+                spill_z = filled[u];
+            }
+            if z[u] < min_z {
+                min_z = z[u];
+            }
+            let (px, py) = mesh.global_pos(u);
+            sum_x += px;
+            sum_y += py;
+            mesh.for_each_neighbor(u, |v, _dist_m| {
+                if comp_id[v] == u32::MAX && depth[v] > 0.05 {
+                    comp_id[v] = cid;
+                    queue.push_back(v);
+                }
+            });
+        }
+        hollows.push(HollowInfo {
+            id: cid,
+            cells,
+            area_km2: area_m2 * 1.0e-6,
+            max_depth_m: max_d,
+            spill_z_m: spill_z,
+            min_z_m: min_z,
+            cx_204: sum_x / cells.max(1) as f64,
+            cy_204: sum_y / cells.max(1) as f64,
+            touches_river_50: false,
+            touches_river_200: false,
+        });
+    }
+    (filled, comp_id, depth, hollows)
+}
+
+#[inline]
+fn sample_bilinear_f32(grid: &[f32], w: usize, h: usize, fx: f64, fy: f64) -> f64 {
+    let x = fx.clamp(0.0, (w - 1) as f64);
+    let y = fy.clamp(0.0, (h - 1) as f64);
+    let x0 = x.floor() as usize;
+    let y0 = y.floor() as usize;
+    let x1 = (x0 + 1).min(w - 1);
+    let y1 = (y0 + 1).min(h - 1);
+    let tx = x - x0 as f64;
+    let ty = y - y0 as f64;
+    let z00 = f64::from(grid[y0 * w + x0]);
+    let z10 = f64::from(grid[y0 * w + x1]);
+    let z01 = f64::from(grid[y1 * w + x0]);
+    let z11 = f64::from(grid[y1 * w + x1]);
+    let a = z00 + tx * (z10 - z00);
+    let b = z01 + tx * (z11 - z01);
+    a + ty * (b - a)
+}
+
+/// Measures Spec v4 W8 on `ground_102` (covering local `[x0..x0+w) x [y0..y0+h)`) against river edges with `area_m2 >= min_area_m2`.
+/// Excludes a `rim_m` (600 m) border inside the region box so the 600 m search disk stays completely in-box.
+#[allow(clippy::too_many_arguments)]
+fn measure_w8_on_102(
+    edges: &[RiverEdge204],
+    min_area_m2: f64,
+    ground_102: &[f32],
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+    cell_m: f64,
+    mesh204: &CompactVoronoi,
+    site_in_hollow: &[bool],
+) -> W8Stats {
+    let radius_m = 600.0;
+    let rim_l = libm::ceil(radius_m / cell_m) as isize;
+    let rad_l = rim_l;
+    let mut disk_offsets: Vec<(isize, isize, f64, f64)> = Vec::new();
+    for dy in -rad_l..=rad_l {
+        for dx in -rad_l..=rad_l {
+            let mx = dx as f64 * cell_m;
+            let my = dy as f64 * cell_m;
+            if libm::hypot(mx, my) <= radius_m {
+                disk_offsets.push((dx, dy, mx, my));
+            }
+        }
+    }
+
+    let mut total_len_m = 0.0f64;
+    let mut over_20_m = 0.0f64;
+    let mut over_5_m = 0.0f64;
+    let mut under_over_5_m = 0.0f64;
+    let mut over_20_hol_m = 0.0f64;
+    let mut under_over_5_hol_m = 0.0f64;
+    let mut w8_vals: Vec<f64> = Vec::new();
+    let mut under_vals: Vec<f64> = Vec::new();
+
+    for e in edges {
+        if e.area_m2 < min_area_m2 {
+            continue;
+        }
+        // Convert edge endpoints from 204 m cell coordinates to local 102 m coordinates relative to (x0, y0)
+        let lx0 = e.x0 * LOCAL_PER_204 as f64 - 0.5 - x0 as f64;
+        let ly0 = e.y0 * LOCAL_PER_204 as f64 - 0.5 - y0 as f64;
+        let lx1 = e.x1 * LOCAL_PER_204 as f64 - 0.5 - x0 as f64;
+        let ly1 = e.y1 * LOCAL_PER_204 as f64 - 0.5 - y0 as f64;
+        let dlx = lx1 - lx0;
+        let dly = ly1 - ly0;
+        let len_m = libm::hypot(dlx, dly) * cell_m;
+        if len_m < 1.0 {
+            continue;
+        }
+        let tx = (dlx * cell_m) / len_m;
+        let ty = (dly * cell_m) / len_m;
+        let s_along = (e.z1 - e.z0) / len_m; // m per m along edge (negative for falling river)
+        let steps = (libm::ceil(len_m / 100.0) as usize).max(1);
+        let step_len_m = len_m / steps as f64;
+
+        for k in 0..steps {
+            let t = (k as f64 + 0.5) / steps as f64;
+            let px = lx0 + t * dlx;
+            let py = ly0 + t * dly;
+            let ix = libm::round(px) as isize;
+            let iy = libm::round(py) as isize;
+            if ix < rim_l || iy < rim_l || ix >= w as isize - rim_l || iy >= h as isize - rim_l {
+                continue;
+            }
+            let z_riv = e.z0 + t * (e.z1 - e.z0);
+            let z_under = sample_bilinear_f32(ground_102, w, h, px, py);
+            let under_exc = z_riv - z_under;
+
+            let mut max_exc = f64::NEG_INFINITY;
+            for &(dx, dy, mx, my) in &disk_offsets {
+                let gx = (ix + dx) as usize;
+                let gy = (iy + dy) as usize;
+                let along_m = mx * tx + my * ty;
+                let z_riv_proj = z_riv + s_along * along_m;
+                let exc = z_riv_proj - f64::from(ground_102[gy * w + gx]);
+                if exc > max_exc {
+                    max_exc = exc;
+                }
+            }
+
+            // Check whether this river sample lies inside a 204 m hollow
+            let qx204 = e.x0 + t * (e.x1 - e.x0);
+            let qy204 = e.y0 + t * (e.y1 - e.y0);
+            let mx204 = (libm::floor(qx204) as isize - mesh204.i0 as isize).clamp(0, mesh204.w as isize - 1) as usize;
+            let my204 = (libm::floor(qy204) as isize - mesh204.j0 as isize).clamp(0, mesh204.h as isize - 1) as usize;
+            let in_hol = site_in_hollow[my204 * mesh204.w + mx204];
+
+            total_len_m += step_len_m;
+            w8_vals.push(max_exc);
+            under_vals.push(under_exc);
+            if max_exc > 20.0 {
+                over_20_m += step_len_m;
+                if in_hol {
+                    over_20_hol_m += step_len_m;
+                }
+            }
+            if max_exc > 5.0 {
+                over_5_m += step_len_m;
+            }
+            if under_exc > 5.0 {
+                under_over_5_m += step_len_m;
+                if in_hol {
+                    under_over_5_hol_m += step_len_m;
+                }
+            }
+        }
+    }
+
+    w8_vals.sort_by(f64::total_cmp);
+    under_vals.sort_by(f64::total_cmp);
+    let denom = total_len_m.max(1.0);
+    let p99 = |v: &[f64]| if v.is_empty() { 0.0 } else { v[(v.len() - 1) * 99 / 100] };
+    let vmax = |v: &[f64]| v.last().copied().unwrap_or(0.0);
+    W8Stats {
+        total_len_km: total_len_m * 1.0e-3,
+        over_20m_pct: 100.0 * over_20_m / denom,
+        over_5m_pct: 100.0 * over_5_m / denom,
+        w8_p99_m: p99(&w8_vals),
+        w8_max_m: vmax(&w8_vals),
+        under_over_5m_pct: 100.0 * under_over_5_m / denom,
+        under_p99_m: p99(&under_vals),
+        under_max_m: vmax(&under_vals),
+        over_20m_in_hollow_pct: if over_20_m > 0.0 { 100.0 * over_20_hol_m / over_20_m } else { 0.0 },
+        under_over_5m_in_hollow_pct: if under_over_5_m > 0.0 { 100.0 * under_over_5_hol_m / under_over_5_m } else { 0.0 },
+    }
 }
 
 /// Complete 814 m coarse mesh solve that can be shared across multiple overlapping 204 m boxes (spec v3 2.11).
@@ -580,6 +844,7 @@ pub fn solve_coarse_814(
             x1: vx * FINE204_PER_814 as f64,
             y1: vy * FINE204_PER_814 as f64,
             z1: bed[rv],
+            area_m2: geo_area[u],
         });
     }
 
@@ -732,6 +997,237 @@ pub fn run_fine_204_from_coarse(
         }
     });
 
+    // L13: compare each 814 m river against the true 204 m ground (`z204_start = base204 + dz_broad`)
+    // BEFORE any ground is raised beside rivers!
+    let z204_start = z204.clone();
+    let z204_start_f32: Vec<f32> = z204_start.iter().map(|&v| v as f32).collect();
+    let r204 = params.mls_r_204_to_102;
+    let delta204_start: Vec<f32> = z204_start.iter().zip(&base204).map(|(&z, &b)| (z - f64::from(b)) as f32).collect();
+    let mut surf_102_start = vec![0.0f32; w * h];
+    par_fill_f32(&mut surf_102_start, w, threads, &|p| {
+        let lx = x0 + p % w;
+        let ly = y0 + p / w;
+        let qx = (lx as f64 + 0.5) / LOCAL_PER_204 as f64;
+        let qy = (ly as f64 + 0.5) / LOCAL_PER_204 as f64;
+        f64::from(ref_base[p]) + mesh204.eval_mls(&delta204_start, qx, qy, r204)
+    });
+
+    // Build `z204_with_cuts` by lowering (NEVER lifting!) sites along 814 m >=50 km^2 river cores down to `zb`,
+    // so narrow 814 m valley rims blurred by R=4.0 MLS re-open, while genuine hollows where z204_start < zb stay intact.
+    let core_c = 0.90; // ~184 m half-width: watertight chain on full-jitter 204 m Voronoi mesh
+    let mut z204_with_cuts = z204_start.clone();
+    {
+        let pad_core = libm::ceil(core_c + 1.5) as isize;
+        for e in &coarse.rivers_50km2 {
+            let min_x = libm::floor(e.x0.min(e.x1)) as isize - pad_core - i0_204 as isize;
+            let max_x = libm::ceil(e.x0.max(e.x1)) as isize + pad_core - i0_204 as isize;
+            let min_y = libm::floor(e.y0.min(e.y1)) as isize - pad_core - j0_204 as isize;
+            let max_y = libm::ceil(e.y0.max(e.y1)) as isize + pad_core - j0_204 as isize;
+            if max_x < 0 || max_y < 0 || min_x >= w_204 as isize || min_y >= h_204 as isize {
+                continue;
+            }
+            let x_lo = min_x.max(0) as usize;
+            let x_hi = max_x.min(w_204 as isize - 1) as usize;
+            let y_lo = min_y.max(0) as usize;
+            let y_hi = max_y.min(h_204 as isize - 1) as usize;
+            let ex = e.x1 - e.x0;
+            let ey = e.y1 - e.y0;
+            let len2 = ex * ex + ey * ey;
+            if len2 < 1.0e-12 {
+                continue;
+            }
+            for y in y_lo..=y_hi {
+                let gy = (j0_204 + y) as i64;
+                for x in x_lo..=x_hi {
+                    let gx = (i0_204 + x) as i64;
+                    let (fx, fy) = site_frac(region.seed, region.face, LEVEL_TAG_204, gx, gy);
+                    let px = gx as f64 + fx;
+                    let py = gy as f64 + fy;
+                    let t_seg = (((px - e.x0) * ex + (py - e.y0) * ey) / len2).clamp(0.0, 1.0);
+                    let cx = e.x0 + t_seg * ex;
+                    let cy = e.y0 + t_seg * ey;
+                    if libm::hypot(px - cx, py - cy) <= core_c {
+                        let idx = y * w_204 + x;
+                        let zb_seg = e.z0 + t_seg * (e.z1 - e.z0);
+                        if zb_seg < z204_with_cuts[idx] {
+                            z204_with_cuts[idx] = zb_seg;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let (_filled_cut, hollow_id_cut, depth_cut, mut hollows_cut) = detect_hollows_204(&mesh204, &z204_with_cuts);
+    // A site is inside a true 204 m hollow if priority flood on `z204_with_cuts` still fills it (> 0.5 m)
+    let site_in_hollow: Vec<bool> = depth_cut.iter().map(|&d| d > 0.5).collect();
+    for e in &coarse.rivers_50km2 {
+        let steps = (libm::ceil(libm::hypot(e.x1 - e.x0, e.y1 - e.y0) * 2.0) as usize).max(1);
+        for k in 0..=steps {
+            let t = k as f64 / steps as f64;
+            let qx = e.x0 + t * (e.x1 - e.x0);
+            let qy = e.y0 + t * (e.y1 - e.y0);
+            let ix = libm::floor(qx) as isize - i0_204 as isize;
+            let iy = libm::floor(qy) as isize - j0_204 as isize;
+            if ix >= 0 && iy >= 0 && ix < w_204 as isize && iy < h_204 as isize {
+                let hid = hollow_id_cut[iy as usize * w_204 + ix as usize];
+                if hid != u32::MAX {
+                    hollows_cut[hid as usize].touches_river_50 = true;
+                    if e.area_m2 >= params.metric_river_min_m2 {
+                        hollows_cut[hid as usize].touches_river_200 = true;
+                    }
+                }
+            }
+        }
+    }
+    // Report large hollows inside the region box (area >= 0.5 km^2 and max_depth >= 5.0 m, Spec v4 L10/L15)
+    let rx0_204 = (x0 / LOCAL_PER_204) as f64;
+    let ry0_204 = (y0 / LOCAL_PER_204) as f64;
+    let rx1_204 = ((x0 + w) / LOCAL_PER_204) as f64;
+    let ry1_204 = ((y0 + h) / LOCAL_PER_204) as f64;
+    let mut large_hollows: Vec<HollowInfo> = hollows_cut
+        .iter()
+        .copied()
+        .filter(|hl| {
+            hl.area_km2 >= 0.5
+                && hl.max_depth_m >= 5.0
+                && hl.cx_204 >= rx0_204
+                && hl.cx_204 < rx1_204
+                && hl.cy_204 >= ry0_204
+                && hl.cy_204 < ry1_204
+        })
+        .collect();
+    large_hollows.sort_by(|a, b| b.area_km2.total_cmp(&a.area_km2));
+
+    let w8_pre_200 = measure_w8_on_102(
+        &coarse.rivers_50km2,
+        params.metric_river_min_m2,
+        &surf_102_start,
+        x0,
+        y0,
+        w,
+        h,
+        cell_m,
+        &mesh204,
+        &site_in_hollow,
+    );
+    let large_area_sum: f64 = large_hollows.iter().map(|h| h.area_km2).sum();
+    let large_max_d: f64 = large_hollows.iter().map(|h| h.max_depth_m).fold(0.0, f64::max);
+    let large_riv50 = large_hollows.iter().filter(|h| h.touches_river_50).count();
+    let large_riv200 = large_hollows.iter().filter(|h| h.touches_river_200).count();
+    println!(
+        "  [W8 PRE-RAISE {}] >=200km2 ({:.0}km): >20m={:.2}% (in_hol={:.0}% of >20m, p99={:.1}m, max={:.1}m) | under>5m={:.2}% (in_hol={:.0}%, max={:.1}m)",
+        region.name,
+        w8_pre_200.total_len_km,
+        w8_pre_200.over_20m_pct,
+        w8_pre_200.over_20m_in_hollow_pct,
+        w8_pre_200.w8_p99_m,
+        w8_pre_200.w8_max_m,
+        w8_pre_200.under_over_5m_pct,
+        w8_pre_200.under_over_5m_in_hollow_pct,
+        w8_pre_200.under_max_m,
+    );
+    println!(
+        "  [HOLLOWS 204m {}] large (>=0.5km2 & >=5m): {} hollows, area={:.1}km2, max_depth={:.1}m (on >=50km2 riv: {}, on >=200km2 riv: {})",
+        region.name,
+        large_hollows.len(),
+        large_area_sum,
+        large_max_d,
+        large_riv50,
+        large_riv200,
+    );
+    for hl in large_hollows.iter().take(5) {
+        println!(
+            "    hollow #{:<4} area={:6.2}km2 depth={:5.1}m spill={:6.1}m min={:6.1}m riv50={} riv200={}",
+            hl.id, hl.area_km2, hl.max_depth_m, hl.spill_z_m, hl.min_z_m, hl.touches_river_50, hl.touches_river_200
+        );
+    }
+
+    // L13: build active river edges outside true hollows, compared against `z204_start` (never above ground!)
+    let mut active_rivers: Vec<RiverEdge204> = Vec::with_capacity(coarse.rivers_50km2.len() * 2);
+    let mut skipped_hollow_len_200_m = 0.0f64;
+    let mut total_len_200_m = 0.0f64;
+
+    if params.switches.l13_hollows {
+        for e in &coarse.rivers_50km2 {
+            let len_c = libm::hypot(e.x1 - e.x0, e.y1 - e.y0);
+            let subs = (libm::ceil(len_c) as usize).max(1);
+            let sub_len_m = len_c * dx_204 / subs as f64;
+            for k in 0..subs {
+                let t0 = k as f64 / subs as f64;
+                let t1 = (k + 1) as f64 / subs as f64;
+                let tm = 0.5 * (t0 + t1);
+                let ax = e.x0 + t0 * (e.x1 - e.x0);
+                let ay = e.y0 + t0 * (e.y1 - e.y0);
+                let bx = e.x0 + t1 * (e.x1 - e.x0);
+                let by = e.y0 + t1 * (e.y1 - e.y0);
+                let mx = e.x0 + tm * (e.x1 - e.x0);
+                let my = e.y0 + tm * (e.y1 - e.y0);
+                let za_raw = e.z0 + t0 * (e.z1 - e.z0);
+                let zb_raw = e.z0 + t1 * (e.z1 - e.z0);
+                let zm_raw = 0.5 * (za_raw + zb_raw);
+
+                let ix = libm::floor(mx) as isize - i0_204 as isize;
+                let iy = libm::floor(my) as isize - j0_204 as isize;
+                if ix < 0 || iy < 0 || ix >= w_204 as isize || iy >= h_204 as isize {
+                    continue;
+                }
+                let in_reg_box = mx >= rx0_204 && mx < rx1_204 && my >= ry0_204 && my < ry1_204;
+                if in_reg_box && e.area_m2 >= params.metric_river_min_m2 {
+                    total_len_200_m += sub_len_m;
+                }
+                let mid_idx = iy as usize * w_204 + ix as usize;
+                let gm = mesh204.eval_mls(&z204_start_f32, mx, my, r204);
+                // Inside a true hollow OR where the 814 m bed sits > 5 m above the real 204 m ground: do not fix!
+                if site_in_hollow[mid_idx] || zm_raw > gm + 5.0 {
+                    if in_reg_box && e.area_m2 >= params.metric_river_min_m2 {
+                        skipped_hollow_len_200_m += sub_len_m;
+                    }
+                    continue;
+                }
+                let ga = mesh204.eval_mls(&z204_start_f32, ax, ay, r204);
+                let gb = mesh204.eval_mls(&z204_start_f32, bx, by, r204);
+                let za = za_raw.min(ga);
+                let zb = zb_raw.min(gb).min(za);
+                active_rivers.push(RiverEdge204 {
+                    x0: ax,
+                    y0: ay,
+                    z0: za,
+                    x1: bx,
+                    y1: by,
+                    z1: zb,
+                    area_m2: e.area_m2,
+                });
+            }
+        }
+        let w8_l13_pre = measure_w8_on_102(
+            &active_rivers,
+            params.metric_river_min_m2,
+            &surf_102_start,
+            x0,
+            y0,
+            w,
+            h,
+            cell_m,
+            &mesh204,
+            &site_in_hollow,
+        );
+        println!(
+            "  [L13 ACTIVE {}] >=200km2: skipped_in_hollows={:.1}km ({:.1}% of {:.0}km) | W8 pre-204m >20m={:.2}% (p99={:.1}m, max={:.1}m) | under>5m={:.2}% (max={:.1}m)",
+            region.name,
+            skipped_hollow_len_200_m * 1.0e-3,
+            100.0 * skipped_hollow_len_200_m / total_len_200_m.max(1.0),
+            total_len_200_m * 1.0e-3,
+            w8_l13_pre.over_20m_pct,
+            w8_l13_pre.w8_p99_m,
+            w8_l13_pre.w8_max_m,
+            w8_l13_pre.under_over_5m_pct,
+            w8_l13_pre.under_max_m,
+        );
+    } else {
+        active_rivers.extend_from_slice(&coarse.rivers_50km2);
+    }
+
     // Apply E4 fixed >=50 km^2 river beds and smooth near-river floor fade (full <= 306 m, fade -> 816 m)
     let mut fixed_bed: Vec<Option<f64>> = vec![None; n204];
     let mut floor_z: Vec<Option<f64>> = vec![None; n204];
@@ -740,12 +1236,11 @@ pub fn run_fine_204_from_coarse(
     if params.switches.fixed_rivers {
         let full_c = params.river_floor_full_m / dx_204;
         let fade_c = params.river_floor_fade_m / dx_204;
-        let core_c = 0.90; // ~184 m half-width: watertight chain on full-jitter 204 m Voronoi mesh
         let pad_c = libm::ceil(fade_c + 1.5) as isize;
         let mut best_d = vec![f64::INFINITY; n204];
         let mut best_bed = vec![f64::INFINITY; n204];
 
-        for e in &coarse.rivers_50km2 {
+        for e in &active_rivers {
             let min_x = libm::floor(e.x0.min(e.x1)) as isize - pad_c - i0_204 as isize;
             let max_x = libm::ceil(e.x0.max(e.x1)) as isize + pad_c - i0_204 as isize;
             let min_y = libm::floor(e.y0.min(e.y1)) as isize - pad_c - j0_204 as isize;
@@ -788,20 +1283,38 @@ pub fn run_fine_204_from_coarse(
 
         for idx in 0..n204 {
             let d = best_d[idx];
-            if d.is_finite() {
-                let zb = best_bed[idx];
+            if !d.is_finite() {
+                continue;
+            }
+            let zb = best_bed[idx];
+            if params.switches.l13_hollows {
+                // L13: never fix a bed inside a true hollow and never lift existing ground into a dyke
+                if site_in_hollow[idx] {
+                    continue;
+                }
+                let zb_safe = zb.min(z204_start[idx]);
                 if d <= core_c {
-                    fixed_bed[idx] = Some(zb);
-                    floor_z[idx] = Some(zb);
+                    fixed_bed[idx] = Some(zb_safe);
+                    floor_z[idx] = Some(zb_safe);
                     floor_w[idx] = 1.0;
-                    z204[idx] = zb;
+                    z204[idx] = zb_safe;
                 } else {
                     let w_fade = 1.0 - smoothstep(full_c, fade_c, d);
-                    floor_z[idx] = Some(zb);
+                    // Only protect from future 204 m incision below zb_safe; never pre-raise lower ground
+                    floor_z[idx] = Some(zb_safe);
                     floor_w[idx] = w_fade;
-                    if z204[idx] < zb {
-                        z204[idx] = z204[idx] + w_fade * (zb - z204[idx]);
-                    }
+                }
+            } else if d <= core_c {
+                fixed_bed[idx] = Some(zb);
+                floor_z[idx] = Some(zb);
+                floor_w[idx] = 1.0;
+                z204[idx] = zb;
+            } else {
+                let w_fade = 1.0 - smoothstep(full_c, fade_c, d);
+                floor_z[idx] = Some(zb);
+                floor_w[idx] = w_fade;
+                if z204[idx] < zb {
+                    z204[idx] = z204[idx] + w_fade * (zb - z204[idx]);
                 }
             }
         }
@@ -835,7 +1348,6 @@ pub fn run_fine_204_from_coarse(
 
     // Stage 5 & 8 (Approach C: NO K7! Read 204 m delta directly onto 102 m with Wendland C2 MLS R = 2.4, E7)
     let mut surf_102 = vec![0.0f32; w * h];
-    let r204 = params.mls_r_204_to_102;
     par_fill_f32(&mut surf_102, w, threads, &|p| {
         let lx = x0 + p % w;
         let ly = y0 + p / w;
@@ -844,6 +1356,28 @@ pub fn run_fine_204_from_coarse(
         let dz = mesh204.eval_mls(&delta204, qx, qy, r204);
         f64::from(ref_base[p]) + dz
     });
+    let w8_post_200 = measure_w8_on_102(
+        &active_rivers,
+        params.metric_river_min_m2,
+        &surf_102,
+        x0,
+        y0,
+        w,
+        h,
+        cell_m,
+        &mesh204,
+        &site_in_hollow,
+    );
+    println!(
+        "  [W8 POST-204M {}] active >=200km2 ({:.0}km): >20m={:.2}% (p99={:.1}m, max={:.1}m) | under>5m={:.2}% (max={:.1}m)",
+        region.name,
+        w8_post_200.total_len_km,
+        w8_post_200.over_20m_pct,
+        w8_post_200.w8_p99_m,
+        w8_post_200.w8_max_m,
+        w8_post_200.under_over_5m_pct,
+        w8_post_200.under_max_m,
+    );
     let t5_s = t5.elapsed().as_secs_f64();
 
     stages.push(StageSurface {
@@ -1122,11 +1656,12 @@ pub fn run_border_test(
     all_stats.push(sa);
     visuals.push(va);
 
-    // 2. Mesh Approach C (independent 814 m windows + fixed >=50 km^2 beds)
+    // 2. Mesh Approach C (independent 814 m windows + fixed >=50 km^2 beds + L13 hollow check)
     let mut mp = *params;
     mp.switches.fine_base = true;
     mp.switches.mesh_erosion = true;
     mp.switches.fixed_rivers = true;
+    mp.switches.l13_hollows = true;
     println!("  [G2 2/3] Mesh Approach C independent 814m windows...");
     let ma_ind = run_mesh_approach_c(def, inputs, box_a, &mp, cache_dir)?;
     let mb_ind = run_mesh_approach_c(def, inputs, box_b, &mp, cache_dir)?;
