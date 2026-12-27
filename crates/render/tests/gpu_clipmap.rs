@@ -3,7 +3,7 @@
 
 use planet_core::cube::TangentWarp;
 use planet_core::{PlanetFixed, TileId, Vec3};
-use planet_frame::clipmap::{BlockMap, ClipmapParams, ClipmapPlan, ClipmapPlanner};
+use planet_frame::clipmap::{BlockMap, ClipmapParams, ClipmapPlan, ClipmapPlanner, TexelRect};
 use planet_frame::pool::compact_format_pool_with;
 use planet_frame::{residency_set, LodParams, SelectionCache};
 use planet_generators::compact::{compact_tile_field, CompactTile};
@@ -139,7 +139,7 @@ fn sample_texels_read_the_tile_height_minus_the_drop_and_the_mips_are_dilated_ma
     }
 }
 
-// spec: REND-047
+// spec: REND-047, TEST-259
 #[test]
 fn a_gather_over_the_covers_writes_the_bytes_of_one_over_whole_blocks() {
     let w = world();
@@ -158,6 +158,18 @@ fn a_gather_over_the_covers_writes_the_bytes_of_one_over_whole_blocks() {
         gpu
     };
     let (cut, whole) = (gathered(&plan), gathered(&whole_plan));
+    // The gather itself runs over the covers: the plan's own count, well under the one of whole blocks.
+    let groups = |plan: &ClipmapPlan| -> u64 {
+        let of = |r: TexelRect| if r.is_empty() { 0 } else { (r.width() as u64).div_ceil(8) * (r.height() as u64).div_ceil(8) };
+        plan.levels.iter().flat_map(|l| l.blocks.iter().flat_map(|b| l.dirty.iter().map(|d| of(b.cover.intersect(d))))).sum()
+    };
+    assert_eq!((cut.gathered_workgroups(), whole.gathered_workgroups()), (groups(&plan), groups(&whole_plan)));
+    assert!(
+        2 * cut.gathered_workgroups() < whole.gathered_workgroups(),
+        "{} of {}",
+        cut.gathered_workgroups(),
+        whole.gathered_workgroups()
+    );
     for level in 0..LEVELS {
         for mip in [0u32, 8] {
             let (a, b) = (cut.read_level(&w.ctx, level, mip), whole.read_level(&w.ctx, level, mip));

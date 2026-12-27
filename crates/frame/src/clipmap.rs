@@ -152,6 +152,11 @@ impl BlockMap {
         (-m..=1.0 + m).contains(&u) && (-m..=1.0 + m).contains(&v)
     }
 
+    /// The texels the gather runs over for this block and one dirty rectangle.
+    pub fn work_in(&self, dirty: &TexelRect) -> TexelRect {
+        self.cover.intersect(dirty)
+    }
+
     /// The box of the texels whose `(u, v)` can lie in the tile: the tile's square with the margin of [`BlockMap::covers`], seen through the inverse of
     /// the affine map. The gather evaluates the map and the margin in f32: the square is wider by the rounding of that.
     fn cover_box(&self) -> TexelRect {

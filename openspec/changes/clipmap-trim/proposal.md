@@ -10,7 +10,7 @@ Counted with the planner over the baked alpine region (seed 14, a lab run that i
 
 ## What Changes
 - The plan carries per block the box of the texels its tile can cover (REND-046), computed with the plan on its worker.
-- The gather runs over that box (REND-047). The bytes it writes are the same.
+- The gather runs over that box (REND-047). The bytes it writes are the same. The number of dispatches, the clears and the mips do not change.
 - TEST-259: a limit on the workgroups of a full rebuild.
 
 ## Impact

@@ -308,12 +308,20 @@ fn workgroups(plan: &ClipmapPlan) -> (u64, u64) {
     for l in &plan.levels {
         for b in l.blocks.iter() {
             for d in &l.dirty {
-                cut += groups(b.cover.intersect(d));
+                cut += groups(b.work_in(d));
                 whole += groups(b.rect.intersect(d));
             }
         }
     }
     (cut, whole)
+}
+
+/// The gather's own test of a texel, in f32 as the shader makes it (`coords`, `covered` and the margin of `job_bytes` in `crates/render/src/shadow.rs`).
+fn covers_f32(b: &BlockMap, i: i64, j: i64) -> bool {
+    let (x, y) = ((i - b.rect.x0) as f32, (j - b.rect.y0) as f32);
+    let (u, v) = (b.u[0] + b.u[1] * x + b.u[2] * y, b.v[0] + b.v[1] * x + b.v[2] * y);
+    let m = 0.25 * (b.u[1].abs() + b.u[2].abs()).max(b.v[1].abs() + b.v[2].abs());
+    !(u < -m || u > 1.0 + m || v < -m || v > 1.0 + m)
 }
 
 // spec: REND-046
@@ -330,7 +338,7 @@ fn a_blocks_cover_holds_every_texel_its_tile_covers() {
                 assert_eq!(b.cover.intersect(&b.rect), b.cover, "{b:?}: the cover leaves the block");
                 for j in b.rect.y0..b.rect.y1 {
                     for i in b.rect.x0..b.rect.x1 {
-                        if b.covers(i, j) {
+                        if b.covers(i, j) || covers_f32(b, i, j) {
                             covered += 1;
                             assert!(b.cover.contains(i, j), "level texel {}: {b:?} covers ({i}, {j}) outside its box", l.texel_m);
                         }
@@ -348,7 +356,13 @@ fn a_blocks_cover_holds_every_texel_its_tile_covers() {
 #[test]
 fn the_work_of_a_full_rebuild_is_that_of_the_ground_it_writes() {
     // The viewer's clipmap over the viewer's tiles, 100 m above the ground.
-    let lod = LodParams { cells: 32, viewport_h_px: 1440.0, tau_px: 6.0, max_level: 16, ..LodParams::earth_1080p() };
+    let lod = LodParams {
+        cells: 32,
+        viewport_h_px: 1440.0,
+        tau_px: 6.0,
+        max_level: planet_frame::production_finest_level(32),
+        ..LodParams::earth_1080p()
+    };
     let dir = Vec3::new(0.3, 0.5, 0.8).normalized();
     let camera = PlanetFixed(dir * (R + 100.0));
     let resident: Vec<TileId> =

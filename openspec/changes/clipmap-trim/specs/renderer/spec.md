@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: REND-046 The frame's height clipmap plan
-`planet_frame::clipmap` SHALL decide, GPU-free, the height clipmap of a frame: the four parts of the Detail table.
+`planet_frame::clipmap` SHALL decide, GPU-free, the height clipmap of a frame: the five parts of the Detail table.
 
 Verify: A
 Status: active
