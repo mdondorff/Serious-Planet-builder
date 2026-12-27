@@ -261,6 +261,8 @@ An exact node of the cover (STRM-016) above the render floor SHALL carry the mor
 Verify: A
 Status: active
 Source: owner 2026-12-22 (flight finding in `docs/parking.md`), STRM-016, LOD-004, LOD-008, LOD-011
+Detail:
+- the residency set's bounds (STRM-016) hold the start of each level beside the tiles' volumes.
 
 #### Scenario: Cover against plan
 - **WHEN** every tile of R is resident and a frame with no base plan is drawn in eight directions, over the reference field and over steep ground
