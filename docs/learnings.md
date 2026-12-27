@@ -176,3 +176,7 @@ Scope: shader tooling (S4, ADR 0142)
 ## 2026-12-12 A waiter's stop pattern matched "ok" in another lane's line
 Scope: process (lane waiters on shared outboxes and logs)
 - A bare "ok" stopped a waiter early on another lane's line. Match a whole line with the lane and the event (for example `^## .* explorer: prepush done`).
+
+## 2026-12-26 A pixel tolerance taken from the start size is wrong after a resize
+Scope: viewer (VIEW-006, VIEW-070)
+- A window maximised from 1280x720 kept 3 px at 1440 high: four times the tiles, R over the resident cap, and tiles dropped on every turn. A value derived from the window's size is derived again on a resize. Look for the window's history before a streaming fault is chased in the streamer.

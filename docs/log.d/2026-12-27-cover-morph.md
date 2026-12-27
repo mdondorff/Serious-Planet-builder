@@ -1,0 +1,1 @@
+- 2026-12-27 **cover-morph** (#2153; LOD-017, TEST-256: ground drawn from the cover (turning, flying) morphs as at rest; work-count benchmark. Open: the owner's look in flight).

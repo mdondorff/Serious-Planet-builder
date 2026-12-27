@@ -133,7 +133,9 @@ The window surface SHALL show the terrain renderer's colour target scaled to fit
 
 Verify: A, C
 Status: active
-Source: ADR 0015, ADR 0042 point 4, owner 2026-10-30 (the 3D target kept its size after a window resize)
+Source: ADR 0015, ADR 0042 point 4, owner 2026-10-30 (the 3D target kept its size after a window resize), owner 2026-12-26 (tiles reloaded after a small turn in a maximised window), VIEW-070
+Detail:
+- The plan's pixel tolerance SHALL keep the start's ratio to the viewport height (`viewport_h_px / tau_px`), so a window that grew asks for the tiles of a window opened at that size.
 
 #### Scenario: Fit
 - **WHEN** a 4x2 frame is blitted into a square target
@@ -146,6 +148,10 @@ Source: ADR 0015, ADR 0042 point 4, owner 2026-10-30 (the 3D target kept its siz
 #### Scenario: Settle
 - **WHEN** a window size is reported and 10 ms later, and again after 150 ms
 - **THEN** the target follows the second only, a size equal to the current one asks for nothing, the projection's aspect is the target's width over its height, and a minimised window (size 0) keeps the target
+
+#### Scenario: A grown window
+- **WHEN** a window opened 720 high with a tolerance of 3 px (`--tau 6`, given at 1440) grows to 1440 high
+- **THEN** the plan's parameters are those of a window opened 1440 high (6 px), at every height the ratio is the start's and the parameters are valid, and nothing else in them changes
 
 ### Requirement: VIEW-007 Lit path in the window
 The viewer window SHALL start on the lit path with the atmosphere and draw the body's look (`--look`, else the file beside `--world`, else the Earth defaults): the lit plan of each frame SHALL be a pure function of the look, the world's radius, the frame clock's dt (capped at 0.25 s) and a reset flag (`viewer_lit_plan`), carrying the look's sun direction, tone curve, scene units, histogram and albedo, the adaptive exposure (range and speeds of the look, the pre-exposure of the body: 12 stops moved by the stops its sun differs from the Earth's) and the atmosphere of a body of the world's radius; a look whose atmosphere does not fit the body SHALL leave the lit path without the atmosphere and the run SHALL say why. The exposure SHALL snap to its target on the first lit frame, on the return to the lit path and on a restart of the flight, and adapt otherwise. L SHALL switch to the debug path, which draws the plan as the pipelined loop decided it, and back; the free camera and the scripted flight SHALL work on both. `enable_lit` is not part of `warm_up`: the window SHALL enable the lit path and the atmosphere and draw the first lit frame once per ring set before frame 0, whichever path it opens on, so that no lit frame creates a long-lived GPU object or uses a part of the renderer for the first time. The title SHALL show the exposure of the last sampled lit frame as `EV <ev100> (adapted)` within 0.05 stop of the target and `EV <ev100> (adapting to <target>)` otherwise. The debug-path defaults of `test-render` and the tests SHALL NOT change.
