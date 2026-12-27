@@ -7,7 +7,7 @@
 //! receivers from the depth buffer and applies the result in a later change. Nothing here draws.
 
 use crate::resolve::GenerationMap;
-use crate::shadow::{ClipmapGpu, CoarseCubeGpu};
+use crate::shadow::{ClipmapGpu, CoarseCubeGpu, TOP_FRAMES, TOP_STRIDE_BYTES};
 use crate::GpuContext;
 
 /// The most levels the pass reads.
@@ -58,8 +58,8 @@ const START_MIP: i32 = 2;
 const MAX_CUBE_STEPS: i32 = 256;
 const QUARTER_TURN_ANGLE: f32 = 0.7853982;
 
-const TOP_FRAMES: u32 = 3u;
-const TOP_STRIDE: u32 = 64u;
+const TOP_FRAMES: u32 = {TOP_FRAMES}u;
+const TOP_STRIDE: u32 = {TOP_STRIDE}u;
 
 // The highest ground in the clipmap, one value a workgroup.
 var<workgroup> clipmap_top: f32;
@@ -420,7 +420,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
 
 /// The shader (a function so the shader scan and the validation test can reach it).
 pub fn march_shader() -> String {
-    MARCH_SHADER.to_string()
+    MARCH_SHADER.replace("{TOP_FRAMES}", &TOP_FRAMES.to_string()).replace("{TOP_STRIDE}", &(TOP_STRIDE_BYTES / 4).to_string())
 }
 
 /// The inputs of one march.

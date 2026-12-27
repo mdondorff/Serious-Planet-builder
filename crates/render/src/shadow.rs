@@ -281,9 +281,9 @@ pub fn parent_rect(r: &TexelRect, child_edge: i64) -> TexelRect {
 }
 
 /// Frames whose highest ground the march reads: the current one and the two before it (REND-049).
-const TOP_FRAMES: u32 = 3;
+pub(crate) const TOP_FRAMES: u32 = 3;
 /// A texture is copied to a buffer in rows of 256 bytes.
-const TOP_STRIDE_BYTES: u32 = 256;
+pub(crate) const TOP_STRIDE_BYTES: u32 = 256;
 
 pub struct ClipmapGpu {
     cells: u32,

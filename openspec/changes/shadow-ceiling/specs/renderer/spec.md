@@ -20,6 +20,7 @@ Detail:
   - the highest ground in the clipmap in this frame and the two before it (the top mips): a ray still meets a cell whose ground came down, whose history is rejected in the frame of the change and the next one (REND-050);
   - the world's highest terrain less the sphere's drop at the nearest edge of the outermost window;
   - the horizontal plane of the camera, or of the sphere's surface for a camera under it, at the clipmap's farthest corner (the ground the horizon cut left out of the clipmap lies below it).
+- A limit: a tile the gather found not resident leaves a hole in the clipmap until it lands; ground there that is higher than all of these casts no shadow in those frames.
 - The height is raised by the sun disc's tangent over 0.75 of the outermost level's texel: a step judges its clearance half a texel's diagonal further on.
 - Below a 5 degree sun (back above it from 5.5 degrees) the march SHALL run at quarter resolution, a ray per 4x4 pixels (owner, 2026-11-02: reduced quality to meet the speed), upsampled by the pass of REND-050.
 - A pixel without a receiver and a sun straight overhead give 1.
@@ -55,7 +56,7 @@ Detail:
 - **THEN** it finds no planet-scale constant
 
 #### Scenario: The end of a ray
-- **WHEN** steep ground up to 1,600 m lies in a clipmap 524 km wide to each side, the world's highest terrain is 11,245 m, and the sun is at 60, 25, 6 and 2 degrees
+- **WHEN** steep ground below 2,000 m lies in a clipmap 524 km wide to each side, the world's highest terrain is 11,245 m, and the sun is at 60, 25, 6 and 2 degrees
 - **THEN** every receiver has the visibility of the walk to 11,245 m, bit for bit, in no more steps
 
 #### Scenario: The edge of the highest ground
