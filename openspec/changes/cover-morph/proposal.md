@@ -13,4 +13,4 @@ STRM-016 requires that, with every tile of R resident, the cover is the plan nod
 
 ## Not covered
 - The start of a level's morph in a plan is the largest over the leaves in view, so on steep ground it moves with the yaw (up to 5 % of the end distance in the measured cases). R's start covers every direction. The two differ by that amount when the camera stops. Taking the start from every direction in the plan moves plan snapshots and makes the selection visit more tiles than the `lod_prune` test allows: an owner decision.
-- The reload after a small turn (`docs/parking.md`) is not reproduced: TEST-256 holds on main for residency.
+- The reload after a small turn in a grown window: fixed by `resize-keeps-lod-ratio` (VIEW-006, TEST-257). TEST-256 covers the turn where R fits the cap.
