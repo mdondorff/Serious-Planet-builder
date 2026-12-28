@@ -968,13 +968,35 @@ impl App<'_> {
                         }
                         format!("world reloaded: {path} (surface_material updated, zero re-bake)")
                     }
-                    crate::worldload::WorldChange::ReliefChanged { surface_material_changed } => {
+                    crate::worldload::WorldChange::CoverChanged { surface_material_changed } => {
+                        let new_sm = surface_material_changed.then(|| def.surface_material(body).into_owned());
+                        let mut updated = if let Some(table) = new_sm.clone() {
+                            crate::worldload::apply_surface_material_preserving_items(&current, table, body)?
+                        } else {
+                            (*current).clone()
+                        };
+                        updated = crate::worldload::apply_cover_preserving_items(&updated, def.cover(body).into_owned(), body)?;
+                        self.world.set_cover_and_surface_material_only(Arc::new(updated))?;
+                        if let (Some(e), Some(table)) = (st.edit.as_mut(), new_sm) {
+                            let _ = e.sync_external_surface_material(table);
+                        }
+                        if surface_material_changed {
+                            format!("world reloaded: {path} (surface_material + [cover] updated live, zero re-bake)")
+                        } else {
+                            format!("world reloaded: {path} ([cover] updated live, zero re-bake)")
+                        }
+                    }
+                    crate::worldload::WorldChange::ReliefChanged { surface_material_changed, cover_changed } => {
                         let new_relief = def.relief(body).cloned();
+                        let new_sm = surface_material_changed.then(|| def.surface_material(body).into_owned());
+                        let new_cover = cover_changed.then(|| def.cover(body).into_owned());
                         if let Some(relief_table) = new_relief {
                             let mut updated = crate::worldload::apply_relief_preserving_items(&current, relief_table.clone(), body)?;
-                            let new_sm = surface_material_changed.then(|| def.surface_material(body).into_owned());
                             if let Some(table) = new_sm.clone() {
                                 updated = crate::worldload::apply_surface_material_preserving_items(&updated, table, body)?;
+                            }
+                            if let Some(cover_table) = new_cover.clone() {
+                                updated = crate::worldload::apply_cover_preserving_items(&updated, cover_table, body)?;
                             }
                             let flood_before = self.world.flood_revision();
                             match self.world.try_set_relief_definition(Arc::new(updated)) {
@@ -992,24 +1014,43 @@ impl App<'_> {
                                     st.rig.managed.edit(&tiles);
                                     st.water_cache.forget(&tiles);
                                     st.water_cache.forget_heights();
-                                    if surface_material_changed {
-                                        format!(
+                                    match (surface_material_changed, cover_changed) {
+                                        (true, true) => format!(
+                                            "world reloaded: {path} (surface_material + [cover] + [relief] updated live; visible tiles rebuilding)"
+                                        ),
+                                        (true, false) => format!(
                                             "world reloaded: {path} (surface_material + [relief] updated live; visible tiles rebuilding)"
-                                        )
-                                    } else {
-                                        format!("world reloaded: {path} ([relief] updated live; visible tiles rebuilding)")
+                                        ),
+                                        (false, true) => {
+                                            format!("world reloaded: {path} ([cover] + [relief] updated live; visible tiles rebuilding)")
+                                        }
+                                        (false, false) => format!("world reloaded: {path} ([relief] updated live; visible tiles rebuilding)"),
                                     }
                                 }
                                 Err(why) => {
-                                    if let Some(table) = new_sm {
-                                        let sm_only =
-                                            crate::worldload::apply_surface_material_preserving_items(&current, table.clone(), body)?;
-                                        self.world.set_surface_material_only(Arc::new(sm_only))?;
-                                        if let Some(e) = st.edit.as_mut() {
+                                    if new_sm.is_some() || new_cover.is_some() {
+                                        let mut fallback = if let Some(table) = new_sm.clone() {
+                                            crate::worldload::apply_surface_material_preserving_items(&current, table, body)?
+                                        } else {
+                                            (*current).clone()
+                                        };
+                                        if let Some(cover_table) = new_cover {
+                                            fallback = crate::worldload::apply_cover_preserving_items(&fallback, cover_table, body)?;
+                                            self.world.set_cover_and_surface_material_only(Arc::new(fallback))?;
+                                        } else {
+                                            self.world.set_surface_material_only(Arc::new(fallback))?;
+                                        }
+                                        if let (Some(e), Some(table)) = (st.edit.as_mut(), new_sm) {
                                             let _ = e.sync_external_surface_material(table);
                                         }
+                                        let applied = match (surface_material_changed, cover_changed) {
+                                            (true, true) => "surface_material + [cover]",
+                                            (true, false) => "surface_material",
+                                            (false, true) => "[cover]",
+                                            (false, false) => unreachable!(),
+                                        };
                                         format!(
-                                            "world reloaded: {path} (surface_material updated; [relief] refused: {why}; previous terrain stays)"
+                                            "world reloaded: {path} ({applied} updated; [relief] refused: {why}; previous terrain stays)"
                                         )
                                     } else {
                                         format!("world reload refused [relief] in {path}: {why}; previous terrain stays")
@@ -1020,15 +1061,29 @@ impl App<'_> {
                             if let Some(e) = st.edit.as_mut() {
                                 e.sync_external_relief(None);
                             }
-                            if surface_material_changed {
-                                let table = def.surface_material(body).into_owned();
-                                let updated = crate::worldload::apply_surface_material_preserving_items(&current, table.clone(), body)?;
-                                self.world.set_surface_material_only(Arc::new(updated))?;
-                                if let Some(e) = st.edit.as_mut() {
+                            if new_sm.is_some() || new_cover.is_some() {
+                                let mut updated = if let Some(table) = new_sm.clone() {
+                                    crate::worldload::apply_surface_material_preserving_items(&current, table, body)?
+                                } else {
+                                    (*current).clone()
+                                };
+                                if let Some(cover_table) = new_cover {
+                                    updated = crate::worldload::apply_cover_preserving_items(&updated, cover_table, body)?;
+                                    self.world.set_cover_and_surface_material_only(Arc::new(updated))?;
+                                } else {
+                                    self.world.set_surface_material_only(Arc::new(updated))?;
+                                }
+                                if let (Some(e), Some(table)) = (st.edit.as_mut(), new_sm) {
                                     let _ = e.sync_external_surface_material(table);
                                 }
+                                let applied = match (surface_material_changed, cover_changed) {
+                                    (true, true) => "surface_material + [cover]",
+                                    (true, false) => "surface_material",
+                                    (false, true) => "[cover]",
+                                    (false, false) => unreachable!(),
+                                };
                                 format!(
-                                    "world reloaded: {path} (surface_material updated, zero re-bake; [relief] removed on disk, reopen to clear terrain relief)"
+                                    "world reloaded: {path} ({applied} updated, zero re-bake; [relief] removed on disk, reopen to clear terrain relief)"
                                 )
                             } else {
                                 format!("world changed: {path} ([relief] removed on disk; reopen to clear terrain relief)")
