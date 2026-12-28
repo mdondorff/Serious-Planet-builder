@@ -653,6 +653,10 @@ impl App<'_> {
             definition_hash: definition.hash(),
             // The surface material hash of the world's body (WDEF-022, CON-19), beside the definition hash.
             material_hash: Some(planet_generators::surface_material::surface_material_hash(&definition, planet_world_def::BodyId::PLANET)),
+            // The cover kind table hash of the world's body (WDEF-024, ADR 0145 point 7, CON-19).
+            cover_hash: Some(definition.cover(planet_world_def::BodyId::PLANET).content_hash()),
+            // Short alphanumeric build hash (< 16 chars) beside the full commit and stamp (VIEW-085, CON-19).
+            build_hash: Some(crate::buildinfo::short_hash()),
             adapter: st.ctx.adapter_key(),
             commit: crate::crash::bundle_commit(),
             build: Some(crate::buildinfo::stamp()),

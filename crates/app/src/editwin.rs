@@ -3925,6 +3925,8 @@ mod tests {
             res: 32,
             definition_hash: initial_def_hash,
             material_hash: None,
+            cover_hash: None,
+            build_hash: None,
             adapter: "test".into(),
             request: PlanRequest {
                 tiles: vec![],

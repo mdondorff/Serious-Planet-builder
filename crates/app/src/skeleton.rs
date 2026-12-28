@@ -79,6 +79,7 @@ pub fn render_tiles(ctx: &GpuContext, o: &Options, out: &mut dyn Write) -> Resul
         write_frame(&frame, path, out)?;
     }
     if let Some(path) = &o.bundle_out {
+        let single_def = planet_world_def::WorldDefinition::single_planet(RADIUS_M, o.seed);
         let bundle = ReproBundle {
             generator_version: GENERATOR_VERSION,
             implementation_id: IMPLEMENTATION_ID.to_string(),
@@ -86,10 +87,11 @@ pub fn render_tiles(ctx: &GpuContext, o: &Options, out: &mut dyn Write) -> Resul
             res: o.res,
             definition_hash: definition_hash(o.seed, RADIUS_M),
             // The seed-only planet has no table and no region: the preset's material hash (WDEF-022, CON-19).
-            material_hash: Some(planet_generators::surface_material::surface_material_hash(
-                &planet_world_def::WorldDefinition::single_planet(RADIUS_M, o.seed),
-                planet_world_def::BodyId::PLANET,
-            )),
+            material_hash: Some(planet_generators::surface_material::surface_material_hash(&single_def, planet_world_def::BodyId::PLANET)),
+            // The cover kind table hash of the body (WDEF-024, ADR 0145 point 7, CON-19).
+            cover_hash: Some(single_def.cover(planet_world_def::BodyId::PLANET).content_hash()),
+            // Compact alphanumeric build hash (< 16 chars; VIEW-085, CON-19).
+            build_hash: Some(crate::buildinfo::short_hash()),
             adapter: ctx.adapter_key(),
             request,
             plan,
@@ -1230,12 +1232,20 @@ pub fn render_terrain(ctx: &GpuContext, o: &Options, out: &mut dyn Write) -> Res
         } else {
             (definition_hash(request.seed, request.lod.radius_m), None)
         };
-        // The surface material hash (WDEF-022, CON-19): of the world's body, or of the seed-only planet's (no table, no region: the preset).
-        let material_hash = if o.world.is_some() {
-            planet_generators::surface_material::surface_material_hash(&world.definition(), planet_world_def::BodyId::PLANET)
+        // The surface material hash (WDEF-022, CON-19) and cover kind table hash (WDEF-024, ADR 0145 point 7, CON-19):
+        // of the world's body, or of the seed-only planet's.
+        let (material_hash, cover_hash) = if o.world.is_some() {
+            let def = world.definition();
+            (
+                planet_generators::surface_material::surface_material_hash(&def, planet_world_def::BodyId::PLANET),
+                def.cover(planet_world_def::BodyId::PLANET).content_hash(),
+            )
         } else {
             let def = planet_world_def::WorldDefinition::single_planet(request.lod.radius_m, request.seed);
-            planet_generators::surface_material::surface_material_hash(&def, planet_world_def::BodyId::PLANET)
+            (
+                planet_generators::surface_material::surface_material_hash(&def, planet_world_def::BodyId::PLANET),
+                def.cover(planet_world_def::BodyId::PLANET).content_hash(),
+            )
         };
         let bundle = planet_frame::TerrainBundle {
             generator_version: GENERATOR_VERSION,
@@ -1243,6 +1253,8 @@ pub fn render_terrain(ctx: &GpuContext, o: &Options, out: &mut dyn Write) -> Res
             mesh_version: planet_generators::mesh::MESH_VERSION,
             definition_hash,
             material_hash: Some(material_hash),
+            cover_hash: Some(cover_hash),
+            build_hash: Some(crate::buildinfo::short_hash()),
             adapter: ctx.adapter_key(),
             commit: crate::crash::bundle_commit(),
             build: Some(crate::buildinfo::stamp()),
@@ -2329,6 +2341,8 @@ mod tests {
             mesh_version: 1,
             definition_hash: def.hash(),
             material_hash: None,
+            cover_hash: None,
+            build_hash: None,
             adapter: "a".into(),
             commit: None,
             build: None,
@@ -2362,6 +2376,8 @@ mod tests {
                 mesh_version: planet_generators::mesh::MESH_VERSION,
                 definition_hash: 0,
                 material_hash: None,
+                cover_hash: None,
+                build_hash: None,
                 adapter: "a".into(),
                 commit: commit.map(str::to_string),
                 build: None,
@@ -2399,6 +2415,8 @@ mod tests {
                 mesh_version: 1,
                 definition_hash: def.hash(),
                 material_hash: None,
+                cover_hash: None,
+                build_hash: None,
                 adapter: "a".into(),
                 commit: None,
                 build: None,
