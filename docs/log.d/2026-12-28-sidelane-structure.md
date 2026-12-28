@@ -1,0 +1,1 @@
+- 2026-12-28 **sidelane-structure** (GitHub-coordinated sidelane: added `docs/sidelane/{backlog.md,in-progress.md,done.md}`, shared `.claude/skills/sidelane/SKILL.md` in `.agents/skills.json`, `docs/parking.md` `## Sidelane findings`, and discovery pointers in `docs/README.md`, `docs/routing.md`, and `GEMINI.md`).

@@ -14,6 +14,7 @@ The documentation strategy (owner, 2026-11-27): a fixed set of live entries at t
 | `learnings.md` | surprises and corrected assumptions still in force | state |
 | `spikes.md` | every open or planned experiment, one line each (register) | state |
 | `log.md`, `log.d/` | what was done, newest first: `cargo xtask log` | state |
+| `sidelane/` | GitHub-coordinated remote sidelane state: active status (`in-progress.md`), recent changes (`done.md`), and queue (`backlog.md`) | state |
 | `roadmap.md` | where the milestones may go after the current one (non-binding) | plan |
 | `adr/` | why something was decided (index: `adr/README.md`) | decision |
 | `milestones/` | the current milestone's plan, reports and evidence | milestone |
@@ -53,4 +54,6 @@ Kept where they are (the owner's guardrails, 2026-11-27):
 | The sample ground look on the baked channels | `crates/frame/tests/data/ground-channels-d1.look.toml` |
 | Reference images for golden tests | `tests/goldens/<adapter>/` |
 | Agent roles, skills and their memory | `.claude/` and `CLAUDE.md` (companion lane `ag2`: `.agents/` and `GEMINI.md`) |
+| Active remote/GitHub sidelane status (claimed tasks, open PRs) | `docs/sidelane/in-progress.md` (queue: `docs/sidelane/backlog.md`, skill: `.claude/skills/sidelane/SKILL.md`) |
+| Recent completed sidelane changes (merged PRs, SHAs, follow-ups) | `docs/sidelane/done.md` |
 | Evidence of a later milestone too heavy for git (images, dumps) | `C:/DEV/SeriousPlanetData/evidence/<M>/` |
