@@ -150,6 +150,8 @@ fn bundle_text(world: bool) -> String {
         mesh_version: planet_generators::mesh::MESH_VERSION,
         definition_hash: 0,
         material_hash: None,
+        cover_hash: None,
+        build_hash: None,
         adapter: "test-adapter".into(),
         commit: None,
         build: None,

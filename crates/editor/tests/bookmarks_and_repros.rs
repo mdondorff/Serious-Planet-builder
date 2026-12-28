@@ -71,6 +71,8 @@ fn synthetic_terrain_bundle(
         mesh_version: 1,
         definition_hash,
         material_hash: None,
+        cover_hash: None,
+        build_hash: None,
         adapter: "test-adapter".to_string(),
         commit: Some("deadbeef".to_string()),
         build: None,
@@ -100,6 +102,8 @@ fn synthetic_frame_bundle(seed: u64, definition_hash: u64) -> ReproBundle {
         res: 32,
         definition_hash,
         material_hash: None,
+        cover_hash: None,
+        build_hash: None,
         adapter: "test-adapter".to_string(),
         request: PlanRequest {
             tiles: Vec::new(),

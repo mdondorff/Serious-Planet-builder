@@ -203,11 +203,17 @@ fn a_terrain_bundle_replays_to_the_same_pixels_and_refuses_changed_inputs() {
     let text = std::fs::read_to_string(&bundle).unwrap();
     // A version 1 bundle (written before bundles could record a world) is the seed-only reference field and still replays.
     let v1 = tmp("tv1.repro");
-    assert!(text.starts_with("planet-terrain-repro 3\n") && !text.contains("world_toml"), "a seed-only run records no world");
-    // Format 3 records the surface material hash (WDEF-022); a format-1 bundle has no such line.
-    let without_material: String = text.lines().filter(|l| !l.starts_with("material_hash ")).map(|l| format!("{l}\n")).collect();
+    assert!(text.starts_with("planet-terrain-repro 4\n") && !text.contains("world_toml"), "a seed-only run records no world");
+    // Format 3 records material_hash (WDEF-022) and format 4 adds cover_hash (WDEF-024) and build_hash; format 1 has none of them.
+    let without_hashes: String = text
+        .lines()
+        .filter(|l| !l.starts_with("material_hash ") && !l.starts_with("cover_hash ") && !l.starts_with("build_hash "))
+        .map(|l| format!("{l}\n"))
+        .collect();
     assert!(text.contains("\nmaterial_hash "), "the bundle records the material hash");
-    std::fs::write(&v1, without_material.replacen("planet-terrain-repro 3", "planet-terrain-repro 1", 1)).unwrap();
+    assert!(text.contains("\ncover_hash "), "the bundle records the cover hash");
+    assert!(text.contains("\nbuild_hash "), "the bundle records the short build hash");
+    std::fs::write(&v1, without_hashes.replacen("planet-terrain-repro 4", "planet-terrain-repro 1", 1)).unwrap();
     let log = run(&["test-render", "--adapter", "software", "--repro", v1.to_str().unwrap()]).unwrap();
     assert!(log.contains("terrain plan identical"), "{log}");
     // A version mismatch is refused before anything is replanned.
