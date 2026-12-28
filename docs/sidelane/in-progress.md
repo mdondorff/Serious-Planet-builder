@@ -11,4 +11,5 @@ Queue: `docs/sidelane/backlog.md`. Recent completed changes: `docs/sidelane/done
 ## Active claims
 | ID | Title | Tier | Claimed by | Claim PR | Claimed (UTC) | Work PR / Status |
 |---|---|---|---|---|---|---|
-| *(none)* | | | | | | |
+| `SL-003` | ADR `0001..0134` `README.md` status/amendment sync and M4 moved-link fixes (`0031`, `0033`; no erosion/hydrology overlap) | Tier 1 | `ag2-remote` (`slot-a`) | `ag2/claim-sl-003-and-sl-008` | 2026-12-28T21:08Z | claimed (preparing work PRs) |
+| `SL-008` | Audit `docs/parking.md` against `HEAD` for resolved/stale entries (e.g. `WDEF-021` v5 shallow-water overlap & forest rule) | Tier 1 | `ag2-remote` (`slot-b`) | `ag2/claim-sl-003-and-sl-008` | 2026-12-28T21:08Z | claimed (preparing work PR) |
