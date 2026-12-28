@@ -11,4 +11,5 @@ Queue: `docs/sidelane/backlog.md`. Recent completed changes: `docs/sidelane/done
 ## Active claims
 | ID | Title | Tier | Claimed by | Claim PR | Claimed (UTC) | Work PR / Status |
 |---|---|---|---|---|---|---|
-| `SL-002` | Classify `[cover.*]` edits in `worldload::classify_world_change` (`WDEF-024` hot-reload parity) | Tier 1 | `ag2-remote` (`slot-a`) | `ag2/claim-sl-002` | 2026-12-28T09:22Z | claimed (starting work PR) |
+| `SL-002` | Classify `[cover.*]` edits in `worldload::classify_world_change` (`WDEF-024` hot-reload parity) | Tier 1 | `ag2-remote` (`slot-a`) | `#2162` | 2026-12-28T09:22Z | PR `#2163` (CI running) |
+| `SL-005` | Add `cover_hash` and short `build_hash` (`< 16` alphanumeric chars) to `TerrainBundle` and `ReproBundle` | Tier 2 (Draft) | `ag2-remote` (`slot-b`) | `ag2/claim-sl-005` | 2026-12-28T09:38Z | claimed (starting Draft PR) |
