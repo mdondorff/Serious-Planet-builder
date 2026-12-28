@@ -307,3 +307,13 @@ Tested all known differences **without touching `k_dt` or `diff_kappa`**:
 ### Decision & Stop Point
 - **Stopping here per owner instructions** to report Part 3 Steps 1–4 numbers and pictures (sun top left, today's chain beside the new one) before implementing river exits (`Rule 10`), basin crossings (`Rule 11`), and hollow bed exclusion (`Rules 18, 25`).
 
+### In-Progress Status & Open Questions (2026-12-28)
+- **Branch state:** `proto/terrain-rivers` — Steps 1–3 (`G0`, `G1`, `G2`) and Spec v14 Part 3 Steps 1–4 (four settings `a–d`, border repeat, `W8` planted-fault proof + pre-raise audit, `m = 320` relief diagnosis) are complete and measured. Production crates are untouched; `U3`–`U6` remain strictly unseen; lakes, river exits (`Rule 10`), and basin crossings (`Rule 11`) are not built yet; `l13_hollows` is opt-in (`--l13`, off by default).
+- **Next planned work (waiting for owner OK):**
+  1. Build planetary coarse river exits (`Rule 10`) and mesh basin crossings capped at `~150 m` (`Rule 11`), then re-measure `F1`, `n2`, `M1b` (checking `R1`, `W1`, `W2`, and `W8`).
+  2. Enable hollow bed exclusion (`Rules 18, 25`; report large hollows only, no lakes yet) and run all 8 regions + `A1b` for Gate G3, then `U3`–`U6` once.
+- **Open questions for owner:**
+  1. OK to proceed with `Rules 10–12` (exits + basin crossings) and `Rules 18, 25` (no fixed beds inside hollows), stopping at Gate G3?
+  2. After measuring `n2` with real `Rule 10` exits, if `n2` `R10` still sits below `90%` of Control (`< 217 m`) due to 20-step unattenuated `diff_kappa = 0.05` on gentle slopes (`0.02–0.10 < ridge_slope 0.14`), OK to evaluate adjusting `diff_kappa` only after exits are in place (keeping `k_dt` untouched)?
+
+
