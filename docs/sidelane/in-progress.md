@@ -11,4 +11,4 @@ Queue: `docs/sidelane/backlog.md`. Recent completed changes: `docs/sidelane/done
 ## Active claims
 | ID | Title | Tier | Claimed by | Claim PR | Claimed (UTC) | Work PR / Status |
 |---|---|---|---|---|---|---|
-| *(none)* | | | | | | |
+| `SL-002` | Classify `[cover.*]` edits in `worldload::classify_world_change` (`WDEF-024` hot-reload parity) | Tier 1 | `ag2-remote` (`slot-a`) | `ag2/claim-sl-002` | 2026-12-28T09:22Z | claimed (starting work PR) |
