@@ -296,11 +296,11 @@ fn solve_voronoi_level(
             nbr_v.clear();
             nbr_w.clear();
             let mut w_sum = 0.0f64;
-            mesh.for_each_neighbor(u, |v, dist_m| {
+            mesh.for_each_neighbor_weighted(u, |v, dist_m, edge_len_m| {
                 let df = fu - filled[v];
-                if df > 0.0 {
+                if df > 0.0 && edge_len_m > 0.0 {
                     let s = df / dist_m;
-                    let w = libm::pow(s, p.mfd_p);
+                    let w = edge_len_m * libm::pow(s, p.mfd_p);
                     nbr_v.push(v);
                     nbr_w.push(w);
                     w_sum += w;
@@ -336,10 +336,10 @@ fn solve_voronoi_level(
                 nbr_w.clear();
                 nbr_d.clear();
                 let mut w_sum = 0.0f64;
-                mesh.for_each_neighbor(u, |v, dist_m| {
+                mesh.for_each_neighbor_weighted(u, |v, dist_m, edge_len_m| {
                     let df = fu - filled[v];
-                    if df > 0.0 {
-                        let w = libm::pow(df / dist_m, p.mfd_p);
+                    if df > 0.0 && edge_len_m > 0.0 {
+                        let w = edge_len_m * libm::pow(df / dist_m, p.mfd_p);
                         nbr_v.push(v);
                         nbr_w.push(w);
                         nbr_d.push(dist_m);
@@ -383,8 +383,10 @@ fn solve_voronoi_level(
                 z[u] = zn;
             }
 
-            // 4. Ridge-preserving Voronoi hillslope diffusion (`diff_kappa`, suppressed on steep convex crests)
+            // 4. Spec v15 Rule 23 slope smoothing: weighted by shared cell edge / distance,
+            //    fading out where water flows (water_fade) and gradually on crests above neighbours' mean (crest_fade).
             if p.diff_kappa > 0.0 {
+                let a0_m2 = p.diff_a0_cells * mesh.dx_m * mesh.dx_m;
                 z_diff.copy_from_slice(z);
                 for u in 0..n {
                     if outlet[u] || fixed_bed[u].is_some() {
@@ -393,33 +395,30 @@ fn solve_voronoi_level(
                     let zu = z[u];
                     let mut lap_num = 0.0f64;
                     let mut lap_den = 0.0f64;
-                    let mut max_down_slope = 0.0f64;
-                    let mut is_convex = true;
-                    mesh.for_each_neighbor(u, |v, dist_m| {
+                    let mut max_slope = 0.0f64;
+                    mesh.for_each_neighbor_weighted(u, |v, dist_m, edge_len_m| {
                         let dv = z[v] - zu;
                         let inv_d = 1.0 / dist_m;
-                        lap_num += dv * inv_d;
-                        lap_den += inv_d;
-                        if dv > 0.0 {
-                            is_convex = false;
-                        } else {
-                            let s = (-dv) * inv_d;
-                            if s > max_down_slope {
-                                max_down_slope = s;
-                            }
+                        let w = edge_len_m * inv_d;
+                        lap_num += dv * w;
+                        lap_den += w;
+                        let s = libm::fabs(dv) * inv_d;
+                        if s > max_slope {
+                            max_slope = s;
                         }
                     });
                     if lap_den <= 0.0 {
                         continue;
                     }
-                    // Suppress diffusion smoothly on sharp convex ridges (`max_down_slope > ridge_slope`)
-                    let ridge_atten = if is_convex && max_down_slope > p.ridge_slope {
-                        let r = max_down_slope / p.ridge_slope;
-                        1.0 / (1.0 + (r - 1.0) * (r - 1.0) * 6.0)
+                    let lap = lap_num / lap_den;
+                    let water_fade = if a0_m2 > 0.0 { 1.0 / (1.0 + q_mfd[u] / a0_m2) } else { 1.0 };
+                    let crest_fade = if lap < 0.0 && p.ridge_slope > 0.0 {
+                        let r = max_slope / p.ridge_slope;
+                        1.0 / (1.0 + r * r)
                     } else {
                         1.0
                     };
-                    let mut zn = (zu + p.diff_kappa * ridge_atten * (lap_num / lap_den)).max(sea_level + eps);
+                    let mut zn = (zu + p.diff_kappa * water_fade * crest_fade * lap).max(sea_level + eps);
                     if let Some(fl) = floor_z[u] {
                         if zn < fl {
                             let w = floor_w[u];
@@ -922,6 +921,53 @@ pub fn solve_coarse_814(
                 outlet[i] = true;
             }
         }
+    }
+
+    // Spec v15 Rule 10: real river exit heights on land window borders from one global coarse route.
+    if params.switches.real_exits {
+        let exits = crate::water_plan::load_or_build_coarse_exits(inputs, seed, layout.regional, threads, cache_dir)?;
+        let mut raw_min = f64::INFINITY;
+        let mut exit_min = f64::INFINITY;
+        let mut max_drop = 0.0f64;
+        for y in 0..rh {
+            for x in 0..rw {
+                if !(x == 0 || y == 0 || x + 1 == rw || y + 1 == rh) {
+                    continue;
+                }
+                let i = y * rw + x;
+                if z[i] > 0.0 {
+                    let raw = z[i];
+                    let (px, py) = mesh.global_pos(i);
+                    let ze = exits.sample_regional(face, px, py).min(raw).max(0.0);
+                    if raw < raw_min {
+                        raw_min = raw;
+                    }
+                    if ze < exit_min {
+                        exit_min = ze;
+                    }
+                    let drop = raw - ze;
+                    if drop > max_drop {
+                        max_drop = drop;
+                    }
+                    z[i] = ze;
+                }
+            }
+        }
+        if raw_min.is_finite() {
+            println!(
+                "  [Rule 10 exits] land border min {:.1}m -> {:.1}m (max border drop {:.1}m)",
+                raw_min, exit_min, max_drop
+            );
+        }
+    }
+
+    // Spec v15 Rule 11: mesh-only least-effort basin crossings before erosion (max cut 150 m).
+    if params.switches.basin_crossings {
+        let rep = crate::water_plan::cross_basins_voronoi(&mesh, &mut z, &outlet, params.basin_cross_max_m, 0.0);
+        println!(
+            "  [Rule 11 crossings] passes={} drained={} kept(>150m/bound)={} cells_cut={} max_cut={:.1}m ({:.2}s)",
+            rep.passes, rep.drained, rep.kept_over_cap, rep.cells_cut, rep.max_cut_m, rep.elapsed_s
+        );
     }
 
     let fixed_none = vec![None; n];
@@ -1673,8 +1719,8 @@ fn measure_overlap(
 
     // River agreement in the 10 km inner overlap (rivers with A >= 10 km^2 on each overlap surface)
     let cell_m = planet_cache::window_reads::CELL_M;
-    let (ha, _, _, _, _, _, _) = crate::metrics::analyze_hydro(&oa_f64, ow, oh, cell_m, params);
-    let (hb, _, _, _, _, _, _) = crate::metrics::analyze_hydro(&ob_f64, ow, oh, cell_m, params);
+    let (ha, _, _, _, _, _, _, _) = crate::metrics::analyze_hydro(&oa_f64, ow, oh, cell_m, params);
+    let (hb, _, _, _, _, _, _, _) = crate::metrics::analyze_hydro(&ob_f64, ow, oh, cell_m, params);
     let riv_thresh = 10.0e6; // 10 km^2
     let mut riv_total = 0usize;
     let mut riv_match = 0usize;

@@ -304,6 +304,107 @@ impl CompactVoronoi {
         }
     }
 
+    /// Iterates over symmetric Voronoi neighbors of `idx` yielding `(neighbor_idx, dist_m, shared_edge_len_m)`.
+    /// Recomputes exact Voronoi shared edge lengths on the fly on the stack from `nbr_mask` (~6 half-plane clips,
+    /// zero heap allocation, **0 extra bytes/site** — landmass layout stays 47 B/site).
+    #[inline]
+    pub fn for_each_neighbor_weighted(&self, idx: usize, mut f: impl FnMut(usize, f64, f64)) {
+        let nbr_m = self.nbr_mask[idx];
+        if nbr_m == 0 {
+            return;
+        }
+        let x = idx % self.w;
+        let y = idx / self.w;
+        let gx = (self.i0 + x) as i64;
+        let gy = (self.j0 + y) as i64;
+        let (fx0, fy0) = site_frac(self.seed, self.face, self.level_tag, gx, gy);
+
+        let mut poly = [(0.0f64, 0.0f64, -1i8); 32];
+        let mut tmp = [(0.0f64, 0.0f64, -1i8); 32];
+        poly[0] = (-2.5, -2.5, -1);
+        poly[1] = (2.5, -2.5, -1);
+        poly[2] = (2.5, 2.5, -1);
+        poly[3] = (-2.5, 2.5, -1);
+        let mut plen = 4usize;
+
+        // Interior sites are completely bounded by their symmetric Voronoi neighbors (`nbr_mask`, ~6 bits).
+        // Sites within 2 cells of the window boundary clip all 24 stencil neighbors so boundary cells stay exact.
+        let mut clip_mask = if x >= 2 && y >= 2 && x + 2 < self.w && y + 2 < self.h {
+            nbr_m
+        } else {
+            (1u32 << 24) - 1
+        };
+        let mut dist_by_k = [0.0f64; 24];
+
+        while clip_mask != 0 {
+            let k = clip_mask.trailing_zeros() as usize;
+            clip_mask &= clip_mask - 1;
+            let (dx, dy) = OFF24[k];
+            let (fx1, fy1) = site_frac(self.seed, self.face, self.level_tag, gx + dx as i64, gy + dy as i64);
+            let vx = dx as f64 + fx1 - fx0;
+            let vy = dy as f64 + fy1 - fy0;
+            dist_by_k[k] = libm::hypot(vx, vy);
+            let rhs = 0.5 * (vx * vx + vy * vy);
+
+            // Inline stack half-plane clip (`vx * x + vy * y <= rhs`)
+            let mut tlen = 0usize;
+            if plen >= 3 {
+                let eps = 1.0e-12;
+                let mut prev = poly[plen - 1];
+                let mut prev_d = vx * prev.0 + vy * prev.1 - rhs;
+                let mut prev_in = prev_d <= eps;
+                for &cur in &poly[..plen] {
+                    let cur_d = vx * cur.0 + vy * cur.1 - rhs;
+                    let cur_in = cur_d <= eps;
+                    if cur_in {
+                        if !prev_in {
+                            let t = prev_d / (prev_d - cur_d);
+                            tmp[tlen] = (prev.0 + t * (cur.0 - prev.0), prev.1 + t * (cur.1 - prev.1), k as i8);
+                            tlen += 1;
+                        }
+                        tmp[tlen] = cur;
+                        tlen += 1;
+                    } else if prev_in {
+                        let t = prev_d / (prev_d - cur_d);
+                        tmp[tlen] = (prev.0 + t * (cur.0 - prev.0), prev.1 + t * (cur.1 - prev.1), cur.2);
+                        tlen += 1;
+                    }
+                    prev = cur;
+                    prev_d = cur_d;
+                    prev_in = cur_in;
+                }
+            }
+            poly[..tlen].copy_from_slice(&tmp[..tlen]);
+            plen = tlen;
+            if plen < 3 {
+                break;
+            }
+        }
+
+        let mut elen_by_k = [0.0f64; 24];
+        for i in 0..plen {
+            let a = poly[i];
+            let b = poly[(i + 1) % plen];
+            let tag = b.2;
+            if tag >= 0 {
+                elen_by_k[tag as usize] += libm::hypot(b.0 - a.0, b.1 - a.1);
+            }
+        }
+
+        let mut mask = nbr_m;
+        while mask != 0 {
+            let k = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let (dx, dy) = OFF24[k];
+            let nx = (x as isize + dx as isize) as usize;
+            let ny = (y as isize + dy as isize) as usize;
+            let v = ny * self.w + nx;
+            let dist_m = dist_by_k[k] * self.dx_m;
+            let edge_len_m = elen_by_k[k] * self.dx_m;
+            f(v, dist_m, edge_len_m);
+        }
+    }
+
     /// Wendland C2 linear Moving Least Squares (MLS) evaluation of field `vals` at global continuous
     /// cell coordinate `(qx, qy)` with support radius `radius_cells` (spec v3 E5/E7).
     pub fn eval_mls(&self, vals: &[f32], qx: f64, qy: f64, radius_cells: f64) -> f64 {
@@ -392,7 +493,7 @@ pub fn audit_landmass_memory(sample_side: usize, threads: usize) -> LandmassMemo
     let mesh = CompactVoronoi::build(15, 4, 814, 12_288, 814.4, 5000, 3500, sample_side, sample_side, threads);
     let n = mesh.len();
 
-    // Verify 100% neighbor symmetry on real built mesh (E7)
+    // Verify 100% neighbor symmetry and on-the-fly shared-edge length symmetry (0 B/site extra)
     let mut sym_violations = 0usize;
     for y in 0..mesh.h {
         for x in 0..mesh.w {
@@ -407,6 +508,26 @@ pub fn audit_landmass_memory(sample_side: usize, threads: usize) -> LandmassMemo
                     sym_violations += 1;
                 }
             }
+        }
+    }
+    // Check edge length symmetry on interior 64x64 patch (`|L(u,v) - L(v,u)| <= 1e-6 m`)
+    for y in 4..68.min(mesh.h.saturating_sub(4)) {
+        for x in 4..68.min(mesh.w.saturating_sub(4)) {
+            let u = y * mesh.w + x;
+            mesh.for_each_neighbor_weighted(u, |v, _du, lu| {
+                let mut found = false;
+                mesh.for_each_neighbor_weighted(v, |w_idx, _dv, lv| {
+                    if w_idx == u {
+                        found = true;
+                        if libm::fabs(lu - lv) > 1.0e-6 * mesh.dx_m {
+                            sym_violations += 1;
+                        }
+                    }
+                });
+                if !found {
+                    sym_violations += 1;
+                }
+            });
         }
     }
 

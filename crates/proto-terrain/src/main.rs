@@ -17,6 +17,7 @@ mod params;
 mod regions;
 mod render;
 mod voronoi;
+mod water_plan;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -58,25 +59,28 @@ fn has_flag(args: &[String], flag: &str) -> bool {
 
 fn print_stage_table(region_name: &str, label: &str, margin: usize, ms: &[StageMetrics]) {
     println!(
-        "\n=== {region_name} [{label}] (margin={margin}) ===\n{:<12} {:>6} {:>6} {:>6} {:>6} {:>6} {:>7} {:>6} {:>7} {:>6} {:>6} {:>6} {:>6}",
-        "stage", "L6", "L8", "L2", "Lctrl", "X8", "str_km", "b_chrd", "R2p50", "R10p50", "up%", "blk%", "FFT102"
+        "\n=== {region_name} [{label}] (margin={margin}) ===\n{:<12} {:>6} {:>6} {:>6} {:>6} {:>6} {:>9} {:>10} {:>6} {:>6} {:>7} {:>6} {:>6} {:>6}",
+        "stage", "L6", "L8", "L2", "Lctrl", "X8", "A1b(ax/45)", "str(all/nh)", "b_vgrd", "b_chrd", "R2p50", "R10p50", "up%", "blk%"
     );
     for m in ms {
         println!(
-            "{:<12} {:>6.3} {:>6.3} {:>6.3} {:>6.3} {:>+6.3} {:>7.1} {:>+6.3} {:>7.1} {:>6.1} {:>6.1} {:>6.2} {:>6.3}",
+            "{:<12} {:>6.3} {:>6.3} {:>6.3} {:>6.3} {:>+6.3} {:>4.1}/{:<4.1} {:>4.1}/{:<5.1} {:>+6.3} {:>+6.3} {:>7.1} {:>6.1} {:>6.1} {:>6.2}",
             m.stage_id,
             m.lock6,
             m.lock8,
             m.lock2,
             m.lock_ctrl,
             m.x8_all,
+            m.a1b_axial_km,
+            m.a1b_rot45_km,
             m.longest_straight_km,
+            m.longest_straight_nonhollow_km,
+            m.dir_bias_valley_grad,
             m.dir_bias_chord,
             m.relief_2km_p50_m,
             m.relief_10km_p50_m,
             m.uphill_river_pct,
             m.blocked_land_pct,
-            m.fft102_lat,
         );
     }
 }
@@ -170,6 +174,8 @@ fn parse_params(args: &[String]) -> Result<Params, String> {
         params.switches.fine_base = true;
         params.switches.mesh_erosion = true;
         params.switches.fixed_rivers = !has_flag(args, "--no-fixed-rivers");
+        params.switches.real_exits = has_flag(args, "--exits") && !has_flag(args, "--no-exits");
+        params.switches.basin_crossings = has_flag(args, "--crossings") && !has_flag(args, "--no-crossings");
         params.switches.l13_hollows = has_flag(args, "--l13");
     }
     Ok(params)
@@ -194,7 +200,7 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
     std::fs::create_dir_all(&out_root).map_err(|e| format!("mkdir {}: {e}", out_root.display()))?;
 
     let mut summary_csv = String::from(
-        "region,label,margin,stage,land_frac,rmse_ref_m,max_err_ref_m,p6_peak,p8_peak,x6_all,x8_all,x8_cx,x8_cv,lock6,lock8,lock2,lock_ctrl,fft102_lat,fft102_axis,rms102_m,straight_km,bias_vgrad,bias_agrad,bias_chord,r2_p50_m,r2_p95_m,r10_p50_m,r10_p95_m,uphill_pct,riv_len_km,blocked_pct,mean_fill_m,elapsed_s\n",
+        "region,label,margin,stage,land_frac,rmse_ref_m,max_err_ref_m,p6_peak,p8_peak,x6_all,x8_all,x8_cx,x8_cv,lock6,lock8,lock2,lock_ctrl,fft102_lat,fft102_axis,rms102_m,a1b_axial_km,a1b_rot45_km,straight_km,straight_nh_km,bias_vgrad,bias_agrad,bias_chord,r2_p50_m,r2_p95_m,r10_p50_m,r10_p95_m,uphill_pct,riv_len_km,blocked_pct,mean_fill_m,elapsed_s\n",
     );
 
     let mut seed_cache: BTreeMap<u64, (WorldDefinition, Arc<BakeInputs>)> = BTreeMap::new();
@@ -218,7 +224,7 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
         for st in &run.stages {
             let (m, h) = evaluate_stage(&st.id, &st.z, ref_z, run.w, run.h, run.cell_m, &params);
             summary_csv.push_str(&format!(
-                "{},{},{},{},{:.4},{:.3},{:.3},{:.2},{:.2},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.2},{:.4},{:.4},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.1},{:.2},{:.3},{:.2}\n",
+                "{},{},{},{},{:.4},{:.3},{:.3},{:.2},{:.2},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.2},{:.2},{:.2},{:.2},{:.4},{:.4},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.1},{:.2},{:.3},{:.2}\n",
                 run.region.name,
                 run.label,
                 run.margin,
@@ -239,7 +245,10 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
                 m.fft102_lat,
                 m.fft102_axis,
                 m.rms102_m,
+                m.a1b_axial_km,
+                m.a1b_rot45_km,
                 m.longest_straight_km,
+                m.longest_straight_nonhollow_km,
                 m.dir_bias_valley_grad,
                 m.dir_bias_all_grad,
                 m.dir_bias_chord,

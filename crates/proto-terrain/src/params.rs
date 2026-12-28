@@ -5,19 +5,21 @@
 pub struct StageSwitches {
     /// Step 2: evaluate `inputs.base(d)` finely (102 m direct + area-averaged coarse) instead of 611 m point lattice.
     pub fine_base: bool,
-    /// Step 3+: water plan before erosion (exits + basin crossing).
-    pub water_plan: bool,
+    /// Step 4 (Rule 10): real border exit levels from one global coarse route over the whole planet.
+    pub real_exits: bool,
+    /// Step 4 (Rule 11): mesh-only least-effort basin crossings before erosion (max cut 150 m).
+    pub basin_crossings: bool,
     /// Step 3+: Voronoi irregular mesh erosion at 814 m + 204 m (Approach C: K7 removed).
     pub mesh_erosion: bool,
-    /// Step 3+: fix >=50 km^2 river beds from 814 m down into 204 m (E4).
+    /// Step 3+: fix >=300 km^2 river beds from 814 m down into 204 m (Rule 25).
     pub fixed_rivers: bool,
-    /// Step 4+ (L13): compare 814 m rivers against true 204 m ground, never fix beds inside hollows or raise ground into dykes.
+    /// Step 4+ (Rules 18, 25): compare 814 m rivers against true 204 m ground, never fix beds inside hollows or raise ground into dykes.
     pub l13_hollows: bool,
     /// Step 5+: pre-erosion & post-erosion lakes with downstream-to-upstream mesh outlets.
     pub lakes: bool,
-    /// Step 6+: analytical valleys, banks, and beds from smooth river curves (KR3).
+    /// Step 6+: analytical valleys, banks, and beds from smooth river curves (Rule 33).
     pub analytical_valleys: bool,
-    /// Step 7+: migrating rivers carving broad valley floors.
+    /// Step 7+: migrating rivers carving broad valley floors (Rule 29).
     pub meanders: bool,
     /// Step 8+: fine sub-cell channel carving down to 5 m on 1-2 m crops.
     pub fine_channels: bool,
@@ -33,8 +35,11 @@ impl StageSwitches {
         if self.fine_base {
             on.push("fine_base");
         }
-        if self.water_plan {
-            on.push("water_plan");
+        if self.real_exits {
+            on.push("exits");
+        }
+        if self.basin_crossings {
+            on.push("cross");
         }
         if self.mesh_erosion {
             on.push("mesh_c");
@@ -73,6 +78,8 @@ pub struct MeshLevelParams {
     pub k_dt: f64,
     pub mfd_p: f64,
     pub diff_kappa: f64,
+    /// Water-fade area scale A0 in mean cells (Spec v15 Rule 23: 10 at 814 m, 16 at 204 m).
+    pub diff_a0_cells: f64,
     pub ridge_slope: f64,
     pub breach_max_m: f64,
     pub breach_slope: f64,
@@ -85,7 +92,7 @@ pub struct MeshLevelParams {
 /// All tunable prototype parameters in one place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Params {
-    /// Regional solve margin in 814 m cells (production: 200; lab: 320).
+    /// Regional solve margin in 814 m cells (Spec v15 standard: 320; production check: 200).
     pub margin: usize,
     /// Worker thread count (must not affect any output bit; D1).
     pub threads: usize,
@@ -99,28 +106,30 @@ pub struct Params {
     pub blocked_tol_m: f64,
     /// Straight-river corridor half-width (m). Spec 1.5 A2: 250 m.
     pub straight_tol_m: f64,
-    /// Fixed river bed threshold in finer levels (m^2). Spec 2.5 E4: 50 km^2.
+    /// Fixed river bed threshold in finer levels (m^2). Spec v15 Rule 25: 300 km^2.
     pub fixed_river_min_m2: f64,
-    /// Near-river floor full protection half-width (m). Spec 2.5 E4: ~3 cells of 102 m.
+    /// Near-river floor full protection half-width (m). Spec v15: ~3 cells of 102 m.
     pub river_floor_full_m: f64,
-    /// Near-river floor smooth fade outer radius (m). Spec 2.5 E4: ~8 cells of 102 m.
+    /// Near-river floor smooth fade outer radius (m). Spec v15: ~8 cells of 102 m.
     pub river_floor_fade_m: f64,
-    /// Overlap margin around each 204 m box in 204 m cells (~10.2 km = 50 cells of 204 m; spec v3 2.11).
+    /// Overlap margin around each 204 m box in 204 m cells (Spec v15 Rule 45: 15 km = 74 cells of 204 m).
     pub margin_204_cells: usize,
-    /// Wendland C2 MLS read radius (in coarse cells) for 814 -> 204 broad transfer (spec v3 E5: 4.0).
+    /// Wendland C2 MLS read radius (in coarse cells) for 814 -> 204 broad transfer (Spec v15: 4.0).
     pub mls_r_814_to_204: f64,
-    /// Wendland C2 MLS read radius (in 204 m cells) for 204 -> 102 transfer (spec v3 E7: 2.4).
+    /// Wendland C2 MLS read radius (in 204 m cells) for 204 -> 102 transfer (Spec v15: 2.4).
     pub mls_r_204_to_102: f64,
-    /// 814 m Voronoi erosion parameters (spec v3 §2.5).
+    /// Max cut depth for pre-erosion mesh basin crossings (Spec v15 Rule 11: 150 m).
+    pub basin_cross_max_m: f64,
+    /// 814 m Voronoi erosion parameters (Spec v15 Rule 23).
     pub mesh_814: MeshLevelParams,
-    /// 204 m Voronoi erosion parameters (spec v3 §2.5 Approach C).
+    /// 204 m Voronoi erosion parameters (Spec v15 Rule 23).
     pub mesh_204: MeshLevelParams,
 }
 
 impl Default for Params {
     fn default() -> Self {
         Self {
-            margin: 200,
+            margin: 320,
             threads: 4,
             switches: StageSwitches::default(),
             metric_river_min_m2: 200.0e6,
@@ -130,15 +139,17 @@ impl Default for Params {
             fixed_river_min_m2: 300.0e6,
             river_floor_full_m: 306.0,
             river_floor_fade_m: 816.0,
-            margin_204_cells: 74, // ~15.1 km (Spec v14 Rule 45: 15 km overlap)
+            margin_204_cells: 74, // ~15.1 km (Spec v15 Rule 45: 15 km overlap)
             mls_r_814_to_204: 4.0,
             mls_r_204_to_102: 2.4,
+            basin_cross_max_m: 150.0,
             mesh_814: MeshLevelParams {
                 rounds: 4,
                 steps: 5,
                 k_dt: 0.05,
                 mfd_p: 1.25,
                 diff_kappa: 0.05,
+                diff_a0_cells: 10.0,
                 ridge_slope: 0.14,
                 breach_max_m: 500.0,
                 breach_slope: 1.0e-3,
@@ -151,6 +162,7 @@ impl Default for Params {
                 k_dt: 0.05,
                 mfd_p: 1.30,
                 diff_kappa: 0.032,
+                diff_a0_cells: 16.0,
                 ridge_slope: 0.14,
                 breach_max_m: 140.0,
                 breach_slope: 2.0e-4,

@@ -30,8 +30,12 @@ pub struct StageMetrics {
     pub fft102_lat: f64, // 2.5..6.5 L-cell lattice share (isotropic = 0.222)
     pub fft102_axis: f64,
     pub rms102_m: f64,
-    // A2: longest straight river (>= 200 km^2, within 250 m of chord), km
+    // A1b: longest single straight wall along axes vs 45-deg turned control (km; mark: none over 5 km)
+    pub a1b_axial_km: f64,
+    pub a1b_rot45_km: f64,
+    // A2: longest straight river (>= 200 km^2, within 250 m of chord), km (all, and outside >5m unfilled hollows)
     pub longest_straight_km: f64,
+    pub longest_straight_nonhollow_km: f64,
     // A3: direction bias (within +/-10 deg of 0/45/90/135 minus isotropic 4/9)
     pub dir_bias_valley_grad: f64, // terrain gradient on valley cells (A >= 1 km^2, slope >= 0.003)
     pub dir_bias_all_grad: f64,    // terrain gradient on all sloped land cells (slope >= 0.005)
@@ -124,7 +128,7 @@ fn connected_ocean(z: &[f64], w: usize, h: usize) -> Vec<bool> {
 }
 
 /// Priority-flood (Barnes 2014) with small epsilon gradient + D8 routing & drainage area on a `w x h` grid.
-pub fn analyze_hydro(z: &[f64], w: usize, h: usize, cell_m: f64, params: &Params) -> (HydroSummary, f64, f64, f64, f64, f64, f64) {
+pub fn analyze_hydro(z: &[f64], w: usize, h: usize, cell_m: f64, params: &Params) -> (HydroSummary, f64, f64, f64, f64, f64, f64, f64) {
     let n = w * h;
     let eps = 1.0e-4; // 0.1 mm step over flats so flow strictly descends
     let ocean = connected_ocean(z, w, h);
@@ -300,17 +304,40 @@ pub fn analyze_hydro(z: &[f64], w: usize, h: usize, cell_m: f64, params: &Params
         }
     }
     let mut longest_straight_m = 0.0f64;
+    let mut longest_straight_nh_m = 0.0f64;
     let mut pts: Vec<(f64, f64)> = Vec::new();
+    let mut pts_nh: Vec<(f64, f64)> = Vec::new();
     for end in 0..n {
         if !is_chain_end[end] {
             continue;
         }
         pts.clear();
+        pts_nh.clear();
         let mut cur = end as i32;
         while cur >= 0 {
             let cu = cur as usize;
-            pts.push(((cu % w) as f64 * cell_m, (cu / w) as f64 * cell_m));
+            let p = ((cu % w) as f64 * cell_m, (cu / w) as f64 * cell_m);
+            pts.push(p);
+            if filled[cu] - z[cu] <= params.blocked_tol_m {
+                pts_nh.push(p);
+            } else if pts_nh.len() >= 2 {
+                pts_nh.reverse();
+                let b = longest_straight_subchain(&pts_nh, params.straight_tol_m);
+                if b > longest_straight_nh_m {
+                    longest_straight_nh_m = b;
+                }
+                pts_nh.clear();
+            } else {
+                pts_nh.clear();
+            }
             cur = main_donor[cu];
+        }
+        if pts_nh.len() >= 2 {
+            pts_nh.reverse();
+            let b = longest_straight_subchain(&pts_nh, params.straight_tol_m);
+            if b > longest_straight_nh_m {
+                longest_straight_nh_m = b;
+            }
         }
         if pts.len() < 2 {
             continue;
@@ -332,6 +359,7 @@ pub fn analyze_hydro(z: &[f64], w: usize, h: usize, cell_m: f64, params: &Params
         uphill_pct,
         total_riv_len_m / 1000.0,
         longest_straight_m / 1000.0,
+        longest_straight_nh_m / 1000.0,
         dir_bias_chord,
     )
 }
@@ -600,7 +628,125 @@ fn phase_lock(z: &[f64], w: usize, h: usize, mask: &[bool], period: usize) -> f6
     ratio(&sx, &cx).max(ratio(&sy, &cy))
 }
 
-/// Computes all Step-1..3 metrics for a single stage surface `z_f32` against `ref_base_f32`.
+/// Spec v15 A1b: longest continuous single straight wall along the X or Y axes (gradient normal within +/-10 deg
+/// of pure Y or pure X, slope >= max(2.5 * p50_slope, 0.015), consistent facing sign), returning km.
+fn longest_axial_wall_km(z: &[f64], w: usize, h: usize, cell_m: f64, slope_thresh: f64) -> f64 {
+    let inv2 = 1.0 / (2.0 * cell_m);
+    let tan10_inv = 5.671281819617709; // 1 / tan(10 deg): |g_perp| >= 5.67 * |g_along|
+    let mut best_cells = 0usize;
+
+    for y in 1..h.saturating_sub(1) {
+        let mut run_pos = 0usize;
+        let mut run_neg = 0usize;
+        for x in 1..w.saturating_sub(1) {
+            let i = y * w + x;
+            if z[i] <= 0.0 {
+                run_pos = 0;
+                run_neg = 0;
+                continue;
+            }
+            let gx = (z[i + 1] - z[i - 1]) * inv2;
+            let gy = (z[i + w] - z[i - w]) * inv2;
+            if gy >= slope_thresh && gy >= tan10_inv * libm::fabs(gx) {
+                run_pos += 1;
+                run_neg = 0;
+                if run_pos > best_cells {
+                    best_cells = run_pos;
+                }
+            } else if -gy >= slope_thresh && -gy >= tan10_inv * libm::fabs(gx) {
+                run_neg += 1;
+                run_pos = 0;
+                if run_neg > best_cells {
+                    best_cells = run_neg;
+                }
+            } else {
+                run_pos = 0;
+                run_neg = 0;
+            }
+        }
+    }
+
+    for x in 1..w.saturating_sub(1) {
+        let mut run_pos = 0usize;
+        let mut run_neg = 0usize;
+        for y in 1..h.saturating_sub(1) {
+            let i = y * w + x;
+            if z[i] <= 0.0 {
+                run_pos = 0;
+                run_neg = 0;
+                continue;
+            }
+            let gx = (z[i + 1] - z[i - 1]) * inv2;
+            let gy = (z[i + w] - z[i - w]) * inv2;
+            if gx >= slope_thresh && gx >= tan10_inv * libm::fabs(gy) {
+                run_pos += 1;
+                run_neg = 0;
+                if run_pos > best_cells {
+                    best_cells = run_pos;
+                }
+            } else if -gx >= slope_thresh && -gx >= tan10_inv * libm::fabs(gy) {
+                run_neg += 1;
+                run_pos = 0;
+                if run_neg > best_cells {
+                    best_cells = run_neg;
+                }
+            } else {
+                run_pos = 0;
+                run_neg = 0;
+            }
+        }
+    }
+    best_cells as f64 * cell_m * 1.0e-3
+}
+
+/// Evaluates Spec v15 A1b: `(axial_km, turned_45deg_km)` on the same terrain.
+fn measure_a1b_walls(z: &[f64], w: usize, h: usize, cell_m: f64) -> (f64, f64) {
+    let inv2 = 1.0 / (2.0 * cell_m);
+    let mut slopes = Vec::with_capacity((w * h) / 16);
+    for y in (2..h.saturating_sub(2)).step_by(4) {
+        for x in (2..w.saturating_sub(2)).step_by(4) {
+            let i = y * w + x;
+            if z[i] > 0.0 {
+                let gx = (z[i + 1] - z[i - 1]) * inv2;
+                let gy = (z[i + w] - z[i - w]) * inv2;
+                slopes.push(libm::hypot(gx, gy));
+            }
+        }
+    }
+    if slopes.is_empty() {
+        return (0.0, 0.0);
+    }
+    slopes.sort_by(f64::total_cmp);
+    let p50 = percentile(&slopes, 50.0);
+    let thresh = (2.5 * p50).max(0.015);
+    let axial = longest_axial_wall_km(z, w, h, cell_m, thresh);
+
+    let side = ((w.min(h) as f64) * std::f64::consts::FRAC_1_SQRT_2).floor() as usize;
+    let cx = 0.5 * (w - 1) as f64;
+    let cy = 0.5 * (h - 1) as f64;
+    let half = 0.5 * (side - 1) as f64;
+    let c = std::f64::consts::FRAC_1_SQRT_2;
+    let mut rot = vec![0.0f64; side * side];
+    for ry in 0..side {
+        let dy = ry as f64 - half;
+        for rx in 0..side {
+            let dx = rx as f64 - half;
+            let sx = (cx + c * dx - c * dy).clamp(0.0, (w - 2) as f64);
+            let sy = (cy + c * dx + c * dy).clamp(0.0, (h - 2) as f64);
+            let x0 = sx.floor() as usize;
+            let y0 = sy.floor() as usize;
+            let tx = sx - x0 as f64;
+            let ty = sy - y0 as f64;
+            let a = z[y0 * w + x0] + tx * (z[y0 * w + x0 + 1] - z[y0 * w + x0]);
+            let b = z[(y0 + 1) * w + x0] + tx * (z[(y0 + 1) * w + x0 + 1] - z[(y0 + 1) * w + x0]);
+            rot[ry * side + rx] = a + ty * (b - a);
+        }
+    }
+    let rot45 = longest_axial_wall_km(&rot, side, side, cell_m, thresh);
+    (axial, rot45)
+}
+
+/// Computes all Step-1..4 metrics for a single stage surface `z_f32` against `ref_base_f32`.
 pub fn evaluate_stage(
     stage_id: &str,
     z_f32: &[f32],
@@ -632,7 +778,7 @@ pub fn evaluate_stage(
     let land_frac = land_n as f64 / n as f64;
     let rmse_vs_ref_m = if land_n > 0 { libm::sqrt(sq_sum / land_n as f64) } else { 0.0 };
 
-    // A1: X6/X8 + spec v3 phase-lock (periods 6, 8, 2 vs controls 5, 7) + multi-period 2D FFT
+    // A1: X6/X8 + spec v15 phase-lock (periods 6, 8, 2 vs controls 5, 7) + A1b + multi-period 2D FFT
     let x6_all = lattice_excess_at(&z, w, h, &mask, 6);
     let x8_all = lattice_excess_at(&z, w, h, &mask, 8);
     let x8_cx = lattice_excess_convex_at(&z, w, h, &mask, 8);
@@ -641,6 +787,7 @@ pub fn evaluate_stage(
     let lock8 = phase_lock(&z, w, h, &mask, 8);
     let lock2 = phase_lock(&z, w, h, &mask, 2);
     let lock_ctrl = phase_lock(&z, w, h, &mask, 5).max(phase_lock(&z, w, h, &mask, 7));
+    let (a1b_axial_km, a1b_rot45_km) = measure_a1b_walls(&z, w, h, cell_m);
 
     let mut p6s = Vec::new();
     let mut p8s = Vec::new();
@@ -695,7 +842,7 @@ pub fn evaluate_stage(
     let r10 = relief_percentiles(&z, w, h, rbox, square_cells(10.0), 7);
 
     // Hydrology: W1, W2, A2, A3
-    let (hydro, blocked_land_pct, mean_fill_m, uphill_river_pct, river_length_km, longest_straight_km, dir_bias_chord) =
+    let (hydro, blocked_land_pct, mean_fill_m, uphill_river_pct, river_length_km, longest_straight_km, longest_straight_nonhollow_km, dir_bias_chord) =
         analyze_hydro(&z, w, h, cell_m, params);
     let dir_bias_valley_grad = gradient_dir_bias(&z, w, h, cell_m, Some(&hydro.area_m2), 1.0e6, 0.003);
     let dir_bias_all_grad = gradient_dir_bias(&z, w, h, cell_m, None, 0.0, 0.005);
@@ -719,7 +866,10 @@ pub fn evaluate_stage(
             fft102_lat,
             fft102_axis,
             rms102_m,
+            a1b_axial_km,
+            a1b_rot45_km,
             longest_straight_km,
+            longest_straight_nonhollow_km,
             dir_bias_valley_grad,
             dir_bias_all_grad,
             dir_bias_chord,

@@ -316,4 +316,74 @@ Tested all known differences **without touching `k_dt` or `diff_kappa`**:
   1. OK to proceed with `Rules 10–12` (exits + basin crossings) and `Rules 18, 25` (no fixed beds inside hollows), stopping at Gate G3?
   2. After measuring `n2` with real `Rule 10` exits, if `n2` `R10` still sits below `90%` of Control (`< 217 m`) due to 20-step unattenuated `diff_kappa = 0.05` on gentle slopes (`0.02–0.10 < ridge_slope 0.14`), OK to evaluate adjusting `diff_kappa` only after exits are in place (keeping `k_dt` untouched)?
 
+---
+
+## Step 4 — Spec v15: Water/Crest Fade Smoothing, Shared Edge Weights, Real Exits, Basin Crossings & Hollow Exclusion (Gate G3, `margin = 320`, 2026-12-28)
+
+Specs saved on branch under `crates/proto-terrain/docs/terrain-rivers-spec-v15.md` and `crates/proto-terrain/docs/relief-gap-smoothing-and-crossings.md`. Standard `margin = 320` used throughout; `diff_kappa` and `k_dt` kept untouched (zero tuning); no lakes built yet; `U3`–`U6` strictly unseen.
+
+### 1. Ordered Step 1 → Step 5 Progression (`F1`, `n2`, `M1b`, `margin = 320`, `4t`, MEASURED)
+
+| Step | Change | `F1` `814m R10` / `final R2,R10` | `n2` `814m R10` / `final R2,R10` | `M1b` `814m R10` / `final R2,R10` | Notes (MEASURED) |
+|---|---|---:|---:|---:|---|
+| Pre-v15 baseline (`m=320`) | v14 branch smoothing (`ridge_slope=0.14` cutoff) | `41.6` / `17.2, 43.9 m` | `170.9` / `71.3, 181.2 m` | — | `n2` `up/blk = 5.9/1.42%` |
+| **Step 1** (`v15-s1-smooth`) | Rule 23 `water_fade` (`A0 = 10` at `814m`, `16` at `204m`) + gradual `crest_fade` (`1/(1+(s/0.14)^2)` on `z > mean`) | `45.2` / `18.6, 47.5 m` | `196.8` / `80.9, 212.2 m` | `2574.1` / `836.2, 2591.1 m` | `n2` `+25.9 m` at `814m`, `+31.0 m` at `final` |
+| **Step 2** (`v15-s2-edges`) | Shared Voronoi cell edge length weights (`edge*s^p`, `edge/dist`), recomputed on the fly | `45.6` / `18.8, 47.7 m` | `197.5` / `81.4, 212.0 m` | `2579.4` / `841.1, 2593.1 m` | **`47.00 B/site`** (`6.26 GiB` / 143M cells, **`0` extra bytes**, **`0`** symmetry violations) |
+| **Step 3** (`v15-s3-exits`) | Rule 10 global `6×384×384` (`dx=24 km`) ocean-exit coarse route (cached `~8 s`/seed) | `54.4` / `22.0, 57.5 m` | `208.8` / `86.3, 228.1 m` | `2579.4` / `841.1, 2593.1 m` | `n2` border min `343.4 → 0.2 m`; `n2` `+15.9 m` final, `F1` `+9.8 m` |
+| **Step 4** (`v15-s4-crossings`) | Rule 11 mesh-only constrained Dijkstra crossings (`<= 150 m` cut before erosion) | `61.4` / `22.9, 64.6 m` | `208.4` / `89.1, 241.3 m` | `2582.4` / `845.5, 2596.5 m` | `n2` `final` reaches `99.9%` of Control (`241.5 m`); max cuts `85.7 / 149.6 / 150.0 m` |
+| **Step 5** (`v15-g3`, `--l13`) | Rules 18 & 25: skip fixed beds inside `204 m` hollows; report large hollows (`>=0.5 km²`, `>=5 m`) only | `61.4` / `22.8, 64.4 m` | `208.4` / `88.8, 241.1 m` | `2582.4` / `843.1, 2595.1 m` | `M1b` `W8` pre-raise `6.04%` → active pre-204m **`0.33%`**, post-204m **`0.85%`**; center-left hollow dyke gone |
+| **Control `m=320`** (`08_final_bl`) | Production `K5+K7` (bit-identical) | — / `22.5, 58.2 m` | — / `80.3, 241.5 m` | — / `788.4, 2474.9 m` | |
+| **Lab `814 m` guide** | Spec v15 owner prompt guide (not a target) | `48 m` (`61.4` here) | `274 m` (`208.4` here) | `2533 m` (`2582.4` here) | Reported honestly without tuning |
+
+- **Why our `814 m` `n2` (`208.4 m`) is lower than lab `274 m` while `final` hits `241.1 m` (`99.8%` of Control) (MEASURED + INFERRED):** Our Rule 11 mesh crossing lowers ridge cells flat to `zp` without pre-sloping the trough, so part of the vertical drop transfers into `204 m` incision (`+32.7 m` from `814 m` to `204 m` on `n2`). On `F1` (`61.4 m` vs lab `48 m`), our `24 km` Rule 10 coarse route lowers `F1`'s border slightly deeper (`max border drop 254.9 m`), yielding `110.8%` of Control at `final`. Not tuned per owner instruction.
+
+### 2. Memory Audit (Step 2, MEASURED)
+- Recomputing the Voronoi shared-edge length on the fly from `~6` `nbr_mask` bits on the stack (`voronoi::for_each_neighbor_weighted`, zero heap allocations) adds **`0` bytes/site**: total stays **`47.00 B/site`** (`6.26 GiB` for 143M global cells), with **`0`** symmetry violations in `audit_landmass_memory`.
+
+### 3. Step 6 — Determinism (`D1`) & Border Test Repeat (`margin = 320`, Steps 1–5 active, MEASURED)
+- **`D1` (`n2`, `1t` vs `4t`):** **PASS** (`0` bit-differences across all 5 stages).
+- **Overlapping-box border test (`shift = 96` reg cells = `78 km`, `15 km` overlap, `>= 30 km` inner guard):**
+
+| Region | Mode | Inner (`>=30 km`) `max / p99 / >1m%` | Full (`>=15 km`) `max / >1m%` | River match `%` / `max dz` |
+|---|---|---:|---:|---:|
+| **F1** | `control_indep` | `24.00 m / 1.00 m / 0.92%` | `27.75 m / 1.42%` | `99.54% / 23.50 m` |
+| **F1** | `mesh_c_indep_814` | `22.25 m / 3.00 m / 1.74%` | `24.25 m / 2.37%` | `94.97% / 22.00 m` |
+| **F1** | **`mesh_c_shared_814`** | **`22.25 m / 2.75 m / 1.61%`** | **`24.25 m / 2.21%`** | **`94.94% / 22.00 m`** |
+| **M1b** | `control_indep` | `0.00 m / 0.00 m / 0.00%` | `0.25 m / 0.00%` | `100.00% / 0.00 m` |
+| **M1b** | `mesh_c_indep_814` | `526.75 m / 0.00 m / 0.65%` | `557.75 m / 1.88%` | `100.00% / 74.75 m` |
+| **M1b** | **`mesh_c_shared_814`** | **`526.75 m / 0.00 m / 0.65%`** | **`557.75 m / 1.88%`** | **`100.00% / 74.75 m`** |
+
+- **Root cause of the `1.61%` (`F1`) and `0.65%` (`M1b`) inner diffs (MEASURED):** Both are 100% caused by **one** hollow straddling a box's `204 m` edge (`F1`: `99–145 km²` hollow `#192/#110` on Box B's edge with different per-tile spill levels `18.9` vs `14.6 m`; `M1b`: `123.7 km²` NE-corner hollow `#1639` on Box A's edge — everywhere else on `M1b`, **`99.35%` of the inner strip is exact `0.00 m` (`p99 = 0.00 m`) and `riv_ok = 100.00%`**). Because per-tile `detect_hollows_204` currently treats each tile edge as an exit, Step 5's `Rule 45` (*"A tile's edge is not an exit; hollows are solved in one shared graph"*) is the exact architectural fix. Also note that at `m = 320`, `mesh_c_indep_814 == mesh_c_shared_814` identically on `M1b`!
+
+### 4. Step 7 — Full 8-Region Gate G3 Table (`margin = 320`, `08_final_bl`, MEASURED)
+
+| Region | `A1` `L6 / L8 / L2` (`Lctrl`) | `X8` | `A1b` `ax / 45°` (km) | `A2` `str` `all / nh` (km) | `A3` `b_vgrd` | `A3` `b_chrd` (`02_base`) | `R1` `R2` (`%Ctrl`) | `R1` `R10` (`%Ctrl`) | `W1` `up%` | `W2` `blk%` | `W8` pre / active / post (`>20m%`) | Large hollows (`n`, `km²`, `max m`) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| **F1** | `0.011 / 0.009 / 0.002` (`0.015`) | `+0.013` | `1.6 / 2.3` | `8.2 / 8.2` | `-0.048` | `+0.086` (`+0.333`) | `22.8` (`101.5%`) | `64.4` (`110.8%`) | `2.4%` | `0.28%` | `0.00 / 0.00 / 0.00%` | `146`, `1116`, `16.7 m` |
+| **n1** | `0.025 / 0.022 / 0.001` (`0.022`) | `+0.050` | `2.6 / 8.9` | `15.3 / 8.2` | `-0.074` | `+0.126` (`+0.316`) | `26.5` (`109.5%`) | `81.4` (`111.0%`) | `4.9%` | `0.33%` | `0.00 / 0.00 / 0.00%` | `23`, `188`, `169.6 m` |
+| **n2** | `0.007 / 0.014 / 0.001` (`0.011`) | `+0.013` | `2.3 / 4.3` | `9.8 / 6.4` | `-0.031` | `+0.045` (`+0.253`) | `88.8` (`110.7%`) | `241.1` (`99.8%`) | `28.0%` | `3.28%` | `0.00 / 0.00 / 0.00%` | `507`, `2891`, `108.3 m` |
+| **M1b** | `0.009 / 0.013 / 0.002` (`0.013`) | `+0.009` | `3.3 / 2.0` | `20.5 / 5.0` | `-0.056` | `+0.150` (`+0.332`) | `843.1` (`106.9%`) | `2595.1` (`104.9%`) | `65.6%` | `10.47%` | `6.04 / 0.33 / 0.85%` | `401`, `2330`, `960.8 m` |
+| **Dry** | `0.018 / 0.011 / 0.001` (`0.009`) | `+0.029` | `3.0 / 4.8` | `12.0 / 12.0` | `-0.036` | `+0.100` (`+0.279`) | `13.9` (`60.0%`) | `41.1` (`68.7%`) | `11.3%` | `0.69%` | `0.00 / 0.00 / 0.00%` | `111`, `1652`, `27.2 m` |
+| **R1h** | `0.012 / 0.016 / 0.003` (`0.010`) | `+0.019` | `4.0 / 4.2` | `19.2 / 4.1` | `-0.046` | `+0.167` (`+0.308`) | `238.1` (`109.4%`) | `782.9` (`100.3%`) | `69.8%` | `11.84%` | `1.05 / 0.18 / 0.29%` | `406`, `2397`, `258.4 m` |
+| **Unseen1** | `0.035 / 0.036 / 0.003` (`0.015`) | `+0.039` | `4.1 / 5.3` | `8.4 / 8.4` | `-0.087` | `+0.061` (`+0.323`) | `23.4` (`105.0%`) | `102.4` (`100.6%`) | `8.1%` | `0.21%` | `0.00 / 0.00 / 0.00%` | `3`, `34`, `10.4 m` |
+| **Unseen2** | `0.034 / 0.006 / 0.001` (`0.012`) | `+0.011` | `2.5 / 1.9` | `21.9 / 14.2` | `-0.063` | `+0.059` (`+0.186`) | `13.0` (`89.3%`) | `38.1` (`94.6%`) | `3.7%` | `0.71%` | `0.00 / 0.00 / 0.00%` | `18`, `314`, `13.2 m` |
+
+*(Control `m = 320` `08_final_bl` `R2 / R10`: `F1 22.5/58.2`, `n1 24.2/73.3`, `n2 80.3/241.5`, `M1b 788.4/2474.9`, `Dry 23.2/59.8`, `R1h 217.8/780.5`, `Unseen1 22.3/101.8`, `Unseen2 14.6/40.3`.)*
+
+### 5. Required Diagnostic Explanations & Visual Review (MEASURED vs INFERRED)
+1. **`M1b` straight river (`17.2 km` -> `20.5 km`) — PROVEN (MEASURED):** Measuring `A2` outside unfilled `> 5 m` hollows (`straight_nh_km`) drops `M1b` from **`20.5 km` → `5.0 km`** (`<< 12 km` mark), `R1h` from **`19.2 km` → `4.1 km`**, `n1` from **`15.3 km` → `8.2 km`**, and `n2` from **`9.8 km` → `6.4 km`**. The `20.5 km` chord is 100% `analyze_hydro`'s D8 priority-flood shooting a straight `eps`-ramp across unfilled `252 km²` (`305 m` deep) lake hollow `#273` until Step 5 lakes exist. On `Unseen2` (`21.9 / 14.2 km`), the `21.9 km` crosses a coastal hollow (`#376`, `56.9 km²`), and the `14.2 km` outside `> 5 m` hollows runs across a very flat `< 5 m` coastal plain (`base R2 = 4.8 m`, vs Control `22.8 km`).
+2. **`A3` dual direction measures (MEASURED):**
+   - **`bias_vgrad` (RECOMMENDED FOR MARK):** fraction of valley-cell (`A >= 1 km²`, `slope >= 0.003`) terrain gradient directions within `±10°` of axes/diagonals minus `4/9` — matches Spec v15 §4 (*"valley cells within 10° of the axes and diagonals, minus an isotropic control"*) directly without D8 8-direction discretization bias. **Passes `<= 0.05` on all 8/8 regions** (`-0.087` to `-0.031`).
+   - **`bias_chord` (reported alongside):** 8-cell D8 receiver chord tangent on `A >= 5 km²` minus `4/9`. Because D8 routing is discrete on 8 directions (especially across flat/hollow fills), even clean `02_base` scores `+0.186` to `+0.333`; Candidate lowers it dramatically on every region (`+0.045` to `+0.167`, beating Control on all 8/8 regions).
+3. **Why `Dry` is `60.0% / 68.7%` of Control (MEASURED + VISUAL):** On `Dry_m320_compare.png`, Control's higher relief (`23.2 / 59.8 m` vs base `11.7 / 29.8 m`) comes from `K5`'s uncapped `window_cut` ripping out the NW half by `25+ m` along a giant artificial stair-stepped scarp (`K5 A1b = 13.3 km`, `final str = 32.7 km`) plus dense horizontal washboard streaks. Candidate removes both completely (`L8 = 0.011`, `A1b = 3.0 km`) and erodes gently (`13.9 / 41.1 m`, `+11.3 m` over base) in proportion to `Dry`'s low runoff.
+4. **Honest visual notes across all 8 regions (INSPECTED):**
+   - **Zero grid/axial artifacts** visible in any of the 8 regions at both `315NW` and `45NE` sun, full box and 1:1 zoom (`F1` diagonal trench & pinstripes gone, `n1` axial notches gone, `n2` checker gone, `Dry` scarp & NW washboard gone, `Unseen1` horizontal comb-gullies gone, `Unseen2` 814m dimples gone).
+   - **`M1b` & `R1h`:** raised dykes across hollows are completely gone. Note on `R1h` full box upper-left: Rule 10/11 exits+crossings carve a deeper organic radial fan of gullies into the foothill saddle (same convergence exists more faintly in Control).
+   - **`M1b` `W8` post-204m (`0.85%`):** pre-204m active is `0.33%` (`<= 0.5%`), rising to `0.85%` post-204m because a few steep canyon walls slightly undercut the `814 m` fixed bed during `204 m` incision (`under > 5m = 3.06%`); no visible dykes on `M1b_m320_compare_zoom1x.png`.
+   - **`Unseen2`:** tiny sub-0 m coastal inlet at far-right mid-edge (`land_frac = 0.996`) appears in both Control and Candidate.
+
+### Decision & Stop Point (Gate G3)
+- **Stopping at Gate G3 for owner's look.** `U3`–`U6` remain strictly unseen; no lakes implemented yet; `proto/terrain-rivers` changes committed locally (ask before push).
+
+
 
