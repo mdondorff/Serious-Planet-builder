@@ -151,3 +151,7 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 - Density and variety of cover to improve; rocks need more variety in scale: e.g. 1-5 % very large rocks, with smaller rocks of the same class sometimes spread closer to them (an affinity within one class, by variety factors); authoring may set it once the engine supports it (owner). Candidates: instancing O7, the kind table's fields (ADR 0147 affinity is between classes today).
 - Cell build speed (grass 76-88 ms per cell) needs an optimization pass later; too early now (owner).
 - Grass reach: grass is gone at 45 m (fade 25-45 m); the owner flew a throwaway `PLANET_GRASS_FADE` scale to judge a doubled reach (not committed).
+
+## Sidelane findings (remote/GitHub sidelane sessions, `.claude/skills/sidelane/SKILL.md`)
+- Uncovered bugs and deferred follow-ups from `docs/sidelane/` closing PRs land here with date, source `SL-*` ID/PR, and relevant epic ID (sidelanes never edit `docs/epics/*.md` directly).
+

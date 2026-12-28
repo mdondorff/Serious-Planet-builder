@@ -18,6 +18,7 @@
         "openspec-propose",
         "openspec-sync-specs",
         "openspec-update-change",
+        "sidelane",
         "spike",
         "sprint-close",
         "sprint-open"
