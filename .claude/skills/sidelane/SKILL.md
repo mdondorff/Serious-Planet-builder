@@ -48,6 +48,18 @@ Files in the repository (single source of truth for remote sidelane sessions; re
    - Add a concrete laptop-free follow-up item to `docs/sidelane/backlog.md`.
 4. Run `cargo xtask spec-lint` and `cargo test -p xtask repocheck::`, push `ag2/close-sl-NNN`, open the closing docs PR with `Sprint: companion`, and squash-merge on green.
 
+## 4. Backlog review & maintenance pass (with or without the owner)
+Run periodically or on request to keep `docs/sidelane/backlog.md` verified against `HEAD`, open PRs, and active parallel tracks:
+1. **Present & fact-check every item:** verify each backlog entry against current `HEAD` and list it with:
+   - one sentence technical description (exact files/symbols and verification tier);
+   - one sentence explanatory description (why it matters);
+   - one short sentence of relationships/concepts: `Classification` (bug fix, feature, hardening, edge case, hygiene, ...), `Domain` (erosion, pre-bake, runtime, instancing, CI, logic, ...), `Source` (epic, parking, status, analysis, ...), and `Tier`.
+2. **Assess & confirm each item:**
+   - **With the owner:** collect keep / adjust / reject verdicts per item (checking cross-development risk against parallel tracks).
+   - **Autonomous maintenance pass (without the owner):** audit every item against `HEAD`, open PRs, active sprint, and parallel exclusions; reject items already fixed, superseded, or colliding with active tracks, and flag ambiguous scope trades rather than guessing.
+3. **Clean up & backfill:** update `docs/sidelane/backlog.md` with confirmed/adjusted items, clean up rejected items and stale upstream notes (e.g. outdated lines in `docs/parking.md` when the source was `docs/parking.md` and confirmed obsolete), and backfill open slots to `>= 6` via a docs PR (`ag2/backlog-maint-<YYYY-MM-DD>`).
+4. **Loop until full:** if the list is confirmed and holds `>= 6` valid items, maintenance is complete; otherwise return to step 1 for any newly backfilled or adjusted entries.
+
 ## Protected boundaries
 - Never edit `docs/status.md`, `docs/milestones/<M>.md`, or `docs/epics/*.md`.
 - Never run `cargo xtask perf`, `cargo xtask store`, or `cargo xtask quiet off`.
