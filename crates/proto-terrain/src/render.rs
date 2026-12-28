@@ -541,9 +541,10 @@ pub fn write_border_sheet(
         }
     }
 
+    let guard_km = (guard_l as f64 * planet_cache::window_reads::CELL_M * 1.0e-3).round() as usize;
     let banner = format!(
-        "G2 BORDER OVERLAP {} (78x156km, GREEN=10KM GUARD / SEAM) | m={} | {} | gain={:.1}x",
-        region_name, margin, commit, gain_boost
+        "G2 BORDER OVERLAP {} (78x156km, GREEN={}KM GUARD / SEAM) | m={} | {} | gain={:.1}x",
+        region_name, guard_km, margin, commit, gain_boost
     );
     let img = compose_sheet(cols, 3, pw, ph, &panels, &banner);
     img.write_png(out_path).map_err(|e| format!("write {}: {e}", out_path.display()))

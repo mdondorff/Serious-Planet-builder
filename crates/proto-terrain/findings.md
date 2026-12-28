@@ -211,3 +211,99 @@ Single log of what was tried, measured vs inferred, and decided.
   1. On `M1b`, `W8` post-204m `under > 5 m` rose from `0.03%` (pre-204m) to `4.84%` (`max 37.4 m`) because unscaled `204 m` `k_dt = 0.05` over-incised steep alpine walls next to fixed beds (`R = 2.4` MLS then pulled `surf_102` below `zb`), and `4.88%` lateral `W8 > 20 m` remains until Step 6's `LR5` river fit moves non-migrating `814 m` chords into the `204 m` thalweg (within `460 m`).
   2. **Gate G2 border re-check with `L13`:** `F1` stayed **`0.00 m` / `100.00%`**. On `M1b`, `98.04%` of the inner overlap (including the full central seam) stayed `0.00 m`; the sole `1.23%` (`in_max = 402 m`) diff sits inside one `263.8 km²`, `363.8 m`-deep hollow straddling Box A's NE edge (confirming Step 5 `L6` must supply shared lake/hollow state across borders).
   3. **D1 determinism (`n2 --mesh`, `L13` on, 1t vs 4t):** **PASS** (`0` bit-diffs across all stages).
+
+---
+
+## Spec v14 Part 3 (Steps 1–4): Four Settings, Border Repeat, `W8` Proof & Relief Diagnosis
+
+Spec **v14** (`handover-terrain-rivers-v14.md` + `terrain-rivers-spec-v14.md`) superseded v3/v4 on 2026-12-28. All runs below kept `l13_hollows = false` (no hollow bed exclusion yet), `k_dt` and `diff_kappa` untouched, and `U3`–`U6` strictly unseen.
+
+### 1. Four Settings Changed One at a Time (`m = 200`, `4t`, `08_final_bl`, MEASURED)
+- **(a) Unclamped mesh read (`eval_mls` in `voronoi.rs`, Rule 3):** removed `[lo - 0.25*span, hi + 0.25*span]` clamp, keeping only ill-conditioned `det` fallback.
+- **(b) Fixed rivers from `300 km²` (`params.rs`: `fixed_river_min_m2 = 300 km²`, `mesh_204.max_area_m2 = 300 km²`, Rule 25):** `814 m` still extracts `>= 200 km²` edges for `W8`, while `204 m` fixes only `>= 300 km²`.
+- **(c) `15 km` `204 m` overlap (`params.rs`: `margin_204_cells = 74` = `15.1 km`, Rule 45; border guard `147` local cells = `15 km`).**
+- **(d) `2 × 2` area mean for `102 m` base (`base_cache.rs`, `fine_base.rs`, `mesh_erosion.rs`, Rule 7):** cached `avg102_2x2_*.f32` for candidate stages while keeping 1-point `ref_base` and Control bit-identical.
+
+| Region | Step | `L6 / L8 / L2` (`Lctrl`) | `X8` | `str_km` | `b_chrd` (fine `02_base`) | `R2 / R10` p50 (m) | `up%` | `blk%` |
+|---|---|---|---:|---:|---:|---|---:|---:|
+| **F1** | Control (`08_final_bl`) | — | +0.066 | 24.2 | +0.167 (`+0.333`) | 21.4 / 58.0 | 6.4 | 1.41 |
+| **F1** | Baseline (`f81bf0c`) | 0.013 / 0.013 / 0.004 (`0.012`) | +0.014 | 12.0 | +0.119 | 13.0 / 32.1 | 3.8 | 0.11 |
+| **F1** | + (a) unclamped MLS | 0.013 / 0.013 / 0.004 (`0.012`) | +0.014 | 12.0 | +0.119 | 13.0 / 32.1 | 3.8 | 0.11 |
+| **F1** | + (b) `300 km²` fixed | 0.013 / 0.011 / 0.004 (`0.011`) | +0.009 | 12.0 | +0.121 | 13.4 / 32.9 | 4.1 | 0.13 |
+| **F1** | + (c) `15 km` overlap | 0.013 / 0.011 / 0.004 (`0.011`) | +0.009 | 12.0 | +0.121 | 13.4 / 32.9 | 4.1 | 0.13 |
+| **F1** | + (d) `2 × 2` `102 m` base | **0.014 / 0.008 / 0.003 (`0.010`)** | **+0.009** | **12.0** | **+0.120** (`+0.333`) | 13.3 / 32.8 | **3.7** | **0.13** |
+| **n2** | Control (`08_final_bl`) | — | +0.078 | 22.0 | +0.116 (`+0.253`) | 80.0 / 239.3 | 14.8 | 1.84 |
+| **n2** | Baseline (`f81bf0c`) | 0.008 / 0.010 / 0.001 (`0.006`) | +0.013 | 10.2 | +0.044 | 66.8 / 172.2 | 6.8 | 2.03 |
+| **n2** | + (a) unclamped MLS | 0.008 / 0.010 / 0.001 (`0.006`) | +0.013 | 10.2 | +0.044 | 66.8 / 172.2 | 6.8 | 2.03 |
+| **n2** | + (b) `300 km²` fixed | 0.008 / 0.012 / 0.001 (`0.005`) | +0.013 | 10.2 | +0.031 | 70.8 / 178.0 | 8.8 | 1.74 |
+| **n2** | + (c) `15 km` overlap | 0.008 / 0.012 / 0.001 (`0.005`) | +0.013 | 10.2 | +0.031 | 70.8 / 178.0 | 8.8 | 1.74 |
+| **n2** | + (d) `2 × 2` `102 m` base | **0.008 / 0.011 / 0.001 (`0.006`)** | **+0.014** | **10.2** | **+0.030** (`+0.253`) | 70.4 / 177.4 | **8.7** | **1.68** |
+| **M1b** | Control (`08_final_bl`) | — | +0.025 | 18.8 | +0.188 (`+0.332`) | 786.8 / 2471.1 | 60.3 | 10.48 |
+| **M1b** | Baseline (`f81bf0c`) | 0.010 / 0.011 / 0.001 (`0.012`) | +0.009 | 17.2 | +0.136 | 767.5 / 2452.2 | 49.5 | 8.76 |
+| **M1b** | + (a) unclamped MLS | 0.010 / 0.011 / 0.001 (`0.012`) | +0.009 | 17.2 | +0.136 | 767.5 / 2452.2 | 49.5 | 8.76 |
+| **M1b** | + (b) `300 km²` fixed | 0.011 / 0.013 / 0.001 (`0.013`) | +0.012 | 17.2 | +0.133 | 783.2 / 2475.7 | 54.6 | 8.75 |
+| **M1b** | + (c) `15 km` overlap | 0.011 / 0.013 / 0.001 (`0.013`) | +0.012 | 17.2 | +0.133 | 783.2 / 2475.7 | 54.6 | 8.75 |
+| **M1b** | + (d) `2 × 2` `102 m` base | **0.011 / 0.014 / 0.001 (`0.013`)** | **+0.013** | **17.2** | **+0.133** (`+0.332`) | **781.1 / 2471.8** | 54.4 | 8.67 |
+
+- **D1 determinism (`n2 --mesh`, all 4 v14 settings active, 1t vs 4t, MEASURED):** **PASS** (`0` bit-diffs across all 5 stages).
+- **Visual check (SEEN BY EYE):** Zero speckles or overshoot from unclamped MLS (a); `300 km²` fixed rivers (b) leave smaller tributaries more organic; zero 611 m checkerboard, 814 m craters, or 45° trenches on `F1`, `n2`, `M1b`. Note `A3` (`bias_vgrad` is `-0.016`, `-0.024`, `-0.065`; `bias_chord` is well below the `02_base` fine base on all three regions).
+
+### 2. Border Test Repeat (`F1`, `M1b` with `300 km²` fixed rivers & `15 km` overlap, MEASURED)
+Overlap strip is `78 × 156 km` (`shift = 96` regional cells), starting `15.1 km` inside each box's `204 m` solve boundary; the inner guard excludes another `15.0 km` (`147` local cells, i.e., `>= 30 km` from the `204 m` solve edge).
+
+| Region | Mode | Inner (`>=30 km`) `max / p99 / >1m%` | Full overlap (`>=15 km`) `max / >1m%` | River match `%` / `max dz` |
+|---|---|---:|---:|---:|
+| **F1** | `control_indep` | `15.00 m / 1.00 m / 0.96%` | `15.75 m / 1.25%` | `98.40% / 7.75 m` |
+| **F1** | `mesh_c_indep_814` | `9.50 m / 1.50 m / 1.36%` | `13.75 m / 2.64%` | `96.83% / 9.50 m` |
+| **F1** | **`mesh_c_shared_814`** | **`0.00 m / 0.00 m / 0.00%`** | **`0.25 m / 0.000%`** | **`100.00% / 0.00 m`** |
+| **M1b** | `control_indep` | `362.75 m / 95.50 m / 14.60%` | `362.75 m / 9.80%` | `91.17% / 297.50 m` |
+| **M1b** | `mesh_c_indep_814` | `286.50 m / 127.75 m / 24.01%` | `295.50 m / 16.51%` | `88.36% / 263.25 m` |
+| **M1b** | **`mesh_c_shared_814`** | **`0.00 m / 0.00 m / 0.00%`** | **`4.75 m / 0.017%`** | **`100.00% / 0.00 m`** |
+
+- **Observation (MEASURED):** Raising fixed rivers from `50 → 300 km²` reproduced the exact lab expectation on `M1b`: **`0.017%` of the ground, up to `4.75 m`**, located in a single tiny sliver `~15–18 km` inside Box B's `204 m` solve edge (compare lab M1b: `0.01%` up to `4 m` between `15` and `25 km`), and **`0.00 m` / `100.00%`** everywhere inside the `15 km` inner guard. Not tuned away.
+
+### 3. Exact Spec v14 `W8` Check, Planted-Fault Proof & Pre-Raise Audit (MEASURED)
+Upgraded `measure_w8_on_102` to exact Spec v14 §4 line 155: `>= 200 km²` rivers, `3 km` box rim excluded, exact point-to-segment nearest-river ownership for every `102 m` ground cell within `600 m`, `5 m` intermediate ridge-barrier exclusion along the shortest segment, plus `under > 5 m` directly beneath the river.
+
+- **Planted-fault tool proof (`proto-terrain w8-prove`, on `M1b` `>= 200 km²` river geometry, MEASURED):**
+  1. Flat `1000 m` ground + `4.00%` of in-core river length raised `+40 m`: baseline `0.00%` → **`4.00%`** (`under > 5 m = 4.00%`).
+  2. Lateral dyke only (ground within `150 m` under the `4.00%` reach ALSO raised to `1040 m`, so `under > 5 m = 0.00%`): **`3.99%`** (`max = 40.0 m`).
+  3. `+10 m` ridge barrier (`1050 m` ring at `150–320 m` around the `1040 m` dyke): **`0.00%`** (proves the `5 m` barrier exclusion works).
+  4. Real `M1b` `surf_102_start` + `4.01%` clean length raised to `max(z_riv, ground) + 40 m`: `9.77%` → `13.78%` (**`delta = +4.01%`**). Note: naively adding `+40 m` to `z_riv` without checking `ground` gave only `+0.38%` because `R = 4.0` MLS buries narrow `814 m` canyons `40–80 m` underground on `surf_102_start`.
+- **Pre-raise `W8` measurements (`m = 200`, `>= 200 km²`, `3 km` rim, MEASURED):**
+
+| Region | Surface | Length (km) | `W8 > 20 m` (`in_hol%`, `p99`, `max`) | `under > 5 m` (`in_hol%`, `max`) |
+|---|---|---:|---:|---:|
+| **M1b** | `04_mesh_814` (`R=2.4`, zero strip) | `1251.0` | **`8.08%`** (`83%`, `72.6 m`, `147.8 m`) | **`10.91%`** (`82%`, `144.5 m`) |
+| **M1b** | **`surf_102_start` (`R=4.0`, BEFORE strip)** | `1251.0` | **`9.92%`** (`89%`, `102.0 m`, `154.1 m`) | **`10.62%`** (`88%`, `148.1 m`) |
+| **M1b** | `204m_no_raise` (`204 m`, zero fixed/lift) | `1251.0` | `36.14%` (`44%`, `268.9 m`, `394.4 m`) | `34.88%` (`46%`, `338.3 m`) |
+| **M1b** | `204m_w_strip` (Step 3 lift; active `>=300 km²` only) | `1251.0` (`1088`) | `9.07%` (`0.48%` on `>=300 km²` — masked by dykes!) | `12.12%` (`4.88%` on `>=300 km²`) |
+| **F1** | **`surf_102_start` (`R=4.0`, BEFORE strip)** | `1903.6` | **`0.00%`** (`0%`, `3.3 m`, `7.3 m`) | **`0.02%`** (`100%`, `5.3 m`) |
+| **n2** | **`surf_102_start` (`R=4.0`, BEFORE strip)** | `1377.8` | **`0.00%`** (`0%`, `7.8 m`, `14.9 m`) | **`1.17%`** (`98%`, `13.7 m`) |
+
+- **Key `W8` finding (MEASURED):** Before any ground is raised beside rivers, `M1b` has **`9.92%`** of `>= 200 km²` length `> 20 m` above low ground (vs lab `11.8%`), and **`89%`** of that fault lies inside true `204 m` hollows. Step 3's current fade-lift masks the `>= 300 km²` portion down to `0.48%` only by building dykes across those hollows.
+
+### 4. Measured Explanation of Low `10 km` Relief in `F1` (`32.8 m`, lab `49 m`) and `n2` (`177.4 m`, lab `277 m`)
+Tested all known differences **without touching `k_dt` or `diff_kappa`**:
+
+| Region | Run (`08_final_bl`, all 4 v14 settings) | `814 m` window sea cells / `border_min` | `R2` p50 (m) | `R10` p50 (m) | `up%` | `blk%` |
+|---|---|---:|---:|---:|---:|---:|
+| **F1** | `m = 200` (`592×592`) | `42` sea / `+4.3 m` | `13.3` | **`32.8`** | `3.7%` | `0.13%` |
+| **F1** | **`m = 320` (`832×832`)** | **`32,453` sea / `-100.9 m`** | **`17.2`** | **`43.9` (`+11.1 m`)** | **`0.0%`** | **`0.01%`** |
+| **F1** | Control `K5+K7` (`m = 200 / 320`) | `window_cut = true` | `21.4 / 22.5` | `58.0 / 58.2` | `6.4 / 16.2%` | `1.41 / 5.77%` |
+| **n2** | `m = 200` (`592×592`) | **`0` sea / `+372.3 m`** | `70.4` | **`177.4`** | `8.7%` | `1.68%` |
+| **n2** | **`m = 320` (`832×832`)** | **`0` sea / `+343.4 m`** | `71.3` | **`181.2` (`+3.8 m`)** | `5.9%` | `1.42%` |
+| **n2** | Control `K5+K7` (`m = 200 / 320`) | `window_cut = true` | `80.0 / 80.3` | `239.3 / 241.5` | `14.8 / 18.2%` | `1.84 / 1.83%` |
+
+- **`F1` (MEASURED):** Solved without touching erosion parameters.
+  - The 4 settings added `+0.7 m` (`32.1 → 32.8 m`).
+  - Widening `m = 200 → 320` reached the real coast (`42 → 32,453` sea cells), jumping `R10` by **`+11.1 m`** (`32.8 → 43.9 m`) and cutting `up%` to **`0.0%`** and `blk%` to **`0.01%`**.
+  - Our earlier controlled `814 m` ablation proved removing frozen land-border `exit_b` (`window_cut`) unlocks the remaining ~`+5–7 m` (`~51 m` at `102 m`, matching lab `49 m`). **Cause = missing `Rule 10` exits + narrow `m = 200` window.**
+- **`n2` (MEASURED + INFERRED):** Two distinct measured mechanisms explain why `n2` stays at `181.2 m` (`m = 320`) vs Control `241.5 m` and lab `277 m`:
+  1. **Still 100% inland even at `m = 320` + frozen land-border `exit_b` (MEASURED):** `n2` has **`0` sea cells** in both `m = 200` (`border_min = 372.3 m`) and `m = 320` (`border_min = 343.4 m`), so widening to `m = 320` only added `+3.8 m`. By contrast, production `K5` runs `window_cut = true` (`crates/cache/src/region_bake.rs:290`), so its `1 m/km` breach is uncapped at land borders and cuts `n2` valley floors down to `p05 = 210 m` (`162 m` below `border_min`). Real planetary coarse exits (`Rule 10`) are needed to give `n2` its true continental exit levels.
+  2. **20-step unattenuated hillslope diffusion on gentle slopes (MEASURED):** `solve_voronoi_level` runs `diff_kappa = 0.05` on all `4 × 5 = 20` steps, and `ridge_slope = 0.14` never suppresses diffusion on `n2`'s `0.02–0.10` slopes (Control `K5` has `0` diffusion). Earlier `814 m` ablation measured `+34.0 m` `R10` (`157.1 → 191.1 m`) from `diff_kappa = 0` alone, and `+51.7 m` (`→ 208.8 m`, `~225 m` at `102 m` = `94%` of Control) combined with `window_cut`.
+  3. **Remaining gap to lab `277 m` (INFERRED — unmeasured until `Rule 10` exits exist):** The lab's `277 m` sits `+35 m` above Control `K5` (`241.5 m`); whether real continental `Rule 10` exits alone bridge `n2` past `90%` of Control (`>= 217 m`) without touching `diff_kappa` / `k_dt` will be measured immediately after building Rules 10–11.
+
+### Decision & Stop Point
+- **Stopping here per owner instructions** to report Part 3 Steps 1–4 numbers and pictures (sun top left, today's chain beside the new one) before implementing river exits (`Rule 10`), basin crossings (`Rule 11`), and hollow bed exclusion (`Rules 18, 25`).
+

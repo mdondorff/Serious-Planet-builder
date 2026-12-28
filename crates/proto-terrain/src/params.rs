@@ -127,10 +127,10 @@ impl Default for Params {
             uphill_tol_m: 5.0,
             blocked_tol_m: 5.0,
             straight_tol_m: 250.0,
-            fixed_river_min_m2: 50.0e6,
+            fixed_river_min_m2: 300.0e6,
             river_floor_full_m: 306.0,
             river_floor_fade_m: 816.0,
-            margin_204_cells: 64, // ~13.1 km (> 10 km required by v3 2.11)
+            margin_204_cells: 74, // ~15.1 km (Spec v14 Rule 45: 15 km overlap)
             mls_r_814_to_204: 4.0,
             mls_r_204_to_102: 2.4,
             mesh_814: MeshLevelParams {
@@ -154,7 +154,7 @@ impl Default for Params {
                 ridge_slope: 0.14,
                 breach_max_m: 140.0,
                 breach_slope: 2.0e-4,
-                max_area_m2: 50.0e6,
+                max_area_m2: 300.0e6,
                 incise_only: true,
             },
         }

@@ -32,7 +32,7 @@ use planet_world_def::WorldDefinition;
 use crate::control::{run_control, RunOutput, StageSurface};
 use crate::dump::write_run_dump;
 use crate::fine_base::run_fine_base;
-use crate::mesh_erosion::{run_border_test, run_mesh_approach_c};
+use crate::mesh_erosion::{run_border_test, run_mesh_approach_c, run_w8_prove};
 use crate::metrics::{evaluate_stage, peak_rss_mib, StageMetrics};
 use crate::params::Params;
 use crate::regions::{draw_four_unseen, find_region, select_regions, RegionDef};
@@ -170,7 +170,7 @@ fn parse_params(args: &[String]) -> Result<Params, String> {
         params.switches.fine_base = true;
         params.switches.mesh_erosion = true;
         params.switches.fixed_rivers = !has_flag(args, "--no-fixed-rivers");
-        params.switches.l13_hollows = !has_flag(args, "--no-l13");
+        params.switches.l13_hollows = has_flag(args, "--l13");
     }
     Ok(params)
 }
@@ -329,7 +329,7 @@ fn cmd_border(args: &[String]) -> Result<(), String> {
         let (def, inputs) = get_or_build_seed(&mut seed_cache, reg.seed, params.threads);
         let (stats, visuals) = run_border_test(def, inputs, reg, shift_reg, &params, &cache_dir, &ctrl_root)?;
         println!(
-            "\n=== G2 BORDER OVERLAP: {} (10km inner guard) ===\n{:<20} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7}",
+            "\n=== G2 BORDER OVERLAP: {} (15km inner guard) ===\n{:<20} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7}",
             reg.name, "mode", "in_max", "in_p99", "in_rms", "in>1m%", "in>10%", "riv_ok%", "riv_p99", "riv_max"
         );
         let mut csv = String::from(
@@ -369,7 +369,7 @@ fn cmd_border(args: &[String]) -> Result<(), String> {
         let csv_path = out_root.join(format!("border_{}_m{}.csv", reg.name, params.margin));
         std::fs::write(&csv_path, csv).map_err(|e| format!("write {}: {e}", csv_path.display()))?;
         let png_path = out_root.join(format!("border_{}_m{}.png", reg.name, params.margin));
-        write_border_sheet(reg.name, params.margin, &visuals, 100, &png_path, &commit)?;
+        write_border_sheet(reg.name, params.margin, &visuals, 147, &png_path, &commit)?;
         println!("  wrote {} and {}", png_path.display(), csv_path.display());
     }
     Ok(())
@@ -431,6 +431,19 @@ fn cmd_check_det(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_w8_prove(args: &[String]) -> Result<(), String> {
+    let region_sel = arg_val(args, "--region").unwrap_or_else(|| "M1b,F1,n2".into());
+    let params = parse_params(args)?;
+    let cache_dir = PathBuf::from(arg_val(args, "--cache").unwrap_or_else(|| "target/proto-cache".into()));
+    let regs = select_regions(&region_sel)?;
+    let mut seed_cache: BTreeMap<u64, (WorldDefinition, Arc<BakeInputs>)> = BTreeMap::new();
+    for (idx, reg) in regs.iter().enumerate() {
+        let (def, inputs) = get_or_build_seed(&mut seed_cache, reg.seed, params.threads);
+        run_w8_prove(def, inputs, *reg, &params, &cache_dir, idx == 0)?;
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let res = match args.first().map(String::as_str) {
@@ -443,7 +456,8 @@ fn main() {
         Some("bake") => cmd_bake(&args[1..]),
         Some("border") => cmd_border(&args[1..]),
         Some("check-det") => cmd_check_det(&args[1..]),
-        _ => Err("usage: proto-terrain <draw-unseen|mem-audit|bake|border|check-det> [options]".into()),
+        Some("w8-prove") => cmd_w8_prove(&args[1..]),
+        _ => Err("usage: proto-terrain <draw-unseen|mem-audit|bake|border|check-det|w8-prove> [options]".into()),
     };
     if let Err(e) = res {
         eprintln!("error: {e}");

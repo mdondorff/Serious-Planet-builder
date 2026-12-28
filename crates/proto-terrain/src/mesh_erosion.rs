@@ -18,7 +18,7 @@ use planet_generators::global::read_elevation_c1;
 use planet_generators::runoff::{discharge_weight, k5_erodibility, runoff_mm, K5_K_EXPONENT};
 use planet_world_def::WorldDefinition;
 
-use crate::base_cache::{load_or_eval_ref_base, local_dir, par_fill_f32};
+use crate::base_cache::{load_or_eval_avg102_2x2, load_or_eval_ref_base, local_dir, par_fill_f32};
 use crate::control::{run_control, RunOutput, StageSurface};
 use crate::params::{MeshLevelParams, Params};
 use crate::regions::RegionDef;
@@ -584,10 +584,35 @@ fn sample_bilinear_f32(grid: &[f32], w: usize, h: usize, fx: f64, fy: f64) -> f6
     a + ty * (b - a)
 }
 
-/// Measures Spec v4 W8 on `ground_102` (covering local `[x0..x0+w) x [y0..y0+h)`) against river edges with `area_m2 >= min_area_m2`.
-/// Excludes a `rim_m` (600 m) border inside the region box so the 600 m search disk stays completely in-box.
+struct W8Seg {
+    lx0: f64,
+    ly0: f64,
+    dlx: f64,
+    dly: f64,
+    len2: f64,
+    z0: f64,
+    z1: f64,
+    bin_start: usize,
+    n_bins: usize,
+}
+
+#[derive(Clone, Copy)]
+struct W8Bin {
+    len_m: f64,
+    in_core: bool,
+    in_hollow: bool,
+    under_exc: f64,
+    max_exc: f64,
+}
+
+/// Evaluates exact Spec v14 W8 (§4 line 155) on `ground_102` (covering local `[x0..x0+w) x [y0..y0+h)`):
+/// - Rivers with `area_m2 >= min_area_m2` (200 km²), 3 km box rim excluded (`rim_m = 3000.0`).
+/// - Every ground cell within `600 m` is assigned ONLY to its exact nearest point on the river network.
+/// - Ground cells separated from that nearest river point by any intermediate ground `> max(z_riv, z_ground) + 5.0 m`
+///   are excluded ("without ground 5 m higher between").
+/// - Also reports `under_over_5m_pct`: river `> 5 m` directly beneath the river line.
 #[allow(clippy::too_many_arguments)]
-fn measure_w8_on_102(
+fn evaluate_w8_bins(
     edges: &[RiverEdge204],
     min_area_m2: f64,
     ground_102: &[f32],
@@ -596,19 +621,161 @@ fn measure_w8_on_102(
     w: usize,
     h: usize,
     cell_m: f64,
-    mesh204: &CompactVoronoi,
-    site_in_hollow: &[bool],
-) -> W8Stats {
+    mesh204: Option<&CompactVoronoi>,
+    site_in_hollow: Option<&[bool]>,
+) -> (W8Stats, Vec<W8Bin>) {
     let radius_m = 600.0;
-    let rim_l = libm::ceil(radius_m / cell_m) as isize;
-    let rad_l = rim_l;
-    let mut disk_offsets: Vec<(isize, isize, f64, f64)> = Vec::new();
-    for dy in -rad_l..=rad_l {
-        for dx in -rad_l..=rad_l {
-            let mx = dx as f64 * cell_m;
-            let my = dy as f64 * cell_m;
-            if libm::hypot(mx, my) <= radius_m {
-                disk_offsets.push((dx, dy, mx, my));
+    let rim_m = 3000.0;
+    let barrier_m = 5.0;
+    let rad_f = radius_m / cell_m;
+    let rim_f = rim_m / cell_m;
+    let rim_l = libm::ceil(rim_f) as usize;
+    let rad_l = libm::ceil(rad_f) as usize;
+    let bucket_sz = 8usize;
+    let nb_x = w.div_ceil(bucket_sz);
+    let nb_y = h.div_ceil(bucket_sz);
+
+    let mut segs: Vec<W8Seg> = Vec::new();
+    let mut bins: Vec<W8Bin> = Vec::new();
+    let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); nb_x * nb_y];
+
+    for e in edges {
+        if e.area_m2 < min_area_m2 {
+            continue;
+        }
+        let lx0 = e.x0 * LOCAL_PER_204 as f64 - 0.5 - x0 as f64;
+        let ly0 = e.y0 * LOCAL_PER_204 as f64 - 0.5 - y0 as f64;
+        let lx1 = e.x1 * LOCAL_PER_204 as f64 - 0.5 - x0 as f64;
+        let ly1 = e.y1 * LOCAL_PER_204 as f64 - 0.5 - y0 as f64;
+        let min_x = lx0.min(lx1) - rad_f;
+        let max_x = lx0.max(lx1) + rad_f;
+        let min_y = ly0.min(ly1) - rad_f;
+        let max_y = ly0.max(ly1) + rad_f;
+        if max_x < 0.0 || max_y < 0.0 || min_x >= w as f64 || min_y >= h as f64 {
+            continue;
+        }
+        let dlx = lx1 - lx0;
+        let dly = ly1 - ly0;
+        let len2 = dlx * dlx + dly * dly;
+        let len_m = libm::sqrt(len2) * cell_m;
+        if len_m < 1.0 {
+            continue;
+        }
+        let n_bins = (libm::ceil(len_m / 100.0) as usize).max(1);
+        let step_len_m = len_m / n_bins as f64;
+        let bin_start = bins.len();
+        let seg_idx = segs.len() as u32;
+        segs.push(W8Seg { lx0, ly0, dlx, dly, len2, z0: e.z0, z1: e.z1, bin_start, n_bins });
+
+        for k in 0..n_bins {
+            let t = (k as f64 + 0.5) / n_bins as f64;
+            let px = lx0 + t * dlx;
+            let py = ly0 + t * dly;
+            let in_core = px >= rim_f && px < w as f64 - rim_f && py >= rim_f && py < h as f64 - rim_f;
+            let z_riv = e.z0 + t * (e.z1 - e.z0);
+            let under_exc = if in_core {
+                z_riv - sample_bilinear_f32(ground_102, w, h, px, py)
+            } else {
+                f64::NEG_INFINITY
+            };
+            let in_hollow = if let (Some(m204), Some(sih)) = (mesh204, site_in_hollow) {
+                let qx204 = e.x0 + t * (e.x1 - e.x0);
+                let qy204 = e.y0 + t * (e.y1 - e.y0);
+                let mx204 = (libm::floor(qx204) as isize - m204.i0 as isize).clamp(0, m204.w as isize - 1) as usize;
+                let my204 = (libm::floor(qy204) as isize - m204.j0 as isize).clamp(0, m204.h as isize - 1) as usize;
+                sih[my204 * m204.w + mx204]
+            } else {
+                false
+            };
+            bins.push(W8Bin {
+                len_m: step_len_m,
+                in_core,
+                in_hollow,
+                under_exc,
+                max_exc: under_exc,
+            });
+        }
+
+        let bx0 = (libm::floor(min_x / bucket_sz as f64) as isize).clamp(0, nb_x as isize - 1) as usize;
+        let bx1 = (libm::floor(max_x / bucket_sz as f64) as isize).clamp(0, nb_x as isize - 1) as usize;
+        let by0 = (libm::floor(min_y / bucket_sz as f64) as isize).clamp(0, nb_y as isize - 1) as usize;
+        let by1 = (libm::floor(max_y / bucket_sz as f64) as isize).clamp(0, nb_y as isize - 1) as usize;
+        for by in by0..=by1 {
+            for bx in bx0..=bx1 {
+                buckets[by * nb_x + bx].push(seg_idx);
+            }
+        }
+    }
+
+    let rad2_cells = rad_f * rad_f;
+    let gx_lo = rim_l.saturating_sub(rad_l);
+    let gy_lo = rim_l.saturating_sub(rad_l);
+    let gx_hi = (w.saturating_sub(rim_l) + rad_l).min(w);
+    let gy_hi = (h.saturating_sub(rim_l) + rad_l).min(h);
+
+    for gy in gy_lo..gy_hi {
+        let by = gy / bucket_sz;
+        let y_f = gy as f64;
+        for gx in gx_lo..gx_hi {
+            let bx = gx / bucket_sz;
+            let cand = &buckets[by * nb_x + bx];
+            if cand.is_empty() {
+                continue;
+            }
+            let x_f = gx as f64;
+            let mut best_d2 = f64::INFINITY;
+            let mut best_seg = u32::MAX;
+            let mut best_t = 0.0f64;
+            let mut best_px = 0.0f64;
+            let mut best_py = 0.0f64;
+            for &si in cand {
+                let s = &segs[si as usize];
+                let t = (((x_f - s.lx0) * s.dlx + (y_f - s.ly0) * s.dly) / s.len2).clamp(0.0, 1.0);
+                let px = s.lx0 + t * s.dlx;
+                let py = s.ly0 + t * s.dly;
+                let dx = x_f - px;
+                let dy = y_f - py;
+                let d2 = dx * dx + dy * dy;
+                if d2 < best_d2 || (d2 == best_d2 && si < best_seg) {
+                    best_d2 = d2;
+                    best_seg = si;
+                    best_t = t;
+                    best_px = px;
+                    best_py = py;
+                }
+            }
+            if best_seg == u32::MAX || best_d2 > rad2_cells {
+                continue;
+            }
+            let s = &segs[best_seg as usize];
+            let k = ((best_t * s.n_bins as f64).floor() as usize).min(s.n_bins - 1);
+            let b_idx = s.bin_start + k;
+            if !bins[b_idx].in_core {
+                continue;
+            }
+            let z_riv = s.z0 + best_t * (s.z1 - s.z0);
+            let zg = f64::from(ground_102[gy * w + gx]);
+            let exc = z_riv - zg;
+            if exc <= bins[b_idx].max_exc {
+                continue;
+            }
+            // Reject ground cell if any intermediate point on the segment from nearest river point to q
+            // rises > 5 m higher than the river (or ground) between them.
+            let barrier = z_riv.max(zg) + barrier_m;
+            let dist_cells = libm::sqrt(best_d2);
+            let steps = (libm::ceil(dist_cells * 2.0) as usize).max(1);
+            let mut blocked = false;
+            for st in 1..steps {
+                let u = st as f64 / steps as f64;
+                let mx = best_px + u * (x_f - best_px);
+                let my = best_py + u * (y_f - best_py);
+                if sample_bilinear_f32(ground_102, w, h, mx, my) > barrier {
+                    blocked = true;
+                    break;
+                }
+            }
+            if !blocked {
+                bins[b_idx].max_exc = exc;
             }
         }
     }
@@ -622,76 +789,26 @@ fn measure_w8_on_102(
     let mut w8_vals: Vec<f64> = Vec::new();
     let mut under_vals: Vec<f64> = Vec::new();
 
-    for e in edges {
-        if e.area_m2 < min_area_m2 {
+    for b in &bins {
+        if !b.in_core {
             continue;
         }
-        // Convert edge endpoints from 204 m cell coordinates to local 102 m coordinates relative to (x0, y0)
-        let lx0 = e.x0 * LOCAL_PER_204 as f64 - 0.5 - x0 as f64;
-        let ly0 = e.y0 * LOCAL_PER_204 as f64 - 0.5 - y0 as f64;
-        let lx1 = e.x1 * LOCAL_PER_204 as f64 - 0.5 - x0 as f64;
-        let ly1 = e.y1 * LOCAL_PER_204 as f64 - 0.5 - y0 as f64;
-        let dlx = lx1 - lx0;
-        let dly = ly1 - ly0;
-        let len_m = libm::hypot(dlx, dly) * cell_m;
-        if len_m < 1.0 {
-            continue;
+        total_len_m += b.len_m;
+        w8_vals.push(b.max_exc);
+        under_vals.push(b.under_exc);
+        if b.max_exc > 20.0 {
+            over_20_m += b.len_m;
+            if b.in_hollow {
+                over_20_hol_m += b.len_m;
+            }
         }
-        let tx = (dlx * cell_m) / len_m;
-        let ty = (dly * cell_m) / len_m;
-        let s_along = (e.z1 - e.z0) / len_m; // m per m along edge (negative for falling river)
-        let steps = (libm::ceil(len_m / 100.0) as usize).max(1);
-        let step_len_m = len_m / steps as f64;
-
-        for k in 0..steps {
-            let t = (k as f64 + 0.5) / steps as f64;
-            let px = lx0 + t * dlx;
-            let py = ly0 + t * dly;
-            let ix = libm::round(px) as isize;
-            let iy = libm::round(py) as isize;
-            if ix < rim_l || iy < rim_l || ix >= w as isize - rim_l || iy >= h as isize - rim_l {
-                continue;
-            }
-            let z_riv = e.z0 + t * (e.z1 - e.z0);
-            let z_under = sample_bilinear_f32(ground_102, w, h, px, py);
-            let under_exc = z_riv - z_under;
-
-            let mut max_exc = f64::NEG_INFINITY;
-            for &(dx, dy, mx, my) in &disk_offsets {
-                let gx = (ix + dx) as usize;
-                let gy = (iy + dy) as usize;
-                let along_m = mx * tx + my * ty;
-                let z_riv_proj = z_riv + s_along * along_m;
-                let exc = z_riv_proj - f64::from(ground_102[gy * w + gx]);
-                if exc > max_exc {
-                    max_exc = exc;
-                }
-            }
-
-            // Check whether this river sample lies inside a 204 m hollow
-            let qx204 = e.x0 + t * (e.x1 - e.x0);
-            let qy204 = e.y0 + t * (e.y1 - e.y0);
-            let mx204 = (libm::floor(qx204) as isize - mesh204.i0 as isize).clamp(0, mesh204.w as isize - 1) as usize;
-            let my204 = (libm::floor(qy204) as isize - mesh204.j0 as isize).clamp(0, mesh204.h as isize - 1) as usize;
-            let in_hol = site_in_hollow[my204 * mesh204.w + mx204];
-
-            total_len_m += step_len_m;
-            w8_vals.push(max_exc);
-            under_vals.push(under_exc);
-            if max_exc > 20.0 {
-                over_20_m += step_len_m;
-                if in_hol {
-                    over_20_hol_m += step_len_m;
-                }
-            }
-            if max_exc > 5.0 {
-                over_5_m += step_len_m;
-            }
-            if under_exc > 5.0 {
-                under_over_5_m += step_len_m;
-                if in_hol {
-                    under_over_5_hol_m += step_len_m;
-                }
+        if b.max_exc > 5.0 {
+            over_5_m += b.len_m;
+        }
+        if b.under_exc > 5.0 {
+            under_over_5_m += b.len_m;
+            if b.in_hollow {
+                under_over_5_hol_m += b.len_m;
             }
         }
     }
@@ -701,7 +818,7 @@ fn measure_w8_on_102(
     let denom = total_len_m.max(1.0);
     let p99 = |v: &[f64]| if v.is_empty() { 0.0 } else { v[(v.len() - 1) * 99 / 100] };
     let vmax = |v: &[f64]| v.last().copied().unwrap_or(0.0);
-    W8Stats {
+    let stats = W8Stats {
         total_len_km: total_len_m * 1.0e-3,
         over_20m_pct: 100.0 * over_20_m / denom,
         over_5m_pct: 100.0 * over_5_m / denom,
@@ -712,7 +829,24 @@ fn measure_w8_on_102(
         under_max_m: vmax(&under_vals),
         over_20m_in_hollow_pct: if over_20_m > 0.0 { 100.0 * over_20_hol_m / over_20_m } else { 0.0 },
         under_over_5m_in_hollow_pct: if under_over_5_m > 0.0 { 100.0 * under_over_5_hol_m / under_over_5_m } else { 0.0 },
-    }
+    };
+    (stats, bins)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn measure_w8_on_102(
+    edges: &[RiverEdge204],
+    min_area_m2: f64,
+    ground_102: &[f32],
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+    cell_m: f64,
+    mesh204: &CompactVoronoi,
+    site_in_hollow: &[bool],
+) -> W8Stats {
+    evaluate_w8_bins(edges, min_area_m2, ground_102, x0, y0, w, h, cell_m, Some(mesh204), Some(site_in_hollow)).0
 }
 
 /// Complete 814 m coarse mesh solve that can be shared across multiple overlapping 204 m boxes (spec v3 2.11).
@@ -806,14 +940,16 @@ pub fn solve_coarse_814(
         0.0,
     );
 
-    // Extract monotone strictly-non-rising fixed river edges (>= fixed_river_min_m2, default 50 km^2, E4)
+    // Extract monotone strictly-non-rising river edges down to min(fixed_river_min_m2, metric_river_min_m2)
+    // so W8 always measures >=200 km^2 while 204 m only fixes >=fixed_river_min_m2 (300 km^2, Rule 25).
+    let extract_min = params.fixed_river_min_m2.min(params.metric_river_min_m2);
     let mut bed = z.clone();
     // Enforce strict downstream monotonicity along river edges (topological descending pass)
     let (filled_post, order_post) = voronoi_priority_flood(&mesh, &z, &outlet, 1.0e-3);
     let _ = filled_post;
     for &u32_id in order_post.iter().rev() {
         let u = u32_id as usize;
-        if outlet[u] || geo_area[u] < params.fixed_river_min_m2 {
+        if outlet[u] || geo_area[u] < extract_min {
             continue;
         }
         let r = recv[u];
@@ -827,7 +963,7 @@ pub fn solve_coarse_814(
 
     let mut rivers = Vec::new();
     for u in 0..n {
-        if outlet[u] || geo_area[u] < params.fixed_river_min_m2 {
+        if outlet[u] || geo_area[u] < extract_min {
             continue;
         }
         let r = recv[u];
@@ -913,8 +1049,9 @@ pub fn run_fine_204_from_coarse(
 
     let t_chain = Instant::now();
 
-    // Stage 2: Clean 102 m base (also compute stored 611 m base for B3 subtraction only)
+    // Stage 2: Clean 2x2 area-averaged 102 m base (Rule 7) + stored 611 m base for B3 subtraction only
     let t2 = Instant::now();
+    let (base_102, _) = load_or_eval_avg102_2x2(inputs, region.seed, face, nloc, x0, y0, w, h, threads, cache_dir)?;
     let lattice = base_lattice(def, &spec, threads);
     let stored_base_fn = |d: Vec3| -> f64 {
         read_elevation_c1(&lattice, &TangentWarp, d)
@@ -925,8 +1062,8 @@ pub fn run_fine_204_from_coarse(
     par_fill_f32(&mut stored_base_l, w, threads, &|p| stored_base_fn(local_dir(face, nloc, x0 + p % w, y0 + p / w)));
     stages.push(StageSurface {
         id: "02_base".into(),
-        title: "2 BASE (102m FINE)".into(),
-        z: ref_base.clone(),
+        title: "2 BASE (102m 2x2)".into(),
+        z: base_102.clone(),
         elapsed_s: t2.elapsed().as_secs_f64(),
     });
 
@@ -939,7 +1076,7 @@ pub fn run_fine_204_from_coarse(
         let qx = (lx as f64 + 0.5) / LOCAL_PER_REGIONAL as f64;
         let qy = (ly as f64 + 0.5) / LOCAL_PER_REGIONAL as f64;
         let dz = coarse.mesh.eval_mls(&coarse.delta_z, qx, qy, params.mls_r_204_to_102);
-        f64::from(ref_base[p]) + dz
+        f64::from(base_102[p]) + dz
     });
     stages.push(StageSurface {
         id: "04_mesh_814".into(),
@@ -1009,16 +1146,19 @@ pub fn run_fine_204_from_coarse(
         let ly = y0 + p / w;
         let qx = (lx as f64 + 0.5) / LOCAL_PER_204 as f64;
         let qy = (ly as f64 + 0.5) / LOCAL_PER_204 as f64;
-        f64::from(ref_base[p]) + mesh204.eval_mls(&delta204_start, qx, qy, r204)
+        f64::from(base_102[p]) + mesh204.eval_mls(&delta204_start, qx, qy, r204)
     });
 
-    // Build `z204_with_cuts` by lowering (NEVER lifting!) sites along 814 m >=50 km^2 river cores down to `zb`,
-    // so narrow 814 m valley rims blurred by R=4.0 MLS re-open, while genuine hollows where z204_start < zb stay intact.
+    // Build `z204_with_cuts` by lowering (NEVER lifting!) sites along 814 m fixed river cores (>= fixed_river_min_m2)
+    // down to `zb`, so narrow 814 m valley rims blurred by R=4.0 MLS re-open, while genuine hollows where z204_start < zb stay intact.
     let core_c = 0.90; // ~184 m half-width: watertight chain on full-jitter 204 m Voronoi mesh
     let mut z204_with_cuts = z204_start.clone();
     {
         let pad_core = libm::ceil(core_c + 1.5) as isize;
         for e in &coarse.rivers_50km2 {
+            if e.area_m2 < params.fixed_river_min_m2 {
+                continue;
+            }
             let min_x = libm::floor(e.x0.min(e.x1)) as isize - pad_core - i0_204 as isize;
             let max_x = libm::ceil(e.x0.max(e.x1)) as isize + pad_core - i0_204 as isize;
             let min_y = libm::floor(e.y0.min(e.y1)) as isize - pad_core - j0_204 as isize;
@@ -1150,6 +1290,9 @@ pub fn run_fine_204_from_coarse(
 
     if params.switches.l13_hollows {
         for e in &coarse.rivers_50km2 {
+            if e.area_m2 < params.fixed_river_min_m2 {
+                continue;
+            }
             let len_c = libm::hypot(e.x1 - e.x0, e.y1 - e.y0);
             let subs = (libm::ceil(len_c) as usize).max(1);
             let sub_len_m = len_c * dx_204 / subs as f64;
@@ -1225,7 +1368,7 @@ pub fn run_fine_204_from_coarse(
             w8_l13_pre.under_max_m,
         );
     } else {
-        active_rivers.extend_from_slice(&coarse.rivers_50km2);
+        active_rivers.extend(coarse.rivers_50km2.iter().copied().filter(|e| e.area_m2 >= params.fixed_river_min_m2));
     }
 
     // Apply E4 fixed >=50 km^2 river beds and smooth near-river floor fade (full <= 306 m, fade -> 816 m)
@@ -1354,7 +1497,7 @@ pub fn run_fine_204_from_coarse(
         let qx = (lx as f64 + 0.5) / LOCAL_PER_204 as f64;
         let qy = (ly as f64 + 0.5) / LOCAL_PER_204 as f64;
         let dz = mesh204.eval_mls(&delta204, qx, qy, r204);
-        f64::from(ref_base[p]) + dz
+        f64::from(base_102[p]) + dz
     });
     let w8_post_200 = measure_w8_on_102(
         &active_rivers,
@@ -1606,7 +1749,7 @@ pub fn run_border_test(
         ..region
     };
     let shift_l = shift_reg * LOCAL_PER_REGIONAL;
-    let guard_l = 100usize; // ~10.2 km from edges (spec v3 G2: "agree from 10 km inside their edges")
+    let guard_l = 147usize; // ~15.0 km from edges (Spec v14 G2 / Rule 45: "agree from 15 km inside their edges")
 
     let mut all_stats = Vec::new();
     let mut visuals = Vec::new();
@@ -1656,12 +1799,11 @@ pub fn run_border_test(
     all_stats.push(sa);
     visuals.push(va);
 
-    // 2. Mesh Approach C (independent 814 m windows + fixed >=50 km^2 beds + L13 hollow check)
+    // 2. Mesh Approach C (independent 814 m windows + fixed rivers)
     let mut mp = *params;
     mp.switches.fine_base = true;
     mp.switches.mesh_erosion = true;
     mp.switches.fixed_rivers = true;
-    mp.switches.l13_hollows = true;
     println!("  [G2 2/3] Mesh Approach C independent 814m windows...");
     let ma_ind = run_mesh_approach_c(def, inputs, box_a, &mp, cache_dir)?;
     let mb_ind = run_mesh_approach_c(def, inputs, box_b, &mp, cache_dir)?;
@@ -1703,4 +1845,408 @@ pub fn run_border_test(
     visuals.push(vs);
 
     Ok((all_stats, visuals))
+}
+
+/// Runs Spec v14 W8 planted-fault proofs (4 independent checks) and measures W8 on a region
+/// BEFORE any ground is raised beside rivers (`04_mesh_814`, `surf_102_start`, `204m_no_raise`)
+/// versus after Step 3's current fade-lift strip (`204m_with_strip`).
+pub fn run_w8_prove(
+    def: &WorldDefinition,
+    inputs: &BakeInputs,
+    region: RegionDef,
+    params: &Params,
+    cache_dir: &Path,
+    run_planted_proofs: bool,
+) -> Result<(), String> {
+    let layout = RegionLayout::PRODUCTION;
+    let threads = params.threads.max(1);
+    let ri0 = region.i0 - params.margin;
+    let rj0 = region.j0 - params.margin;
+    let rw = region.i1 + params.margin - ri0 + 1;
+    let rh = region.j1 + params.margin - rj0 + 1;
+    let coarse = solve_coarse_814(inputs, region.seed, region.face, ri0, rj0, rw, rh, params, cache_dir)?;
+
+    let entry = RegionEntry {
+        name: region.name.to_string(),
+        face: region.face,
+        tiles_per_edge: layout.tiles_per_edge(),
+        i0: 0,
+        j0: 0,
+        i1: 0,
+        j1: 0,
+    };
+    let mut spec = entry.region_spec(&layout, region.seed, SEED_WORLD_RADIUS_M, threads, region_inputs_id(def, region.seed), false);
+    spec.region = (region.i0, region.i1, region.j0, region.j1);
+    spec.margin = params.margin;
+    spec.check()?;
+
+    let t = layout.tile;
+    let tiles = spec.tiles();
+    let ti0 = tiles.iter().map(|id| id.ti).min().ok_or("no tiles")?;
+    let ti1 = tiles.iter().map(|id| id.ti).max().ok_or("no tiles")?;
+    let tj0 = tiles.iter().map(|id| id.tj).min().ok_or("no tiles")?;
+    let tj1 = tiles.iter().map(|id| id.tj).max().ok_or("no tiles")?;
+    let (x0, y0) = (ti0 as usize * t, tj0 as usize * t);
+    let (w, h) = ((ti1 - ti0 + 1) as usize * t, (tj1 - tj0 + 1) as usize * t);
+    let nloc = spec.local();
+    let face = Face(region.face);
+    let cell_m = planet_cache::window_reads::CELL_M;
+
+    let (base_102, _) = load_or_eval_avg102_2x2(inputs, region.seed, face, nloc, x0, y0, w, h, threads, cache_dir)?;
+
+    // 1. 04_mesh_814 (R=2.4 sharp 814m delta on 2x2 102m base, zero strip)
+    let mut surf_814 = vec![0.0f32; w * h];
+    par_fill_f32(&mut surf_814, w, threads, &|p| {
+        let qx = ((x0 + p % w) as f64 + 0.5) / LOCAL_PER_REGIONAL as f64;
+        let qy = ((y0 + p / w) as f64 + 0.5) / LOCAL_PER_REGIONAL as f64;
+        f64::from(base_102[p]) + coarse.mesh.eval_mls(&coarse.delta_z, qx, qy, params.mls_r_204_to_102)
+    });
+
+    // 2. Build 204 m starting surface (`surf_102_start`, zero strip) + 204 m erosion with ZERO fixed/raised beds
+    let face_204 = layout.regional * FINE204_PER_814;
+    let dx_204 = cell_m * LOCAL_PER_204 as f64;
+    let m204 = params.margin_204_cells;
+    let i0_204 = (x0 / LOCAL_PER_204).saturating_sub(m204);
+    let j0_204 = (y0 / LOCAL_PER_204).saturating_sub(m204);
+    let w_204 = w / LOCAL_PER_204 + 2 * m204;
+    let h_204 = h / LOCAL_PER_204 + 2 * m204;
+    let mesh204 = CompactVoronoi::build(region.seed, region.face, LEVEL_TAG_204, face_204, dx_204, i0_204, j0_204, w_204, h_204, threads);
+    let n204 = mesh204.len();
+    let base204 = load_or_eval_mesh_base(inputs, &mesh204, 2, threads, cache_dir)?;
+
+    let mut z204 = vec![0.0f64; n204];
+    let mut k204 = vec![1.0f64; n204];
+    let mut ro204 = vec![1.0f64; n204];
+    let orography = inputs.orography();
+    let rows_t = h_204.div_ceil(threads).max(1);
+    let coarse_ref = &coarse;
+    let mesh204_ref = &mesh204;
+    let base204_ref = &base204;
+    let r814 = params.mls_r_814_to_204;
+    std::thread::scope(|s| {
+        for (ci, ((zc, kc), rc)) in z204
+            .chunks_mut(rows_t * w_204)
+            .zip(k204.chunks_mut(rows_t * w_204))
+            .zip(ro204.chunks_mut(rows_t * w_204))
+            .enumerate()
+        {
+            s.spawn(move || {
+                let start = ci * rows_t * w_204;
+                for local in 0..zc.len() {
+                    let idx = start + local;
+                    let (px, py) = mesh204_ref.global_pos(idx);
+                    let dz_broad = coarse_ref.mesh.eval_mls(&coarse_ref.delta_z, px / FINE204_PER_814 as f64, py / FINE204_PER_814 as f64, r814);
+                    let zb = f64::from(base204_ref[idx]);
+                    zc[local] = zb + dz_broad;
+                    let d = mesh204_ref.site_dir(idx);
+                    kc[local] = k5_erodibility(inputs.carve_factor(d) * inputs.climate_k(d, zb).k, K5_K_EXPONENT);
+                    let ro = runoff_mm(orography.precipitation_mm(d), orography.temperature_c(d));
+                    rc[local] = discharge_weight(ro);
+                }
+            });
+        }
+    });
+
+    let r204 = params.mls_r_204_to_102;
+    let delta204_start: Vec<f32> = z204.iter().zip(&base204).map(|(&z, &b)| (z - f64::from(b)) as f32).collect();
+    let mut surf_102_start = vec![0.0f32; w * h];
+    par_fill_f32(&mut surf_102_start, w, threads, &|p| {
+        let qx = ((x0 + p % w) as f64 + 0.5) / LOCAL_PER_204 as f64;
+        let qy = ((y0 + p / w) as f64 + 0.5) / LOCAL_PER_204 as f64;
+        f64::from(base_102[p]) + mesh204.eval_mls(&delta204_start, qx, qy, r204)
+    });
+
+    // Hollow diagnostic on z204_with_cuts (lowering only)
+    let core_c = 0.90;
+    let mut z204_with_cuts = z204.clone();
+    {
+        let pad_core = libm::ceil(core_c + 1.5) as isize;
+        for e in &coarse.rivers_50km2 {
+            if e.area_m2 < params.fixed_river_min_m2 {
+                continue;
+            }
+            let min_x = libm::floor(e.x0.min(e.x1)) as isize - pad_core - i0_204 as isize;
+            let max_x = libm::ceil(e.x0.max(e.x1)) as isize + pad_core - i0_204 as isize;
+            let min_y = libm::floor(e.y0.min(e.y1)) as isize - pad_core - j0_204 as isize;
+            let max_y = libm::ceil(e.y0.max(e.y1)) as isize + pad_core - j0_204 as isize;
+            if max_x < 0 || max_y < 0 || min_x >= w_204 as isize || min_y >= h_204 as isize {
+                continue;
+            }
+            let ex = e.x1 - e.x0;
+            let ey = e.y1 - e.y0;
+            let len2 = ex * ex + ey * ey;
+            if len2 < 1.0e-12 {
+                continue;
+            }
+            for y in (min_y.max(0) as usize)..=(max_y.min(h_204 as isize - 1) as usize) {
+                let gy = (j0_204 + y) as i64;
+                for x in (min_x.max(0) as usize)..=(max_x.min(w_204 as isize - 1) as usize) {
+                    let gx = (i0_204 + x) as i64;
+                    let (fx, fy) = site_frac(region.seed, region.face, LEVEL_TAG_204, gx, gy);
+                    let px = gx as f64 + fx;
+                    let py = gy as f64 + fy;
+                    let ts = (((px - e.x0) * ex + (py - e.y0) * ey) / len2).clamp(0.0, 1.0);
+                    if libm::hypot(px - (e.x0 + ts * ex), py - (e.y0 + ts * ey)) <= core_c {
+                        let idx = y * w_204 + x;
+                        let zb = e.z0 + ts * (e.z1 - e.z0);
+                        if zb < z204_with_cuts[idx] {
+                            z204_with_cuts[idx] = zb;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let (_, _, depth_cut, _) = detect_hollows_204(&mesh204, &z204_with_cuts);
+    let site_in_hollow: Vec<bool> = depth_cut.iter().map(|&d| d > 0.5).collect();
+
+    // 3. 204 m solve with ZERO bed raising (no fixed beds, no floor lift — purely eroding 204 m ground!)
+    let mut z204_noraise = z204.clone();
+    let mut outlet_nr = vec![false; n204];
+    for y in 0..h_204 {
+        for x in 0..w_204 {
+            let i = y * w_204 + x;
+            if x == 0 || y == 0 || x + 1 == w_204 || y + 1 == h_204 || z204_noraise[i] <= 0.0 {
+                outlet_nr[i] = true;
+            }
+        }
+    }
+    let up_zero = vec![0.0f64; n204];
+    let none_opt = vec![None; n204];
+    let zero_w = vec![0.0f64; n204];
+    let _ = solve_voronoi_level(
+        &mesh204,
+        &mut z204_noraise,
+        &k204,
+        &up_zero,
+        &ro204,
+        &outlet_nr,
+        &none_opt,
+        &none_opt,
+        &zero_w,
+        &params.mesh_204,
+        0.0,
+    );
+    let delta204_nr: Vec<f32> = z204_noraise.iter().zip(&base204).map(|(&z, &b)| (z - f64::from(b)) as f32).collect();
+    let mut surf_102_noraise = vec![0.0f32; w * h];
+    par_fill_f32(&mut surf_102_noraise, w, threads, &|p| {
+        let qx = ((x0 + p % w) as f64 + 0.5) / LOCAL_PER_204 as f64;
+        let qy = ((y0 + p / w) as f64 + 0.5) / LOCAL_PER_204 as f64;
+        f64::from(base_102[p]) + mesh204.eval_mls(&delta204_nr, qx, qy, r204)
+    });
+
+    // 4. Current Step 3 204 m solve (with fixed >=300km2 beds and fade lift) for direct comparison
+    let mut p_strip = *params;
+    p_strip.switches.fine_base = true;
+    p_strip.switches.mesh_erosion = true;
+    p_strip.switches.fixed_rivers = true;
+    p_strip.switches.l13_hollows = false;
+    let run_strip = run_fine_204_from_coarse(def, inputs, region, &coarse, &p_strip, cache_dir)?;
+    let surf_102_strip = &run_strip.stage("05_mesh_204").expect("05_mesh_204").z;
+
+    println!("\n=== Spec v14 W8 Audit: {} (margin={}, 3km rim, nearest river, 5m barrier, >=200km2) ===", region.name, params.margin);
+    for (label, surf) in [
+        ("04_mesh_814   (R=2.4, zero strip)    ", &surf_814),
+        ("surf_102_start(R=4.0, BEFORE strip)  ", &surf_102_start),
+        ("204m_no_raise (204m, ZERO floor lift)", &surf_102_noraise),
+        ("204m_w_strip  (Step 3 current lift)  ", surf_102_strip),
+    ] {
+        let s = measure_w8_on_102(
+            &coarse.rivers_50km2,
+            params.metric_river_min_m2,
+            surf,
+            x0,
+            y0,
+            w,
+            h,
+            cell_m,
+            &mesh204,
+            &site_in_hollow,
+        );
+        println!(
+            "  {label} | len={:6.1}km | >20m={:6.2}% (in_hol={:3.0}%, p99={:5.1}m, max={:5.1}m) | under>5m={:6.2}% (in_hol={:3.0}%, max={:5.1}m)",
+            s.total_len_km,
+            s.over_20m_pct,
+            s.over_20m_in_hollow_pct,
+            s.w8_p99_m,
+            s.w8_max_m,
+            s.under_over_5m_pct,
+            s.under_over_5m_in_hollow_pct,
+            s.under_max_m,
+        );
+    }
+
+    if !run_planted_proofs {
+        return Ok(());
+    }
+
+    println!("\n=== Spec v14 W8 Planted-Fault Tool Proofs (on {} >=200km2 river geometry) ===", region.name);
+    let rim_f = 3000.0 / cell_m;
+
+    // Subdivide >=200km2 edges into ~90 m sub-edges (matching evaluate_w8_bins AABB filter so 1 sub_edge == 1 W8Bin)
+    let rad_f = 600.0 / cell_m;
+    let mut sub_edges: Vec<RiverEdge204> = Vec::new();
+    for e in &coarse.rivers_50km2 {
+        if e.area_m2 < params.metric_river_min_m2 {
+            continue;
+        }
+        let lx0 = e.x0 * LOCAL_PER_204 as f64 - 0.5 - x0 as f64;
+        let ly0 = e.y0 * LOCAL_PER_204 as f64 - 0.5 - y0 as f64;
+        let lx1 = e.x1 * LOCAL_PER_204 as f64 - 0.5 - x0 as f64;
+        let ly1 = e.y1 * LOCAL_PER_204 as f64 - 0.5 - y0 as f64;
+        let len_m = libm::hypot(lx1 - lx0, ly1 - ly0) * cell_m;
+        if len_m < 1.0 {
+            continue;
+        }
+        let n_sub = (libm::ceil(len_m / 90.0) as usize).max(1);
+        for k in 0..n_sub {
+            let t0 = k as f64 / n_sub as f64;
+            let t1 = (k + 1) as f64 / n_sub as f64;
+            let se = RiverEdge204 {
+                x0: e.x0 + t0 * (e.x1 - e.x0),
+                y0: e.y0 + t0 * (e.y1 - e.y0),
+                z0: e.z0 + t0 * (e.z1 - e.z0),
+                x1: e.x0 + t1 * (e.x1 - e.x0),
+                y1: e.y0 + t1 * (e.y1 - e.y0),
+                z1: e.z0 + t1 * (e.z1 - e.z0),
+                area_m2: e.area_m2,
+            };
+            let slx0 = se.x0 * LOCAL_PER_204 as f64 - 0.5 - x0 as f64;
+            let sly0 = se.y0 * LOCAL_PER_204 as f64 - 0.5 - y0 as f64;
+            let slx1 = se.x1 * LOCAL_PER_204 as f64 - 0.5 - x0 as f64;
+            let sly1 = se.y1 * LOCAL_PER_204 as f64 - 0.5 - y0 as f64;
+            if slx0.max(slx1) + rad_f < 0.0
+                || sly0.max(sly1) + rad_f < 0.0
+                || slx0.min(slx1) - rad_f >= w as f64
+                || sly0.min(sly1) - rad_f >= h as f64
+            {
+                continue;
+            }
+            sub_edges.push(se);
+        }
+    }
+
+    // Proof 1: Flat 1000 m ground, 4.0% of in-core river length raised by +40 m
+    let flat_ground = vec![1000.0f32; w * h];
+    let mut flat_edges: Vec<RiverEdge204> = sub_edges
+        .iter()
+        .copied()
+        .map(|mut e| {
+            e.z0 = 1000.0;
+            e.z1 = 1000.0;
+            e
+        })
+        .collect();
+    let (s_flat0, bins_flat0) = evaluate_w8_bins(&flat_edges, params.metric_river_min_m2, &flat_ground, x0, y0, w, h, cell_m, None, None);
+    let target_len_m = s_flat0.total_len_km * 1000.0 * 0.04;
+    let mut planted_len_m = 0.0f64;
+    let mut planted_pts: Vec<(f64, f64)> = Vec::new();
+    for e in &mut flat_edges {
+        let mx = 0.5 * (e.x0 + e.x1) * LOCAL_PER_204 as f64 - 0.5 - x0 as f64;
+        let my = 0.5 * (e.y0 + e.y1) * LOCAL_PER_204 as f64 - 0.5 - y0 as f64;
+        if mx >= rim_f && mx < w as f64 - rim_f && my >= rim_f && my < h as f64 - rim_f && planted_len_m < target_len_m {
+            let l_m = libm::hypot(e.x1 - e.x0, e.y1 - e.y0) * LOCAL_PER_204 as f64 * cell_m;
+            e.z0 += 40.0;
+            e.z1 += 40.0;
+            planted_len_m += l_m;
+            planted_pts.push((mx, my));
+        }
+    }
+    let _ = bins_flat0;
+    let planted_pct = 100.0 * planted_len_m / (s_flat0.total_len_km * 1000.0);
+    let (s_flat1, _) = evaluate_w8_bins(&flat_edges, params.metric_river_min_m2, &flat_ground, x0, y0, w, h, cell_m, None, None);
+    println!(
+        "  [Proof 1: Flat +40m river]   planted={:.2}% | baseline={:.2}% -> measured={:.2}% (under>5m={:.2}%)",
+        planted_pct, s_flat0.over_20m_pct, s_flat1.over_20m_pct, s_flat1.under_over_5m_pct
+    );
+
+    // Proof 2: True lateral dyke (ground directly under the raised 4.0% river ALSO raised to 1040 m within 150 m,
+    // so under_exc == 0 m and ONLY lateral ground 200..600 m away can trigger W8!)
+    let mut dyke_ground = flat_ground.clone();
+    for &(px, py) in &planted_pts {
+        let ix0 = (libm::floor(px - 2.0) as isize).max(0) as usize;
+        let ix1 = (libm::ceil(px + 2.0) as isize).min(w as isize - 1) as usize;
+        let iy0 = (libm::floor(py - 2.0) as isize).max(0) as usize;
+        let iy1 = (libm::ceil(py + 2.0) as isize).min(h as isize - 1) as usize;
+        for gy in iy0..=iy1 {
+            for gx in ix0..=ix1 {
+                if libm::hypot(gx as f64 - px, gy as f64 - py) * cell_m <= 150.0 {
+                    dyke_ground[gy * w + gx] = 1040.0;
+                }
+            }
+        }
+    }
+    let (s_dyke, _) = evaluate_w8_bins(&flat_edges, params.metric_river_min_m2, &dyke_ground, x0, y0, w, h, cell_m, None, None);
+    println!(
+        "  [Proof 2: Lateral dyke only] planted={:.2}% | measured={:.2}% (under>5m={:.2}%, max={:.1}m)",
+        planted_pct, s_dyke.over_20m_pct, s_dyke.under_over_5m_pct, s_dyke.w8_max_m
+    );
+
+    // Proof 3: Ridge barrier exclusion (surround the 1040 m dyke with a 1050 m ridge at 150..320 m -> +10 m > 5 m barrier)
+    let mut barrier_ground = dyke_ground.clone();
+    for &(px, py) in &planted_pts {
+        let ix0 = (libm::floor(px - 4.0) as isize).max(0) as usize;
+        let ix1 = (libm::ceil(px + 4.0) as isize).min(w as isize - 1) as usize;
+        let iy0 = (libm::floor(py - 4.0) as isize).max(0) as usize;
+        let iy1 = (libm::ceil(py + 4.0) as isize).min(h as isize - 1) as usize;
+        for gy in iy0..=iy1 {
+            for gx in ix0..=ix1 {
+                let d_m = libm::hypot(gx as f64 - px, gy as f64 - py) * cell_m;
+                if d_m > 150.0 && d_m <= 320.0 && barrier_ground[gy * w + gx] < 1040.0 {
+                    barrier_ground[gy * w + gx] = 1050.0;
+                }
+            }
+        }
+    }
+    let (s_bar, _) = evaluate_w8_bins(&flat_edges, params.metric_river_min_m2, &barrier_ground, x0, y0, w, h, cell_m, None, None);
+    println!(
+        "  [Proof 3: +10m ridge wall]   planted={:.2}% | measured={:.2}% (must drop near 0% due to 5m barrier)",
+        planted_pct, s_bar.over_20m_pct
+    );
+
+    // Proof 4: Real terrain (`surf_102_start`) + 4.0% planted fault on currently clean (`max_exc <= 20 m`) in-core length,
+    // lifting each planted sub-edge to `max(z_orig, ground_under) + 40.0 m` (so buried R=4.0 canyons still rise +40 m above ground!).
+    let (s_real0, bins_real0) = evaluate_w8_bins(&sub_edges, params.metric_river_min_m2, &surf_102_start, x0, y0, w, h, cell_m, None, None);
+    let real_target_m = s_real0.total_len_km * 1000.0 * 0.04;
+    let mut real_planted_m = 0.0f64;
+    let mut real_edges = sub_edges.clone();
+    assert_eq!(real_edges.len(), bins_real0.len());
+    for (e, b) in real_edges.iter_mut().zip(&bins_real0) {
+        if b.in_core && b.max_exc <= 20.0 && real_planted_m < real_target_m {
+            let g0 = sample_bilinear_f32(
+                &surf_102_start,
+                w,
+                h,
+                e.x0 * LOCAL_PER_204 as f64 - 0.5 - x0 as f64,
+                e.y0 * LOCAL_PER_204 as f64 - 0.5 - y0 as f64,
+            );
+            let g1 = sample_bilinear_f32(
+                &surf_102_start,
+                w,
+                h,
+                e.x1 * LOCAL_PER_204 as f64 - 0.5 - x0 as f64,
+                e.y1 * LOCAL_PER_204 as f64 - 0.5 - y0 as f64,
+            );
+            e.z0 = e.z0.max(g0) + 40.0;
+            e.z1 = e.z1.max(g1) + 40.0;
+            real_planted_m += b.len_m;
+        }
+    }
+    let real_planted_pct = 100.0 * real_planted_m / (s_real0.total_len_km * 1000.0);
+    let (s_real1, _) = evaluate_w8_bins(&real_edges, params.metric_river_min_m2, &surf_102_start, x0, y0, w, h, cell_m, None, None);
+    let delta_pct = s_real1.over_20m_pct - s_real0.over_20m_pct;
+    println!(
+        "  [Proof 4: Real {} +40m]     planted={:.2}% | base={:.2}% -> planted={:.2}% (delta={:+.2}%)",
+        region.name, real_planted_pct, s_real0.over_20m_pct, s_real1.over_20m_pct, delta_pct
+    );
+
+    if (s_flat1.over_20m_pct - planted_pct).abs() > 0.5
+        || (s_dyke.over_20m_pct - planted_pct).abs() > 0.5
+        || s_bar.over_20m_pct > 0.3
+        || (delta_pct - real_planted_pct).abs() > 0.5
+    {
+        return Err("W8 planted-fault proof FAILED tolerance".into());
+    }
+    println!("  W8 PLANTED-FAULT PROOF PASS.");
+    Ok(())
 }

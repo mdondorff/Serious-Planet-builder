@@ -318,7 +318,6 @@ impl CompactVoronoi {
         let inv_r = 1.0 / radius_cells;
         let (mut m00, mut m01, mut m02, mut m11, mut m12, mut m22) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         let (mut b0, mut b1, mut b2) = (0.0, 0.0, 0.0);
-        let (mut vmin, mut vmax) = (f64::INFINITY, f64::NEG_INFINITY);
 
         for y in y_lo..=y_hi {
             let gy = (self.j0 + y) as i64;
@@ -336,12 +335,6 @@ impl CompactVoronoi {
                 let omq2 = omq * omq;
                 let w = omq2 * omq2 * (4.0 * q + 1.0);
                 let val = f64::from(vals[row + x]);
-                if val < vmin {
-                    vmin = val;
-                }
-                if val > vmax {
-                    vmax = val;
-                }
                 m00 += w;
                 m01 += w * dx;
                 m02 += w * dy;
@@ -369,10 +362,7 @@ impl CompactVoronoi {
         if libm::fabs(det) <= 1.0e-12 * m00 * m00 * m00 {
             return wavg;
         }
-        let est = (c00 * b0 + c01 * b1 + c02 * b2) / det;
-        // Soft guard only against ill-conditioned boundary extrapolation (never a 4-cell hard clamp)
-        let pad = 0.25 * (vmax - vmin);
-        est.clamp(vmin - pad, vmax + pad)
+        (c00 * b0 + c01 * b1 + c02 * b2) / det
     }
 
     /// Exact measured heap bytes per site of the persistent mesh topology (`nbr_mask` + `area_q16`).

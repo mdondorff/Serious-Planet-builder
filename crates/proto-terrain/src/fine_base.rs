@@ -20,7 +20,7 @@ use planet_generators::global::read_elevation_c1;
 use planet_generators::runoff::{discharge_weight, pet_mm, runoff_mm};
 use planet_world_def::WorldDefinition;
 
-use crate::base_cache::{load_or_eval_ref_base, local_dir, par_fill_f32};
+use crate::base_cache::{load_or_eval_avg102_2x2, load_or_eval_ref_base, local_dir, par_fill_f32};
 use crate::control::{RunOutput, StageSurface};
 use crate::params::Params;
 use crate::regions::RegionDef;
@@ -144,11 +144,16 @@ pub fn run_fine_base(
 
     let t_chain = Instant::now();
 
-    // Stage 2: Fine base inputs — cached 102 m tile+halo grid for K7, and 4x4 area-averaged 814 m grid for K5 (B1, B2)
+    // Stage 2: Fine base inputs — cached 2x2 area-averaged 102 m tile+halo grid and 4x4 area-averaged 814 m grid (Rule 7)
     let t2 = Instant::now();
     let (hx0, hy0) = (x0 - halo, y0 - halo);
     let (hw, hh) = (w + 2 * halo, h + 2 * halo);
-    let (fine_halo, _) = load_or_eval_ref_base(inputs, region.seed, face, nloc, hx0, hy0, hw, hh, threads, cache_dir)?;
+    let (fine_halo, _) = load_or_eval_avg102_2x2(inputs, region.seed, face, nloc, hx0, hy0, hw, hh, threads, cache_dir)?;
+    let mut base_102 = vec![0.0f32; w * h];
+    for y in 0..h {
+        let src = (y + halo) * hw + halo;
+        base_102[y * w..(y + 1) * w].copy_from_slice(&fine_halo[src..src + w]);
+    }
 
     let (ri0, rj0) = (region.i0 - spec.margin, region.j0 - spec.margin);
     let (rw, rh) = (region.i1 + spec.margin - ri0 + 1, region.j1 + spec.margin - rj0 + 1);
@@ -165,11 +170,10 @@ pub fn run_fine_base(
     par_fill_f32(&mut stored_base_l, w, threads, &|p| stored_base_fn(local_dir(face, nloc, x0 + p % w, y0 + p / w)));
     let t2_s = t2.elapsed().as_secs_f64();
 
-    // The bake's 102 m base is the clean direct evaluation (`ref_base`), zero 611 m error.
     stages.push(StageSurface {
         id: "02_base".into(),
-        title: "2 BASE (102m FINE)".into(),
-        z: ref_base.clone(),
+        title: "2 BASE (102m 2x2)".into(),
+        z: base_102.clone(),
         elapsed_s: t2_s,
     });
 
@@ -203,7 +207,7 @@ pub fn run_fine_base(
     let mut s0 = vec![0.0f32; w * h];
     par_fill_f32(&mut s0, w, threads, &|p| {
         let d = local_dir(face, nloc, x0 + p % w, y0 + p / w);
-        f64::from(ref_base[p]) + regional(d)
+        f64::from(base_102[p]) + regional(d)
     });
     let t4_s = t4.elapsed().as_secs_f64();
     stages.push(StageSurface {
