@@ -1,0 +1,1 @@
+- 2026-12-28 **sl-003-adr-readme-sync** (`SL-003` PR2a; `CON-23`, `ADR 0078`: synced 28 status and amendment back-references in `docs/adr/README.md` against each ADR's authoritative `Status:` line with zero edits to accepted ADR files).
