@@ -2,7 +2,7 @@
 //! side of a range than on its lee; an interior far from the sea is drier than a coast; more iterations barely change it; its preview writes the same bytes whatever the thread count. GPU-free.
 
 use planet_core::Vec3;
-use planet_generators::orography::{aridity_index, BaseElevation, Orography, ANNUAL_WIND, OROGRAPHY_VERSION, SEASONS};
+use planet_generators::orography::{aridity_index, BaseElevation, MonsoonLand, Orography, ANNUAL_WIND, OROGRAPHY_VERSION, SEASONS};
 
 /// A made-up planet: the sea west of longitude -40 degrees, land east of it, a ridge of 3,000 m along longitude 0 (1.5 degrees of standard deviation, about 120 km at 45 N).
 struct Ridge;
@@ -131,6 +131,37 @@ fn more_iterations_change_the_annual_precipitation_by_under_two_percent_on_avera
         "the 95th percentile of the point changes is {:.1} %",
         100.0 * changes[changes.len() * 19 / 20]
     );
+}
+
+// spec: GEN-117
+#[test]
+fn the_smooth_land_field_keeps_the_climates_properties() {
+    let smooth = |cells, threads| Orography::build_land(5, &Ridge, cells, &SEASONS, MonsoonLand::Smooth, threads);
+    let (one, four) = (smooth(24, 1), smooth(24, 4));
+    for (lon, lat) in [(0.0, 45.0), (-20.0, 10.0), (30.0, -50.0), (170.0, 70.0), (45.0, 35.26)] {
+        let d = at(lon, lat);
+        assert_eq!(one.precipitation_mm(d).to_bits(), four.precipitation_mm(d).to_bits(), "the bits do not depend on the threads");
+        assert_eq!(one.wind(0, d).x.to_bits(), four.wind(0, d).x.to_bits());
+    }
+    let o = smooth(CELLS, 4);
+    let (windward, lee) = (o.precipitation_mm(at(-1.0, 45.0)), o.precipitation_mm(at(4.0, 45.0)));
+    assert!(windward > 2.0 * lee, "windward {windward:.0} mm against lee {lee:.0} mm");
+    let (coast, interior) = (o.precipitation_mm(at(-38.0, 45.0)), o.precipitation_mm(at(60.0, 45.0)));
+    assert!(coast > 1.1 * interior, "coast {coast:.0} mm against interior {interior:.0} mm");
+    // The west coast at 15 N: the monsoon blows from the sea in the northern summer and from the land in the winter.
+    let coast = at(-40.0, 15.0);
+    let east = Vec3::new(-coast.y, coast.x, 0.0).normalized();
+    let still = Orography::build(5, &Ridge, 24, &SEASONS.map(|s| planet_generators::orography::Season { monsoon: 0.0, ..s }), 2);
+    let onshore = |k: usize| (o.wind(k, coast) + still.wind(k, coast) * -1.0).dot(east);
+    assert!(onshore(0) > 3.0 && onshore(1) < -3.0, "onshore {:.1} m/s in summer, {:.1} m/s in winter", onshore(0), onshore(1));
+    let tw = planet_core::cube::TangentWarp;
+    for f in 0..6u8 {
+        for k in 0..32 {
+            let t = -0.9 + 1.8 * f64::from(k) / 31.0;
+            let p = |s: f64| o.precipitation_mm(planet_core::cube::face_to_direction(&tw, planet_core::Face(f), s, t));
+            assert!((p(1.0 - 1e-7) - p(1.0 + 1e-7)).abs() < 0.5, "a jump across the edge of face {f} at {t}");
+        }
+    }
 }
 
 // spec: GEN-130
