@@ -933,7 +933,20 @@ impl WorldTerrain {
     /// [`WorldTerrain::set_definition`] or [`WorldTerrain::try_set_relief_definition`] instead).
     pub fn set_surface_material_only(&self, def: Arc<WorldDefinition>) -> Result<(), String> {
         let mut current = crate::stall::write(&self.def, "definition lock (write)");
-        if let Some(reason) = non_surface_material_difference(&current, &def) {
+        if let Some(reason) = non_surface_material_difference(&current, &def, false) {
+            return Err(reason);
+        }
+        *current = def;
+        Ok(())
+    }
+
+    /// Replace the definition by one that differs from the live one in `[cover.*]` and/or `[surface_material.*]` alone (`WDEF-024`, `WDEF-022`):
+    /// neither enters `hash`, `base_hash`, heights, regions, floods, or `MaterialRules` tile caches; `CoverFeed::plan` picks up the new cover
+    /// kind table and re-keys placement cells on the next frame. Any difference in `hash`, `base_hash`, any body's regions, or any body's relief
+    /// table is refused and nothing changes.
+    pub fn set_cover_and_surface_material_only(&self, def: Arc<WorldDefinition>) -> Result<(), String> {
+        let mut current = crate::stall::write(&self.def, "definition lock (write)");
+        if let Some(reason) = non_surface_material_difference(&current, &def, true) {
             return Err(reason);
         }
         *current = def;
@@ -2011,11 +2024,11 @@ impl StoreCheck {
     }
 }
 
-/// Returns an actionable refusal reason if `next` differs from `current` in anything other than surface-material tables:
+/// Returns an actionable refusal reason if `next` differs from `current` in anything outside the allowed live-swap tables:
 /// `base_hash`, `hash`, any body's regions (including surface types and mode-0 polygon points omitted from
-/// `Stamp::content_hash`, WDEF-012/WDEF-022), any body's relief table (WDEF-023), or any body's cover kind
-/// table (WDEF-024).
-fn non_surface_material_difference(current: &WorldDefinition, next: &WorldDefinition) -> Option<String> {
+/// `Stamp::content_hash`, WDEF-012/WDEF-022), any body's relief table (WDEF-023), and — unless `allow_cover` is true —
+/// any body's cover kind table (WDEF-024).
+fn non_surface_material_difference(current: &WorldDefinition, next: &WorldDefinition, allow_cover: bool) -> Option<String> {
     if next.base_hash() != current.base_hash() || next.hash() != current.hash() {
         return Some(format!(
             "not a surface-material-only change (hash {:016x} against {:016x}, base {:016x} against {:016x}): use set_definition",
@@ -2051,13 +2064,15 @@ fn non_surface_material_difference(current: &WorldDefinition, next: &WorldDefini
             return Some(format!("not a surface-material-only change (body {} relief table differs): use set_definition", body.0));
         }
     }
-    let cover_bodies: std::collections::BTreeSet<BodyId> = current.cover_bodies().chain(next.cover_bodies()).collect();
-    for body in cover_bodies {
-        if next.explicit_cover(body) != current.explicit_cover(body)
-            && next.explicit_cover(body).map(planet_world_def::cover::CoverKindTable::words)
-                != current.explicit_cover(body).map(planet_world_def::cover::CoverKindTable::words)
-        {
-            return Some(format!("not a surface-material-only change (body {} cover kind table differs): use set_definition", body.0));
+    if !allow_cover {
+        let cover_bodies: std::collections::BTreeSet<BodyId> = current.cover_bodies().chain(next.cover_bodies()).collect();
+        for body in cover_bodies {
+            if next.explicit_cover(body) != current.explicit_cover(body)
+                && next.explicit_cover(body).map(planet_world_def::cover::CoverKindTable::words)
+                    != current.explicit_cover(body).map(planet_world_def::cover::CoverKindTable::words)
+            {
+                return Some(format!("not a surface-material-only change (body {} cover kind table differs): use set_definition", body.0));
+            }
         }
     }
     None

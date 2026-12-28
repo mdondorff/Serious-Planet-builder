@@ -225,6 +225,51 @@ fn a_material_only_swap_refuses_region_surface_type_mode0_points_relief_and_cove
     assert_eq!(world.counters().field_builds, builds, "pure surface-material swap triggers zero field rebuilds");
 }
 
+// spec: WDEF-024, WDEF-022, WDEF-023, CON-29
+#[test]
+fn a_cover_and_material_swap_keeps_field_and_epoch_while_refusing_region_and_relief_changes() {
+    use planet_world_def::cover::CoverKindTable;
+    use planet_world_def::relief::ReliefTable;
+
+    let mut base = definition_with_a_hill();
+    base.put_item_spec(BodyId::PLANET, region_item(100, 1, 0.0, 0.0)).unwrap();
+    base.set_relief(BodyId::PLANET, ReliefTable::earth());
+    base.set_cover(BodyId::PLANET, CoverKindTable::earth()).unwrap();
+
+    let world = WorldTerrain::open(base, 16).unwrap();
+    let first_field = world.field().unwrap();
+    let epoch = world.geometry_epoch();
+    let builds = world.counters().field_builds;
+
+    // Cover-only hot-swap succeeds with zero field rebuilds and unchanged epoch.
+    let mut edited_cover = CoverKindTable::earth();
+    edited_cover.kinds[0].spacing_m += 1.0;
+    let updated = planet::worldload::apply_cover_preserving_items(&world.definition(), edited_cover.clone(), BodyId::PLANET).unwrap();
+    world.set_cover_and_surface_material_only(Arc::new(updated)).unwrap();
+    assert_eq!(world.geometry_epoch(), epoch);
+    assert!(Arc::ptr_eq(&first_field, &world.field().unwrap()));
+    assert_eq!(world.counters().field_builds, builds);
+    assert_eq!(world.definition().cover(BodyId::PLANET).as_ref(), &edited_cover);
+
+    // Still refuses mode-0 region surface type change.
+    let current = world.definition();
+    let mut region_edited = (*current).clone();
+    region_edited.put_item_spec(BodyId::PLANET, region_item(100, 2, 0.0, 0.0)).unwrap();
+    let err = world.set_cover_and_surface_material_only(Arc::new(region_edited)).unwrap_err();
+    assert!(err.contains("region"), "expected region refusal, got: {err}");
+
+    // Still refuses relief table change.
+    let mut relief_edited = (*current).clone();
+    let mut relief = ReliefTable::earth();
+    relief.recipes[0].amplitude_m += 2.0;
+    relief_edited.set_relief(BodyId::PLANET, relief);
+    let err = world.set_cover_and_surface_material_only(Arc::new(relief_edited)).unwrap_err();
+    assert!(err.contains("relief"), "expected relief refusal, got: {err}");
+
+    assert!(Arc::ptr_eq(&current, &world.definition()));
+    assert_eq!(world.geometry_epoch(), epoch);
+}
+
 fn node(tile: TileId, d: Vec3) -> TerrainDraw {
     TerrainDraw {
         tile,

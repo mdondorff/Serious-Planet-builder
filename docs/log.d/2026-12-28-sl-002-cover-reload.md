@@ -1,0 +1,1 @@
+- 2026-12-28 **sl-002-cover-reload** (`SL-002`; WDEF-024, WDEF-022, WDEF-023, CON-29: classified `[cover.*]` edits in `worldload::classify_world_change`, added `apply_cover_preserving_items` and `WorldTerrain::set_cover_and_surface_material_only`, and wired live zero-rebake `[cover]` hot-reload in `window::reload_world`).

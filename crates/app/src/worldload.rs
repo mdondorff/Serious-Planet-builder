@@ -10,6 +10,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use planet_world_def::cover::CoverKindTable;
 use planet_world_def::relief::ReliefTable;
 use planet_world_def::surface_material::SurfaceMaterialTable;
 use planet_world_def::toml_io::{parse_definition, to_toml, RELIEF_KEY};
@@ -46,12 +47,14 @@ pub enum WorldReload {
 /// Classification of the difference between the live [`WorldDefinition`] and a newly loaded `world.toml`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorldChange {
-    /// No difference in base nodes, height field, surface material table, or relief table for the body.
+    /// No difference in base nodes, height field, surface material table, cover kind table, or relief table for the body.
     Unchanged,
     /// Only `[surface_material.<body>]` changed: safe to hot-swap immediately with zero tile re-bake.
     SurfaceMaterialOnly,
-    /// `[relief.<body>]` changed on disk (and possibly `[surface_material.<body>]` alongside it).
-    ReliefChanged { surface_material_changed: bool },
+    /// `[cover.<body>]` changed on disk (and possibly `[surface_material.<body>]` alongside it): safe to hot-swap without terrain re-bake (`WDEF-024`).
+    CoverChanged { surface_material_changed: bool },
+    /// `[relief.<body>]` changed on disk (and possibly `[surface_material.<body>]` and/or `[cover.<body>]` alongside it).
+    ReliefChanged { surface_material_changed: bool, cover_changed: bool },
     /// Base generator nodes or `world.height_field` changed (`base_hash` differs): requires reopen.
     BaseChanged { changed_keys: Vec<String> },
 }
@@ -155,9 +158,12 @@ pub fn classify_world_change(current: &WorldDefinition, loaded: &WorldDefinition
         return WorldChange::BaseChanged { changed_keys: changed.into_iter().collect() };
     }
     let sm_changed = current.surface_material(body).as_ref() != loaded.surface_material(body).as_ref();
+    let cover_changed = current.cover(body).words() != loaded.cover(body).words();
     let relief_changed = current.relief_canonical_bytes(body) != loaded.relief_canonical_bytes(body);
     if relief_changed {
-        WorldChange::ReliefChanged { surface_material_changed: sm_changed }
+        WorldChange::ReliefChanged { surface_material_changed: sm_changed, cover_changed }
+    } else if cover_changed {
+        WorldChange::CoverChanged { surface_material_changed: sm_changed }
     } else if sm_changed {
         WorldChange::SurfaceMaterialOnly
     } else {
@@ -166,7 +172,7 @@ pub fn classify_world_change(current: &WorldDefinition, loaded: &WorldDefinition
 }
 
 /// Returns a clone of `current` with `body`'s [`SurfaceMaterialTable`] replaced by `table`, preserving every
-/// authored item, region, node, chunk stage, and relief table while asserting neither `base_hash` nor `hash` changes.
+/// authored item, region, node, chunk stage, cover table, and relief table while asserting neither `base_hash` nor `hash` changes.
 pub fn apply_surface_material_preserving_items(
     current: &WorldDefinition,
     table: SurfaceMaterialTable,
@@ -176,6 +182,18 @@ pub fn apply_surface_material_preserving_items(
     updated.set_surface_material(body, table)?;
     if updated.base_hash() != current.base_hash() || updated.hash() != current.hash() {
         return Err("internal error: surface_material swap unexpectedly mutated world definition hash".to_string());
+    }
+    Ok(updated)
+}
+
+/// Returns a clone of `current` with `body`'s [`CoverKindTable`] replaced by `table`, preserving every
+/// authored item, region, node, chunk stage, surface-material table, and relief table while asserting neither
+/// `base_hash` nor `hash` changes (`WDEF-024`).
+pub fn apply_cover_preserving_items(current: &WorldDefinition, table: CoverKindTable, body: BodyId) -> Result<WorldDefinition, String> {
+    let mut updated = current.clone();
+    updated.set_cover(body, table)?;
+    if updated.base_hash() != current.base_hash() || updated.hash() != current.hash() {
+        return Err("internal error: cover swap unexpectedly mutated world definition hash".to_string());
     }
     Ok(updated)
 }
@@ -463,13 +481,16 @@ mod tests {
         relief_only.set_relief(BodyId::PLANET, sample_relief_table(18.0));
         assert_eq!(
             classify_world_change(&base, &relief_only, BodyId::PLANET),
-            WorldChange::ReliefChanged { surface_material_changed: false }
+            WorldChange::ReliefChanged { surface_material_changed: false, cover_changed: false }
         );
 
         // Relief + surface material together.
         let mut both = relief_only.clone();
         both.set_surface_material(BodyId::PLANET, modified_surface_table("granite")).unwrap();
-        assert_eq!(classify_world_change(&base, &both, BodyId::PLANET), WorldChange::ReliefChanged { surface_material_changed: true });
+        assert_eq!(
+            classify_world_change(&base, &both, BodyId::PLANET),
+            WorldChange::ReliefChanged { surface_material_changed: true, cover_changed: false }
+        );
 
         // Base nodes + height_field changed -> sorted changed_keys.
         let mut base_changed = base.clone();
@@ -486,6 +507,105 @@ mod tests {
                 ]
             }
         );
+    }
+
+    // spec: WDEF-024, WDEF-022, WDEF-023, CON-29
+    #[test]
+    fn classify_world_change_detects_cover_only_combined_and_removed_cover_tables() {
+        let base = base_world_def();
+
+        // Explicit barren cover table equals absent cover table -> Unchanged.
+        let mut explicit_barren = base.clone();
+        explicit_barren.set_cover(BodyId::PLANET, CoverKindTable::barren()).unwrap();
+        assert_eq!(classify_world_change(&base, &explicit_barren, BodyId::PLANET), WorldChange::Unchanged);
+
+        // Adding Earth cover table -> CoverChanged { surface_material_changed: false }.
+        let mut with_cover = base.clone();
+        with_cover.set_cover(BodyId::PLANET, CoverKindTable::earth()).unwrap();
+        assert_eq!(
+            classify_world_change(&base, &with_cover, BodyId::PLANET),
+            WorldChange::CoverChanged { surface_material_changed: false }
+        );
+
+        // Editing an existing cover table -> CoverChanged { surface_material_changed: false }.
+        let mut edited_cover = with_cover.clone();
+        let mut table = CoverKindTable::earth();
+        table.kinds[0].spacing_m += 1.0;
+        edited_cover.set_cover(BodyId::PLANET, table).unwrap();
+        assert_eq!(
+            classify_world_change(&with_cover, &edited_cover, BodyId::PLANET),
+            WorldChange::CoverChanged { surface_material_changed: false }
+        );
+
+        // Removing cover table (back to absent/barren) -> CoverChanged { surface_material_changed: false }.
+        assert_eq!(
+            classify_world_change(&with_cover, &base, BodyId::PLANET),
+            WorldChange::CoverChanged { surface_material_changed: false }
+        );
+
+        // Cover + surface material together -> CoverChanged { surface_material_changed: true }.
+        let mut cover_and_sm = with_cover.clone();
+        cover_and_sm.set_surface_material(BodyId::PLANET, modified_surface_table("granite")).unwrap();
+        assert_eq!(
+            classify_world_change(&base, &cover_and_sm, BodyId::PLANET),
+            WorldChange::CoverChanged { surface_material_changed: true }
+        );
+
+        // Relief + cover (without and with surface material) -> ReliefChanged { cover_changed: true, .. }.
+        let mut relief_and_cover = with_cover.clone();
+        relief_and_cover.set_relief(BodyId::PLANET, sample_relief_table(18.0));
+        assert_eq!(
+            classify_world_change(&base, &relief_and_cover, BodyId::PLANET),
+            WorldChange::ReliefChanged { surface_material_changed: false, cover_changed: true }
+        );
+        let mut all_three = relief_and_cover.clone();
+        all_three.set_surface_material(BodyId::PLANET, modified_surface_table("granite")).unwrap();
+        assert_eq!(
+            classify_world_change(&base, &all_three, BodyId::PLANET),
+            WorldChange::ReliefChanged { surface_material_changed: true, cover_changed: true }
+        );
+    }
+
+    // spec: WDEF-024, CON-29
+    #[test]
+    fn apply_cover_preserving_items_keeps_authored_items_relief_and_hashes_intact() {
+        let mut current = base_world_def();
+        current.set_relief(BodyId::PLANET, sample_relief_table(12.0));
+        let stamp = Stamp::new(StampKind::Hill, [300.0, 0.0, 0.0]);
+        let spec = ItemSpec {
+            id: 42,
+            layer: "stamps".to_string(),
+            priority: 0,
+            dir: Vec3::new(1.0, 0.0, 0.0),
+            content_hash: 0,
+            reach_m: 1_500.0,
+            max_delta_m: 500.0,
+            stamp: None,
+        }
+        .with_stamp(stamp);
+        current.put_item_spec(BodyId::PLANET, spec).unwrap();
+        let base_hash_before = current.base_hash();
+        let hash_before = current.hash();
+        let relief_before = current.relief_canonical_bytes(BodyId::PLANET);
+
+        let earth = CoverKindTable::earth();
+        let updated = apply_cover_preserving_items(&current, earth.clone(), BodyId::PLANET).unwrap();
+        assert_eq!(updated.base_hash(), base_hash_before);
+        assert_eq!(updated.hash(), hash_before);
+        assert_eq!(updated.item_ids(BodyId::PLANET), vec![42]);
+        assert_eq!(updated.relief_canonical_bytes(BodyId::PLANET), relief_before);
+        assert_eq!(updated.cover(BodyId::PLANET).as_ref(), &earth);
+
+        // Replacing with barren clears placement without moving hashes.
+        let cleared = apply_cover_preserving_items(&updated, CoverKindTable::barren(), BodyId::PLANET).unwrap();
+        assert_eq!(cleared.base_hash(), base_hash_before);
+        assert_eq!(cleared.hash(), hash_before);
+        assert_eq!(cleared.cover(BodyId::PLANET).words(), CoverKindTable::barren().words());
+
+        // Invalid cover table (spacing_m = 0) is refused cleanly.
+        let mut bad = CoverKindTable::earth();
+        bad.kinds[0].spacing_m = 0.0;
+        assert!(apply_cover_preserving_items(&current, bad, BodyId::PLANET).is_err());
     }
 
     #[test]
