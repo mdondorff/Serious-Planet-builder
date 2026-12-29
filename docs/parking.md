@@ -146,5 +146,3 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
 
 ## Sidelane findings (remote/GitHub sidelane sessions, `.claude/skills/sidelane/SKILL.md`)
 - Uncovered bugs and deferred follow-ups from `docs/sidelane/` closing PRs land here with date, source `SL-*` ID/PR, and relevant epic ID (sidelanes never edit `docs/epics/*.md` directly).
-- `EditWindow` external cover sync on live reload (`crates/app/src/editwin.rs`): `EditWindow` has `sync_external_surface_material` / `sync_external_relief` but no `sync_external_cover` helper, so if an editor window is open during a live `[cover.*]` reload (`SL-002`, `#2163`) and later publishes a stamp via `set_definition`, the editor session's definition still holds its pre-reload cover table (2026-12-28, `SL-002` / `#2163`, epics `instancing`, `world-authoring`).
-
