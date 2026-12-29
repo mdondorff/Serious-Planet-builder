@@ -12,13 +12,13 @@ Detail:
 |---|---|---|
 | Source | share of land: 17 points within 1,000 km of each node, 64 cells a face edge | heat: share of land of a cell (4 points) times `1 + height / 2,500 m`, at most 2.5 |
 | Averaged | once | at 6 scales: radius `R` 100 km to 3,200 km by octaves, five cells of its own samples each (512 to 16 a face edge, joined two by two), weight `(1 - (c / R)^2)^3` of the chord `c` |
-| Gradient | differences of the bilinear read over 510 km | the weight's own derivative, summed with the share `s^2 exp(-s^2 / (2 L^2))`, `s^2 = R^2 / 10`, `L` 600 km |
+| Gradient | differences of the bilinear read 510 km to each side | the weight's own derivative, summed with the share `s^2 exp(-s^2 / (2 L^2))`, `s^2 = R^2 / 10`, `L` 600 km |
 | Strength | linear, capped at 3 per radian | linear, 1 at a straight low coast |
 | Zonal bands | distance `abs(x)` from the thermal equator | `x tanh(x / 4 degrees)`, without the kink at 0 |
 
-- The rain reads the convergence of the wind, a derivative of that gradient. `Lattice` has a kink at every line of its lattice, so its convergence jumps there: rain in blocks with straight edges.
-- The shares of `Heat` sum to the kernel of a wind towards a heated area with friction over `L`. One scale alone, or a cap, ends the wind at one distance from the coast: a ribbon of rain along it.
-- `Heat` SHALL show no trace of its lattice: around a round continent the divergence of the monsoon term stays within 20 % of the largest mean on a circle. Its convergence SHALL fall from 150 km inland on.
+- A limit of `Lattice`: its gradient has a kink at every line of its lattice, so the convergence of the wind jumps there: rain in blocks with straight edges.
+- The numbers of `Heat` are named constants of `generators::orography` with Earth as the default, as the climate's others; they become parameters with those (ADR 0108).
+- `Heat` SHALL show no trace of its lattice: around a round continent the divergence of the monsoon term stays within 20 % of the largest mean on a circle. Its convergence SHALL fall from 150 km to 1,200 km inland.
 - A climate lattice coarser than 512 cells (tests) leaves out the scales with finer samples than its own.
 
 #### Scenario: Windward and lee

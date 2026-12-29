@@ -30,6 +30,17 @@ These numbers come from a lab build of the same source that is not in the reposi
 - Code: `crates/generators/src/orography.rs`.
 - Look, goldens, stores: none while it is off.
 
+## Earth-specific values (ADR 0108 point 4)
+Named constants of `generators::orography` with Earth as the default. No parameter of the world definition holds them yet; they are lifted with the climate's others (`docs/design/adr-a3-earth-audit.md`).
+
+| Name | Default | Unit | Class and source |
+|---|---|---|---|
+| `HEAT_SCALES` | 6 | - | numerical: 100 to 3,200 km by octaves |
+| `HEAT_RADIUS_M` | 100,000 | m | numerical: five cells of the climate's lattice at Earth's radius. The lattice is angular, so another radius needs it as an angle |
+| `HEAT_REACH_M` | 600,000 | m | calibration, start value judged on the maps of seeds 1, 14 and 15 (atmosphere, rotation) |
+| `HEAT_HEIGHT_M` | 2,500 | m | calibration, start value judged on the same maps (atmosphere) |
+| `HEAT_MAX` | 2.5 | - | calibration, start value, as above |
+
 ## Not covered
 - `HEAT_REACH_M`, `HEAT_HEIGHT_M` and `HEAT_MAX` are start values. High plateau edges get much rain: seed 1, 12 S, 40 W, an edge from 500 to 2,300 m, up to 4,900 mm against 900 mm today.
 - A dry rim of about two lattice cells (40 km) stays on some dry coasts: the convergence is taken over 3 cells, and at the shore half of that is sea.

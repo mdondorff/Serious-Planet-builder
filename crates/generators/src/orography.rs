@@ -84,7 +84,8 @@ pub const SEASON_SHIFT_DEG: f64 = 12.0;
 pub const RAIN_SHIFT_DEG: f64 = 5.0;
 /// The turn of the wind direction by the noise in degrees at most.
 pub const WIND_TURN_DEG: f64 = 25.0;
-/// The strength of the land-sea heating term in m/s at most, and the land-fraction gradient (per radian) at which it is full.
+/// The strength of the land-sea heating term in m/s: the most of [`MonsoonLand::Lattice`], reached at the land-fraction gradient `MONSOON_GRADIENT` per radian, and of [`MonsoonLand::Heat`] the one at a
+/// straight low coast (high land has more, up to `WIND_MAX_MS`).
 pub const MONSOON_MS: f64 = 6.0;
 const MONSOON_GRADIENT: f64 = 3.0;
 /// The slope at a straight coast of the land share under the weight `(1 - (c / R)^2)^3`, times `R`: `(4 / pi) (32 / 35)`.
@@ -756,9 +757,12 @@ mod tests {
     #[test]
     fn a_round_continent_has_a_round_monsoon_and_no_trace_of_the_land_lattice() {
         // The middle of a face, a place off its axes, and a corner of the cube.
-        for middle in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.8, 0.5, 0.33), Vec3::new(1.0, 1.0, 1.0)] {
+        // One on the production lattice; the others without its finest scale, as they cost most of the time.
+        for (middle, cells) in
+            [(Vec3::new(1.0, 0.0, 0.0), 256), (Vec3::new(0.8, 0.5, 0.33), OROGRAPHY_CELLS), (Vec3::new(1.0, 1.0, 1.0), 256)]
+        {
             let middle = middle.normalized();
-            let field = |kind| LandField::build(&Round { middle }, kind, OROGRAPHY_CELLS, &2usize);
+            let field = |kind| LandField::build(&Round { middle }, kind, cells, &2usize);
             // The departure as a share of the largest mean: 0 for a field that knows nothing of its lattice.
             let unround = |f: &LandField| {
                 let r = rings(f, middle, &[1800.0, 2100.0, 2500.0, 2900.0, 3200.0]);
@@ -775,6 +779,78 @@ mod tests {
                 rings(&heat, middle, &[2350.0, 2200.0, 2050.0, 1900.0, 1750.0, 1600.0, 1450.0, 1300.0]).iter().map(|x| -x.0).collect();
             assert!(inland.windows(2).all(|w| w[1] < w[0]) && inland[7] > 0.0, "the convergence every 150 km inland: {inland:.2?}");
         }
+    }
+
+    // spec: GEN-117
+    #[test]
+    fn the_monsoon_has_its_full_strength_at_a_straight_low_coast() {
+        /// Land north of the equator's plane: a coast without a bend.
+        struct Half;
+        impl BaseElevation for Half {
+            fn e0(&self, _: Vec3) -> f64 {
+                0.0
+            }
+            fn land_depth(&self, d: Vec3) -> f64 {
+                d.z
+            }
+        }
+        // The production lattice, and one of the tests that leaves the finest scales out.
+        for cells in [OROGRAPHY_CELLS, 128] {
+            let field = LandField::build(&Half, MonsoonLand::Heat, cells, &2usize);
+            for lon in [0.3f64, 1.1, 2.9, 4.4] {
+                let g = field.gradient(Vec3::new(libm::cos(lon), libm::sin(lon), 0.0));
+                assert!((g.z - 1.0).abs() < 0.05 && libm::fabs(g.x) + libm::fabs(g.y) < 0.02, "at {lon} rad on {cells} cells: {g:?}");
+            }
+        }
+    }
+
+    // spec: GEN-117
+    #[test]
+    fn the_gradient_is_the_derivative_of_the_weighted_mean_for_any_thread_count() {
+        /// Land with a ragged coast and heights.
+        struct Rough;
+        impl BaseElevation for Rough {
+            fn e0(&self, d: Vec3) -> f64 {
+                6000.0 * libm::fabs(libm::sin(5.0 * d.x) * libm::cos(4.0 * d.y))
+            }
+            fn land_depth(&self, d: Vec3) -> f64 {
+                libm::sin(3.0 * d.x + 1.0) + libm::sin(4.0 * d.y) * libm::cos(3.0 * d.z)
+            }
+        }
+        let n = 16;
+        let cells = heat_cells(&Rough, n, &1usize);
+        let (radius_m, grid) = (HEAT_RADIUS_M * 32.0, Grid { n: 6 });
+        let r2 = (radius_m / EARTH_RADIUS_M) * (radius_m / EARTH_RADIUS_M);
+        // The mean over all cells, without the blocks.
+        let mean = |d: Vec3| {
+            let sum = cells.iter().fold((0.0, 0.0), |(w, h), c| {
+                let u = (1.0 - (c.d - d).dot(c.d - d) / r2).max(0.0);
+                (w + c.area * u * u * u, h + c.area * u * u * u * c.heat)
+            });
+            sum.1 / sum.0
+        };
+        let gradient = scale_gradient(&cells, n, radius_m, &grid, &1usize);
+        for (k, g) in gradient.iter().enumerate() {
+            let d = grid.dir(k);
+            let (east, north) = frame(d);
+            for t in [east, north] {
+                let slope = (mean(step(d, t, 1e-5)) - mean(step(d, t, -1e-5))) / 2e-5;
+                assert!(libm::fabs(slope - g.dot(t)) < 1e-5, "at {d:?}: {slope} by differences, {} by hand", g.dot(t));
+            }
+        }
+        // Land of one heat everywhere draws no wind.
+        let even: Vec<HeatCell> = cells.iter().map(|c| HeatCell { heat: 1.0, ..*c }).collect();
+        assert!(scale_gradient(&even, n, radius_m, &grid, &1usize).iter().all(|g| g.length() < 1e-12), "even land has no gradient");
+        // Every node of a field with several scales, not some points of the coarsest.
+        let field = |threads: usize| match LandField::build(&Rough, MonsoonLand::Heat, 64, &threads) {
+            LandField::Heat { gradient, .. } => gradient.map(|a| a.iter().map(|v| v.to_bits()).collect::<Vec<u32>>()),
+            LandField::Lattice { .. } => unreachable!("the heat field was asked for"),
+        };
+        assert!(field(1) == field(7), "the bits do not depend on the threads");
+        // High land draws more air than a low coast does, without a cap.
+        let rough = LandField::build(&Rough, MonsoonLand::Heat, 64, &2usize);
+        let strongest = (0..6 * 65 * 65).map(|k| rough.strength(rough.gradient(Grid { n: 64 }.dir(k)).length())).fold(0.0, f64::max);
+        assert!(strongest > 1.1, "the strongest pull is {strongest} of a low coast's");
     }
 
     // spec: GEN-117
