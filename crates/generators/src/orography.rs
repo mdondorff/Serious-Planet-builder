@@ -27,7 +27,7 @@ pub const HEAT_RADIUS_M: f64 = 1.0e5;
 /// How far the monsoon reaches inland in metres: the length over which friction ends the wind towards the heated land.
 pub const HEAT_REACH_M: f64 = 6.0e5;
 /// The height in metres that heats the air as much again as low land does, and the most heat a height gives, in units of low land's.
-pub const HEAT_HEIGHT_M: f64 = 2500.0;
+pub const HEAT_HEIGHT_M: f64 = 6000.0;
 pub const HEAT_MAX: f64 = 2.5;
 
 /// What the monsoon term blows towards.
@@ -41,7 +41,8 @@ pub enum MonsoonLand {
     Heat,
 }
 
-/// The land field of a product. [`MonsoonLand::Heat`] lands switched off (ADR 0118 point 2); a change of this constant raises [`OROGRAPHY_VERSION`].
+/// The land field of a product, and with it the foot of the mountain belts ([`crate::classes::BELT_FOOT`]). [`MonsoonLand::Heat`] lands switched off (ADR 0118 point 2); a change of this constant raises
+/// [`OROGRAPHY_VERSION`] and `CLASS_SOURCE_VERSION`.
 pub const MONSOON_LAND: MonsoonLand = MonsoonLand::Lattice;
 
 /// The cells a face edge of the lattice a product or a bake builds: the production [`OROGRAPHY_CELLS`], or in a build with debug assertions (tests) the value of `PLANET_OROGRAPHY_CELLS` (`.cargo/config.toml`: a
@@ -794,8 +795,8 @@ mod tests {
                 d.z
             }
         }
-        // The production lattice, and one of the tests that leaves the finest scales out.
-        for cells in [OROGRAPHY_CELLS, 128] {
+        // Two lattices that leave out one and two of the finest scales; the round continent runs the production one.
+        for cells in [256, 128] {
             let field = LandField::build(&Half, MonsoonLand::Heat, cells, &2usize);
             for lon in [0.3f64, 1.1, 2.9, 4.4] {
                 let g = field.gradient(Vec3::new(libm::cos(lon), libm::sin(lon), 0.0));
@@ -866,7 +867,7 @@ mod tests {
                 1.0
             }
         }
-        for (height, heat) in [(-50.0, 1.0), (0.0, 1.0), (1250.0, 1.5), (2500.0, 2.0), (9000.0, 2.5)] {
+        for (height, heat) in [(-50.0, 1.0), (0.0, 1.0), (3000.0, 1.5), (6000.0, 2.0), (12_000.0, 2.5)] {
             let cells = heat_cells(&Plateau(height), 8, &1usize);
             assert!(cells.iter().all(|c| libm::fabs(c.heat - heat) < 1e-12), "land at {height} m has the heat {heat}");
             let area: f64 = halved(&cells, 8).iter().map(|c| c.area).sum();

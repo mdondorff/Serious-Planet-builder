@@ -729,3 +729,54 @@ fn on_a_real_seed_no_land_stands_in_a_flat_floor_of_one_metre() {
     assert!(land > 1000, "the window holds land ({land})");
     assert_eq!(flat, 0, "{flat} of {land} land points stand at the old floor of 1.0 m under a base above 5 m");
 }
+
+// spec: GEN-094
+#[test]
+fn the_rounded_foot_starts_level_and_leaves_the_slope_above_it() {
+    for foot in [0.0, 0.15, BELT_FOOT_ROUNDED, 0.5] {
+        for k in -1000..=1000 {
+            let t = f64::from(k) / 1000.0;
+            let v = footed(t, foot);
+            if foot == 0.0 || t >= foot {
+                assert_eq!(v.to_bits(), t.max(0.0).to_bits(), "t {t} at a foot of {foot}");
+            } else {
+                assert!(v >= t.max(0.0) && v <= t.max(0.0) + 0.25 * foot + 1e-15, "t {t} at a foot of {foot}: {v}");
+            }
+        }
+        // The slope from one side of each end of the parabola to the other.
+        for end in if foot > 0.0 { vec![-foot, foot] } else { vec![] } {
+            let slope = |a: f64, b: f64| (footed(b, foot) - footed(a, foot)) / (b - a);
+            let (below, above) = (slope(end - 1e-4, end), slope(end, end + 1e-4));
+            assert!((below - above).abs() < 1e-3, "the slope turns from {below} to {above} at {end}");
+        }
+    }
+}
+
+// spec: GEN-094
+#[test]
+fn a_belts_rounded_foot_softens_its_edge_and_keeps_its_crest() {
+    let hard = ClassSource::new(14).with_belt_foot(0.0);
+    let round = ClassSource::new(14).with_belt_foot(BELT_FOOT_ROUNDED);
+    let core = |s: &ClassSource, lon: f64, lat: f64| {
+        let (lo, la) = (lon.to_radians(), lat.to_radians());
+        s.eval(Vec3::new(libm::cos(la) * libm::cos(lo), libm::cos(la) * libm::sin(lo), libm::sin(la))).terms.core
+    };
+    // From the crest of the belt at 24.6 S to the plain east of it, a step of about 5 km: seed 14's widest belt.
+    let line = |s: &ClassSource| (0..200).map(|k| core(s, 80.2 + 0.05 * f64::from(k), -24.62)).collect::<Vec<f64>>();
+    let (h, r) = (line(&hard), line(&round));
+    let turn = |v: &[f64]| v.windows(21).map(|w| ((w[20] - w[10]) - (w[10] - w[0])).abs()).fold(0.0, f64::max);
+    assert!(h[0] > 0.4 && h[199] == 0.0 && r[199] == 0.0, "the line runs from the crest ({}) to the plain ({}, {})", h[0], h[199], r[199]);
+    assert_eq!(h[0].to_bits(), r[0].to_bits(), "the crest keeps its bits");
+    assert!(h.iter().zip(&r).all(|(h, r)| r >= h), "nothing is lowered");
+    assert!(
+        turn(&r[20..]) < 0.5 * turn(&h[20..]),
+        "the sharpest turn of the slope over 50 km: {} rounded, {} hard",
+        turn(&r[20..]),
+        turn(&h[20..])
+    );
+    assert_eq!(
+        BELT_FOOT == 0.0,
+        planet_generators::orography::MONSOON_LAND == planet_generators::orography::MonsoonLand::Lattice,
+        "one switch for both"
+    );
+}

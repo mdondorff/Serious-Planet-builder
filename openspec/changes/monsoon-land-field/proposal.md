@@ -7,41 +7,44 @@ A single smooth average of the land (the first version of this change, 1,200 km)
 
 ## What Changes
 - GEN-117: a second land field, `MonsoonLand::Heat`: the heat of the land averaged at six scales, with the gradient of the averages' own weight. The scales sum to the wind towards a heated area with friction, so the rain falls off from the coast. High land heats more (owner: variety from physical drivers, not from an artifact).
+- GEN-094: with `Heat` the foot of a mountain belt is rounded over 0.3 of its half-width (`BELT_FOOT_ROUNDED`). Today a belt is a tent with a corner at its foot, and rain that follows the slope has a step there: seed 14, 26.6 S, 85 E, from 1,569 to 318 mm within 56 km. One switch for both (owner, 2026-12-29).
 - With `Heat` the zonal bands lose the kink at the thermal equator, which draws a faint line of rain along 12 degrees north and south.
-- It lands switched off (ADR 0118 point 2, routing rule 6): `MONSOON_LAND` stays `Lattice`, the output and `OROGRAPHY_VERSION` do not change (the pinned values hold).
-- A separate change switches it on after the owner's look at the maps, with version 2, new pinned values and the goldens it moves, and removes `Lattice`.
+- It lands switched off (ADR 0118 point 2, routing rule 6): `MONSOON_LAND` stays `Lattice` and `BELT_FOOT` with it 0; the output, `OROGRAPHY_VERSION` and `CLASS_SOURCE_VERSION` do not change (the pinned values hold).
+- A separate change switches it on after the owner's look at the maps, with `OROGRAPHY_VERSION` 2 and `CLASS_SOURCE_VERSION` 12, new pinned values and the goldens it moves, and removes `Lattice` and the hard foot.
 
 ## Measured
-Production lattice (512), the class source, CPU, `Lattice` / `Heat`. "Without mountains": the same land at height 0, so only the wind makes structure. Step: the difference of the annual rain between neighbouring lattice cells on land. Variation: the spread of the rain at 300 to 1,000 km, in shares of its mean, within 54 degrees of the equator.
+Production lattice (512), the class source, CPU, `Lattice` with the hard foot / `Heat` with the rounded one. "Without mountains": the same land at height 0, so only the wind makes structure. Step: the difference of the annual rain between neighbouring lattice cells on land. Variation: the spread of the rain at 300 to 1,000 km, in shares of its mean, within 54 degrees of the equator.
 
 | Seed | Median step without mountains, mm | 99 % step, mm | Land mean, mm | Dry land (aridity under 0.5) | Variation | Land that changes by over a quarter |
 |---|---|---|---|---|---|---|
-| 14 | 15.6 / 3.1 | 401 / 163 | 996 / 956 | 10.1 / 12.0 % | 14.9 / 17.6 % | 26 % |
-| 15 | 5.6 / 2.0 | 351 / 155 | 772 / 782 | 6.6 / 5.7 % | 13.2 / 15.3 % | 19 % |
-| 1 | 26.4 / 3.1 | 434 / 178 | 1,153 / 1,109 | 8.9 / 10.5 % | 15.4 / 18.2 % | 35 % |
+| 14 | 15.6 / 3.1 | 401 / 163 | 996 / 919 | 10.1 / 11.8 % | 14.9 / 16.3 % | 25 % |
+| 15 | 5.6 / 2.0 | 351 / 155 | 772 / 757 | 6.6 / 5.5 % | 13.2 / 14.0 % | 19 % |
+| 1 | 26.4 / 3.1 | 434 / 178 | 1,153 / 1,060 | 8.9 / 10.8 % | 15.4 / 16.3 % | 33 % |
 
 - Round continent (the test): `Lattice` 152 to 198 % off its circle's mean, `Heat` 9 to 10 %.
-- The build of a production climate takes about 24 s instead of 12 s on 2 cores.
+- The build of a production climate takes about 25 s instead of 13 s on 2 cores; the rounded foot has no measurable share in it.
+- The rounded foot, seed 14 (routing at 10 km without erosion): 4 % of the land rises by more than 5 m; 0.9 % of it drains to another mouth; rivers over 100 m3/s move by more than 25 km on 0.5 % of their length, 8 % in the foot zones. It reaches the rivers through the ground, hardly through the rain. The new rain changes the river water that reaches the sea by -12 %.
 
 These numbers come from a lab build of the same source that is not in the repository.
 
 ## Impact
-- Specs: GEN-117 modified.
-- Code: `crates/generators/src/orography.rs`.
+- Specs: GEN-094 and GEN-117 modified.
+- Code: `crates/generators/src/orography.rs`, `crates/generators/src/classes.rs`.
 - Look, goldens, stores: none while it is off.
 
 ## Earth-specific values (ADR 0108 point 4)
-Named constants of `generators::orography` with Earth as the default. No parameter of the world definition holds them yet; they are lifted with the climate's others (`docs/design/adr-a3-earth-audit.md`).
+Named constants of `generators::orography` and `generators::classes` with Earth as the default. No parameter of the world definition holds them yet; they are lifted with the climate's others (`docs/design/adr-a3-earth-audit.md`).
 
 | Name | Default | Unit | Class and source |
 |---|---|---|---|
 | `HEAT_SCALES` | 6 | - | numerical: 100 to 3,200 km by octaves |
 | `HEAT_RADIUS_M` | 100,000 | m | numerical: five cells of the climate's lattice at Earth's radius. The lattice is angular, so another radius needs it as an angle |
-| `HEAT_REACH_M` | 600,000 | m | calibration, start value judged on the maps of seeds 1, 14 and 15 (atmosphere, rotation) |
-| `HEAT_HEIGHT_M` | 2,500 | m | calibration, start value judged on the same maps (atmosphere) |
+| `HEAT_REACH_M` | 600,000 | m | calibration, start value judged by the author on the maps of seeds 1, 14 and 15 (atmosphere, rotation) |
+| `HEAT_HEIGHT_M` | 6,000 | m | calibration, start value judged by the author on the same maps (atmosphere); 2,500 draws a hard line of 4,900 mm along a plateau edge |
 | `HEAT_MAX` | 2.5 | - | calibration, start value, as above |
+| `BELT_FOOT_ROUNDED` | 0.3 | - | shape, start value: 0.15 leaves half of the step in the rain |
 
 ## Not covered
-- `HEAT_REACH_M`, `HEAT_HEIGHT_M` and `HEAT_MAX` are start values. High plateau edges get much rain: seed 1, 12 S, 40 W, an edge from 500 to 2,300 m, up to 4,900 mm against 900 mm today.
+- `HEAT_REACH_M`, `HEAT_HEIGHT_M` and `HEAT_MAX` are start values. High plateau edges get more rain: seed 1, 12 S, 40 W, an edge from 500 to 2,300 m, up to 2,400 mm.
 - A dry rim of about two lattice cells (40 km) stays on some dry coasts: the convergence is taken over 3 cells, and at the shore half of that is sea.
-- Straight wet flanks remain where the base elevation has them (seed 14, 32 S, 79 E: a mountain belt with planar flanks and sharp edges). That is the base, not the climate.
+- The belts keep their even slopes and their sharp crest; only the foot changes. After erosion a river at a belt's foot can take another course (seed 14, face 1, cells 8352-8543 x 768-959: the main river leaves south instead of west).
