@@ -1,0 +1,1 @@
+- 2026-12-29 **sl-010-editwin-cover-sync** (`SL-010`; WDEF-024, WDEF-022, CON-19: added `Editor::set_cover` and `EditRuntime::sync_external_cover`, wired external `[cover.*]` sync into all four live reload branches of `window::reload_world` after surface-material sync, and added Tier-A unit coverage).

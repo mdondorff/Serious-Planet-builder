@@ -461,6 +461,14 @@ impl<S: ItemStore> Editor<S> {
         self.revision += 1;
     }
 
+    /// Replaces `body`'s cover kind table inside the definition without touching authored
+    /// items or undo/redo history (`WDEF-024`).
+    pub fn set_cover(&mut self, body: BodyId, table: planet_world_def::cover::CoverKindTable) -> Result<(), String> {
+        self.def.set_cover(body, table)?;
+        self.revision += 1;
+        Ok(())
+    }
+
     /// The hash of the definition.
     /// How many times the definition has been changed (zero at the start): equal revisions are the same definition.
     pub fn revision(&self) -> u64 {

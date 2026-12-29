@@ -974,15 +974,19 @@ impl App<'_> {
                     }
                     crate::worldload::WorldChange::CoverChanged { surface_material_changed } => {
                         let new_sm = surface_material_changed.then(|| def.surface_material(body).into_owned());
+                        let new_cover = def.cover(body).into_owned();
                         let mut updated = if let Some(table) = new_sm.clone() {
                             crate::worldload::apply_surface_material_preserving_items(&current, table, body)?
                         } else {
                             (*current).clone()
                         };
-                        updated = crate::worldload::apply_cover_preserving_items(&updated, def.cover(body).into_owned(), body)?;
+                        updated = crate::worldload::apply_cover_preserving_items(&updated, new_cover.clone(), body)?;
                         self.world.set_cover_and_surface_material_only(Arc::new(updated))?;
-                        if let (Some(e), Some(table)) = (st.edit.as_mut(), new_sm) {
-                            let _ = e.sync_external_surface_material(table);
+                        if let Some(e) = st.edit.as_mut() {
+                            if let Some(table) = new_sm {
+                                let _ = e.sync_external_surface_material(table);
+                            }
+                            let _ = e.sync_external_cover(new_cover);
                         }
                         if surface_material_changed {
                             format!("world reloaded: {path} (surface_material + [cover] updated live, zero re-bake)")
@@ -1013,6 +1017,9 @@ impl App<'_> {
                                         if let Some(table) = new_sm {
                                             let _ = e.sync_external_surface_material(table);
                                         }
+                                        if let Some(cover_table) = new_cover {
+                                            let _ = e.sync_external_cover(cover_table);
+                                        }
                                     }
                                     let tiles = st.rig.managed.edit_candidates();
                                     st.rig.managed.edit(&tiles);
@@ -1038,14 +1045,19 @@ impl App<'_> {
                                         } else {
                                             (*current).clone()
                                         };
-                                        if let Some(cover_table) = new_cover {
+                                        if let Some(cover_table) = new_cover.clone() {
                                             fallback = crate::worldload::apply_cover_preserving_items(&fallback, cover_table, body)?;
                                             self.world.set_cover_and_surface_material_only(Arc::new(fallback))?;
                                         } else {
                                             self.world.set_surface_material_only(Arc::new(fallback))?;
                                         }
-                                        if let (Some(e), Some(table)) = (st.edit.as_mut(), new_sm) {
-                                            let _ = e.sync_external_surface_material(table);
+                                        if let Some(e) = st.edit.as_mut() {
+                                            if let Some(table) = new_sm {
+                                                let _ = e.sync_external_surface_material(table);
+                                            }
+                                            if let Some(cover_table) = new_cover {
+                                                let _ = e.sync_external_cover(cover_table);
+                                            }
                                         }
                                         let applied = match (surface_material_changed, cover_changed) {
                                             (true, true) => "surface_material + [cover]",
@@ -1071,14 +1083,19 @@ impl App<'_> {
                                 } else {
                                     (*current).clone()
                                 };
-                                if let Some(cover_table) = new_cover {
+                                if let Some(cover_table) = new_cover.clone() {
                                     updated = crate::worldload::apply_cover_preserving_items(&updated, cover_table, body)?;
                                     self.world.set_cover_and_surface_material_only(Arc::new(updated))?;
                                 } else {
                                     self.world.set_surface_material_only(Arc::new(updated))?;
                                 }
-                                if let (Some(e), Some(table)) = (st.edit.as_mut(), new_sm) {
-                                    let _ = e.sync_external_surface_material(table);
+                                if let Some(e) = st.edit.as_mut() {
+                                    if let Some(table) = new_sm {
+                                        let _ = e.sync_external_surface_material(table);
+                                    }
+                                    if let Some(cover_table) = new_cover {
+                                        let _ = e.sync_external_cover(cover_table);
+                                    }
                                 }
                                 let applied = match (surface_material_changed, cover_changed) {
                                     (true, true) => "surface_material + [cover]",
