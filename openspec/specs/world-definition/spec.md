@@ -477,7 +477,7 @@ Status: active
 Source: ADR 0138 point 5 (applied to the surface type and to mode-0 polygons; a mode-2 polygon cuts heights and stays in the height key too, see WDEF-012), CON-19, CON-29, WDEF-003, WDEF-012
 Detail:
 - the readers' version words: `DRIVER_VECTOR_VERSION` (in the table's words), the point query's `MATERIAL_FUNCTION_VERSION` and implementation id (GEN-221) and `BREAKUP_VERSION` (GEN-222); world-def gives the words and the query's crate folds them with its versions (`surface_material_hash`), since the versions are its own;
-- the bundles: `TerrainBundle` (format 3) and `ReproBundle` (format 2) record the hash beside the definition hash; a bundle of an older format loads with none;
+- the bundles: `TerrainBundle` (format 3+) and `ReproBundle` (format 2+) record the hash beside the definition hash; a bundle of an older format loads with none;
 - encoding: `planet_core::hash::hash_u64s` over the readers' version words, the table's words (WDEF-021's canonical order: a name as its bytes' words, a corner, a bias or a scale as its bits with `-0.0` read as `0.0`) and the regions' words;
 - the surface type of a region and the points of a mode-0 region are in this hash and not in the region's content hash (WDEF-012); the anchor stays in the item record, so moving it changes the definition hash as any item's anchor does (WDEF-007);
 - a consequence: every region of the body is in the hash, so any region edit moves the identity of every query of the body; a cache keyed by it has no locality;
@@ -523,22 +523,27 @@ Detail:
 - **THEN** each is refused naming the body and the key (and the recipe where one is involved), and no table is held
 
 ### Requirement: WDEF-024 The cover kind table of a body
-The definition file SHALL hold, per body, an optional cover kind table in the top-level table `cover`: `[cover.<body>]` with its mask groups, kinds and surface-type rules. It adds schema version 6: a body without a table places no cover and inherits none, the step from version 5 writes the Earth cover table into every body of the file that has none and whose surface material table names every material the Earth table uses, and a file of an older version that holds the table SHALL be refused. The table is world data beside the nodes: it SHALL enter no node hash, no definition hash and no base hash; its words enter a placement cell's key (GEN-240, GEN-241).
+The definition file SHALL hold, per body, an optional cover kind table in `[cover.<body>]` with mask groups, kinds and surface-type rules. It adds schema version 6: a body without a table places no cover and inherits none; upgrading from version 5 writes the Earth table into each body that has none and whose surface material table names every material it uses; an older file holding `cover` SHALL be refused. The table is world data beside the nodes: it SHALL enter no node, definition or base hash; its words enter placement cell keys (GEN-240, GEN-241) and its content hash enters repro bundles (CON-19, ADR 0145 point 7).
 
 Verify: A
 Status: active
-Source: ADR 0145 point 4 (accepted, owner 2026-12-22), ADR 0147 (accepted, owner 2026-12-23), S-Instancing-2 X1 schema step, WDEF-002, WDEF-021, GEN-240, CON-10
+Source: ADR 0145 point 4 and point 7 (accepted, owner 2026-12-22), ADR 0147 (accepted, owner 2026-12-23), S-Instancing-2 X1 schema step, SL-005 (#2165), WDEF-002, WDEF-021, GEN-240, CON-10, CON-19
 Detail:
 - the file place: `[cover.<body>]` (a body index, no leading zeros); `[[cover.<body>.group]]` with `name`, `scale_m`, `phi`, `salt`; `[[cover.<body>.kind]]` with `id`, `name`, `class` (`rock`, `shrub`, `ground_cover`), `sub_tier` (default 0), `spacing_m`, `footprint_m`, `slope_max_k`, `compat = { <material name> = x, ... }`, `response = [{ channel, at, breakup }, ...]` (as WDEF-021's), `g` (default 0), `mask` (absent: none; `{ source = "own", scale_m, phi, salt }`, `{ source = "group", group = "<name>" }` or `{ source = "complement", group = "<name>", scale_m, phi, salt }`), `affinity = { alpha, width_m, targets = ["rock", ...] }` and `scale = { k_jitter, k_mask, k_ring, lo, hi }`; `[cover.<body>.surface_type.<name>]` with `scale = { <kind name> = s, ... }`; a number may be an integer or a float literal;
 - materials and kinds are named in the file and held by id: a compatibility names a surface material of the body's table (the Earth preset where the body has none), a scale names a kind, a mask group is named by its group;
 - the refusals loading and `WorldDefinition::set_cover` give are GEN-240's, each naming the body (`cover.<n>`), the kind and the fault, and an unknown key anywhere in the table, a class that is not one, a group or kind or material the table does not hold, a surface type outside WDEF-012's table;
 - canonical text: groups in order, kinds by id, `compat` and rule scales by name, every key written except `sub_tier`'s default aside, `g = 0` and an absent mask, affinity or scale omitted when neutral; numbers as the shortest round-trip float; the section follows the surface material tables and precedes the relief tables; parse(canonical(x)) equals x bit for bit and the same table gives the same bytes;
 - the Earth cover table (`CoverKindTable::earth()`, the preset the step writes, a new Earth-like world starts from and the default Earth world holds, `worldfield::default_world`, GEN-238): the X2 spike's boulder, scree and grass clump with their spacings, footprints, cutoffs, compatibilities and responses, and SPIKE-168's retuned terms (boulder: the group mask `rock_shrub`, `L` 25 m, `phi` 0.35, `g` 0.8; scree: its own mask `L` 15 m, `phi` 0.30, `g` 0.9; grass: the complement of the group mask times its own mask `L` 6 m, `phi` 0.40, `g` 0.55, an affinity to rocks `alpha` 1.5, `w` 2.5 m, scale marks on every kind); a later change of the preset is a new schema version whose step writes the former preset into the files that relied on it; its words are pinned by a test;
-- `WorldDefinition::cover(body)` is the barren table for a body without one; `explicit_cover` and `cover_bodies` give the held ones.
+- `WorldDefinition::cover(body)` is the barren table for a body without one; `explicit_cover` and `cover_bodies` give the held ones;
+- the bundles: `TerrainBundle` (format 4+) and `ReproBundle` (format 3+) record `cover_hash` (`CoverKindTable::content_hash()`) beside `definition_hash` and `material_hash`; bundles of older formats load with `None` and refuse a `cover_hash` line on older headers.
 
 #### Scenario: Round trip and hashes
 - **WHEN** a definition with the Earth cover table is written and read back, and hashed with and without the table
 - **THEN** the table reads back equal bit for bit, the text is a fixed point of write after read, and the definition hash, the base hash and the nodes are equal with and without it; a body without a table writes no cover text
+
+#### Scenario: Bundles
+- **WHEN** a terrain bundle (format 4) and a repro bundle (format 3) are written for a world and read back, and bundles of the previous formats (3 and 2) are read
+- **THEN** the first two carry `cover_hash` bit for bit, the older formats load with `None`, and an older-header bundle carrying `cover_hash` is refused
 
 #### Scenario: The step from version 5
 - **WHEN** a version-5 file without a cover table is loaded, once with the default surface material table and once with a table that lacks a material the Earth cover table names, and a version-5 file that holds a cover table
