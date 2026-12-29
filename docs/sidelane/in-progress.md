@@ -11,4 +11,4 @@ Queue: `docs/sidelane/backlog.md`. Recent completed changes: `docs/sidelane/done
 ## Active claims
 | ID | Title | Tier | Claimed by | Claim PR | Claimed (UTC) | Work PR / Status |
 |---|---|---|---|---|---|---|
-| `SL-005` | Add `cover_hash` and short `build_hash` (`< 16` alphanumeric chars) to `TerrainBundle` and `ReproBundle` | Tier 2 (Draft) | `ag2-remote` (`slot-b`) | `#2164` | 2026-12-28T09:38Z | Draft PR `#2165` (awaiting owner review) |
+| *(none)* | | | | | | |

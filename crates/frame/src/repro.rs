@@ -3,7 +3,12 @@
 use crate::plan::{DebugView, FramePlan, PlanRequest};
 use planet_core::{PlanetFixed, TileId, Vec3};
 
-pub const BUNDLE_FORMAT_VERSION: u32 = 2;
+pub const BUNDLE_FORMAT_VERSION: u32 = 3;
+
+/// Whether `s` is a valid compact alphanumeric build hash (`1..16` ASCII alphanumeric chars, `< 16`).
+pub fn is_valid_short_build_hash(s: &str) -> bool {
+    (1..16).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric())
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReproBundle {
@@ -15,6 +20,10 @@ pub struct ReproBundle {
     pub definition_hash: u64,
     /// The surface material hash of the world's body (WDEF-022, CON-19), beside the definition hash; `None` for a bundle of format 1.
     pub material_hash: Option<u64>,
+    /// The cover kind table hash of the world's body (WDEF-024, ADR 0145 point 7, CON-19); `None` for a bundle of format 2 or older.
+    pub cover_hash: Option<u64>,
+    /// Short alphanumeric build hash (`< 16` ASCII alphanumeric chars) identifying the compiled build; `None` for a bundle of format 2 or older.
+    pub build_hash: Option<String>,
     /// Adapter the bundle was recorded on (informational: debug views compare per adapter).
     pub adapter: String,
     pub request: PlanRequest,
@@ -36,6 +45,12 @@ impl ReproBundle {
         s += &format!("definition_hash {:016x}\nadapter {}\n", self.definition_hash, self.adapter);
         if let Some(m) = self.material_hash {
             s += &format!("material_hash {m:016x}\n");
+        }
+        if let Some(c) = self.cover_hash {
+            s += &format!("cover_hash {c:016x}\n");
+        }
+        if let Some(bh) = &self.build_hash {
+            s += &format!("build_hash {bh}\n");
         }
         s += &format!(
             "face_mapping {}\nradius {}\nview {}\nsize {} {}\n",
@@ -61,6 +76,7 @@ impl ReproBundle {
         let version = match first {
             "planet-repro 1" => 1,
             "planet-repro 2" => 2,
+            "planet-repro 3" => 3,
             _ => return Err(format!("unsupported bundle header '{first}' (this build reads planet-repro 1 to {BUNDLE_FORMAT_VERSION})")),
         };
         let mut b = ReproBundle {
@@ -70,6 +86,8 @@ impl ReproBundle {
             res: 0,
             definition_hash: 0,
             material_hash: None,
+            cover_hash: None,
+            build_hash: None,
             adapter: String::new(),
             request: PlanRequest {
                 tiles: vec![],
@@ -93,6 +111,13 @@ impl ReproBundle {
                 ["res", v] => b.res = v.parse().map_err(bad)?,
                 ["definition_hash", v] => b.definition_hash = u64::from_str_radix(v, 16).map_err(bad)?,
                 ["material_hash", v] if version >= 2 => b.material_hash = Some(u64::from_str_radix(v, 16).map_err(bad)?),
+                ["cover_hash", v] if version >= 3 => b.cover_hash = Some(u64::from_str_radix(v, 16).map_err(bad)?),
+                ["build_hash", v] if version >= 3 => {
+                    if !is_valid_short_build_hash(v) {
+                        return Err(format!("bad build_hash '{v}': expected 1..16 ASCII alphanumeric characters"));
+                    }
+                    b.build_hash = Some(v.to_string());
+                }
                 ["adapter", v] => b.adapter = v.to_string(),
                 ["face_mapping", v] => b.request.face_mapping = v.to_string(),
                 ["radius", v] => b.request.radius_m = f64s(v)?,

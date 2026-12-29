@@ -135,15 +135,15 @@ fn more_iterations_change_the_annual_precipitation_by_under_two_percent_on_avera
 
 // spec: GEN-117
 #[test]
-fn the_smooth_land_field_keeps_the_climates_properties() {
-    let smooth = |cells, threads| Orography::build_land(5, &Ridge, cells, &SEASONS, MonsoonLand::Smooth, threads);
-    let (one, four) = (smooth(24, 1), smooth(24, 4));
+fn the_heat_field_keeps_the_climates_properties() {
+    let heat = |cells, threads| Orography::build_land(5, &Ridge, cells, &SEASONS, MonsoonLand::Heat, threads);
+    let (one, four) = (heat(24, 1), heat(24, 4));
     for (lon, lat) in [(0.0, 45.0), (-20.0, 10.0), (30.0, -50.0), (170.0, 70.0), (45.0, 35.26)] {
         let d = at(lon, lat);
         assert_eq!(one.precipitation_mm(d).to_bits(), four.precipitation_mm(d).to_bits(), "the bits do not depend on the threads");
         assert_eq!(one.wind(0, d).x.to_bits(), four.wind(0, d).x.to_bits());
     }
-    let o = smooth(CELLS, 4);
+    let o = heat(CELLS, 4);
     let (windward, lee) = (o.precipitation_mm(at(-1.0, 45.0)), o.precipitation_mm(at(4.0, 45.0)));
     assert!(windward > 2.0 * lee, "windward {windward:.0} mm against lee {lee:.0} mm");
     let (coast, interior) = (o.precipitation_mm(at(-38.0, 45.0)), o.precipitation_mm(at(60.0, 45.0)));

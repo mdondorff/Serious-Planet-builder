@@ -8,9 +8,10 @@ use planet_core::hash::hash_u64s;
 use planet_core::{PlanetFixed, TileId, Vec3};
 
 pub const TERRAIN_PLAN_FORMAT_VERSION: u32 = 1;
-/// Version 2 adds the optional world section ([`BundleWorld`]), version 3 the material hash; version 1 bundles (the seed-only reference field)
-/// still read. The world's `open_*` lines (VIEW-071) add no version: a build that predates a line refuses a bundle that holds it.
-pub const TERRAIN_BUNDLE_FORMAT_VERSION: u32 = 3;
+/// Version 2 adds the optional world section ([`BundleWorld`]), version 3 the material hash, version 4 the cover hash (`WDEF-024`) and
+/// short alphanumeric build hash (`< 16` chars); version 1..3 bundles still read. The world's `open_*` lines (VIEW-071) add no version:
+/// a build that predates a line refuses a bundle that holds it.
+pub const TERRAIN_BUNDLE_FORMAT_VERSION: u32 = 4;
 
 fn h64(v: f64) -> String {
     format!("{:016x}", v.to_bits())
@@ -363,6 +364,12 @@ pub struct TerrainBundle {
     /// The surface material hash of the world's body (WDEF-022, CON-19), recorded beside the definition hash: the table and the regions the
     /// material readers fold are not in the definition hash. `None` for a bundle of format 2 or older.
     pub material_hash: Option<u64>,
+    /// The cover kind table hash of the world's body (WDEF-024, ADR 0145 point 7, CON-19), recorded beside the definition hash;
+    /// `None` for a bundle of format 3 or older.
+    pub cover_hash: Option<u64>,
+    /// Compact alphanumeric build hash (`< 16` ASCII alphanumeric chars) identifying the compiled build (VIEW-085, CON-19);
+    /// `None` for a bundle of format 3 or older.
+    pub build_hash: Option<String>,
     /// Adapter the bundle was recorded on (informational: views compare per adapter).
     pub adapter: String,
     /// The commit (`git rev-parse HEAD`) of the build that recorded the bundle; `None` for a bundle made before the commit was recorded
@@ -390,6 +397,12 @@ impl TerrainBundle {
         s += &format!("definition_hash {:016x}\nadapter {}\n", self.definition_hash, self.adapter);
         if let Some(m) = self.material_hash {
             s += &format!("material_hash {m:016x}\n");
+        }
+        if let Some(c) = self.cover_hash {
+            s += &format!("cover_hash {c:016x}\n");
+        }
+        if let Some(bh) = &self.build_hash {
+            s += &format!("build_hash {bh}\n");
         }
         if let Some(c) = &self.commit {
             s += &format!("commit {c}\n");
@@ -461,6 +474,7 @@ impl TerrainBundle {
             "planet-terrain-repro 1" => 1,
             "planet-terrain-repro 2" => 2,
             "planet-terrain-repro 3" => 3,
+            "planet-terrain-repro 4" => 4,
             _ => {
                 return Err(format!(
                     "unsupported bundle header '{first}' (this build reads planet-terrain-repro 1 to {TERRAIN_BUNDLE_FORMAT_VERSION})"
@@ -477,6 +491,8 @@ impl TerrainBundle {
         let (mut label, mut branch) = (None, None);
         let mut sun = None;
         let mut material_hash = None;
+        let mut cover_hash = None;
+        let mut build_hash = None;
         let (mut mapping, mut view, mut size, mut camera, mut lod, mut recorded) = (None, None, None, None, None, None);
         for line in lines {
             let t: Vec<&str> = line.split_whitespace().collect();
@@ -488,6 +504,13 @@ impl TerrainBundle {
                 ["seed", v] => seed = Some(v.parse::<u64>().map_err(bad)?),
                 ["definition_hash", v] => dh = u64::from_str_radix(v, 16).map_err(bad)?,
                 ["material_hash", v] if version >= 3 => material_hash = Some(u64::from_str_radix(v, 16).map_err(bad)?),
+                ["cover_hash", v] if version >= 4 => cover_hash = Some(u64::from_str_radix(v, 16).map_err(bad)?),
+                ["build_hash", v] if version >= 4 => {
+                    if !crate::repro::is_valid_short_build_hash(v) {
+                        return Err(format!("bad build_hash '{v}': expected 1..16 ASCII alphanumeric characters"));
+                    }
+                    build_hash = Some(v.to_string());
+                }
                 ["adapter", v] => adapter = v.to_string(),
                 ["sun", ..] => sun = Some(crate::sunrecord::SunRecord::from_line(line)?),
                 ["commit", v] => commit = Some(v.to_string()),
@@ -579,6 +602,8 @@ impl TerrainBundle {
             mesh_version: mv.ok_or("bundle has no mesh_version")?,
             definition_hash: dh,
             material_hash,
+            cover_hash,
+            build_hash,
             adapter,
             commit,
             build,

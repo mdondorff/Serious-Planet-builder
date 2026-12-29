@@ -20,22 +20,28 @@ pub const OROGRAPHY_VERSION: u32 = 1;
 pub const OROGRAPHY_CELLS: usize = 512;
 /// Cells per face edge of the land-fraction lattice that drives the monsoon term.
 pub const LAND_CELLS: usize = 64;
-/// The radius of the smooth land field's weight in metres: the land within it draws the monsoon ([`MonsoonLand::Smooth`]).
-pub const LAND_RADIUS_M: f64 = 1.2e6;
-/// Cells per face edge of the lattice that holds the smooth land field's gradient.
-pub const LAND_GRADIENT_CELLS: usize = 128;
+/// The scales of the land's heat, from the finest: `k` averages the land within [`HEAT_RADIUS_M`]` * 2^k` ([`MonsoonLand::Heat`]).
+pub const HEAT_SCALES: usize = 6;
+/// The radius of the finest scale in metres: five cells of [`OROGRAPHY_CELLS`], as every scale has five cells of its own land samples.
+pub const HEAT_RADIUS_M: f64 = 1.0e5;
+/// How far the monsoon reaches inland in metres: the length over which friction ends the wind towards the heated land.
+pub const HEAT_REACH_M: f64 = 6.0e5;
+/// The height in metres that heats the air as much again as low land does, and the most heat a height gives, in units of low land's.
+pub const HEAT_HEIGHT_M: f64 = 2500.0;
+pub const HEAT_MAX: f64 = 2.5;
 
-/// Where the monsoon term takes the gradient of the land share from.
+/// What the monsoon term blows towards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MonsoonLand {
     /// Differences of the land share on the nodes of [`LAND_CELLS`], read bilinearly. The gradient has a kink at every line of the lattice, and the convergence of the wind, a derivative of it, a jump: rain in
     /// blocks with straight edges.
     Lattice,
-    /// The land share as a weighted mean over [`LAND_RADIUS_M`], with the gradient of the weight itself: no differences, no kink.
-    Smooth,
+    /// The heat of the land, high land's more, averaged at [`HEAT_SCALES`] scales, with the gradient of the averages' own weight. One scale alone lets the wind end at one distance from the coast, and the rain
+    /// falls there in a ribbon; the scales together are the wind towards a heated area with friction, whose rain falls off from the coast.
+    Heat,
 }
 
-/// The land field of a product. The smooth one lands switched off (ADR 0118 point 2); a change of this constant raises [`OROGRAPHY_VERSION`].
+/// The land field of a product. [`MonsoonLand::Heat`] lands switched off (ADR 0118 point 2); a change of this constant raises [`OROGRAPHY_VERSION`].
 pub const MONSOON_LAND: MonsoonLand = MonsoonLand::Lattice;
 
 /// The cells a face edge of the lattice a product or a bake builds: the production [`OROGRAPHY_CELLS`], or in a build with debug assertions (tests) the value of `PLANET_OROGRAPHY_CELLS` (`.cargo/config.toml`: a
@@ -81,6 +87,8 @@ pub const WIND_TURN_DEG: f64 = 25.0;
 /// The strength of the land-sea heating term in m/s at most, and the land-fraction gradient (per radian) at which it is full.
 pub const MONSOON_MS: f64 = 6.0;
 const MONSOON_GRADIENT: f64 = 3.0;
+/// The slope at a straight coast of the land share under the weight `(1 - (c / R)^2)^3`, times `R`: `(4 / pi) (32 / 35)`.
+const COAST_SLOPE: f64 = 4.0 / core::f64::consts::PI * 32.0 / 35.0;
 /// The latitude beyond which the wind fades to nothing at the pole, in degrees.
 const POLAR_FADE_DEG: f64 = 80.0;
 /// The fastest wind in m/s.
@@ -170,82 +178,158 @@ impl Grid {
 enum LandField {
     /// The land fraction around each node of a coarse lattice (the share of land within about 1,000 km, from rings of 8 points at 500 and 1,000 km).
     Lattice { grid: Grid, land: Vec<f32> },
-    /// The gradient of the smooth land share at each node, per radian, one lattice for each axis of the planet's frame.
-    Smooth { grid: Grid, gradient: [Vec<f32>; 3] },
+    /// The gradient of the land's heat at each node, in units of its length at a straight low coast, one lattice for each axis of the planet's frame.
+    Heat { grid: Grid, gradient: [Vec<f32>; 3] },
 }
 
-/// Land samples that lie together: their middle, the farthest of them from it (chords), and of each its direction, its solid angle and 1 on land, 0 at sea.
-struct Block {
-    middle: Vec3,
-    reach: f64,
-    samples: Vec<(Vec3, f64, f64)>,
+/// A cell of the land samples: its direction, its solid angle and the heat of its land (0 at sea, 1 for low land).
+#[derive(Clone, Copy)]
+struct HeatCell {
+    d: Vec3,
+    area: f64,
+    heat: f64,
 }
 
-/// Cells per edge of a [`Block`].
+/// Cells per edge of the blocks of samples and of nodes that [`scale_gradient`] pairs.
 const BLOCK_CELLS: usize = 8;
 
-/// The land at the cell centres of [`LAND_CELLS`], in blocks. A centre lies on one face only, so no land counts twice at a face's edge.
-fn land_blocks(src: &dyn BaseElevation, par: &dyn Par) -> Vec<Block> {
-    let per_face = LAND_CELLS / BLOCK_CELLS;
+/// The heat at the cell centres of `n` cells a face edge, row by row. A centre lies on one face only, so no land counts twice at a face's edge.
+fn heat_cells(src: &dyn BaseElevation, n: usize, par: &dyn Par) -> Vec<HeatCell> {
+    // `x` and `y` count quarter cells from the face's corner.
     let at = |face: usize, x: usize, y: usize| {
-        // `x` and `y` count half cells from the face's corner.
-        let c = |k: usize| k as f64 / LAND_CELLS as f64 - 1.0;
+        let c = |k: usize| k as f64 / (2 * n) as f64 - 1.0;
         face_to_direction(&TangentWarp, Face(face as u8), c(x), c(y))
     };
-    par::map(par, 6 * per_face * per_face, &|b| {
-        let (face, r) = (b / (per_face * per_face), b % (per_face * per_face));
-        let (x0, y0) = (r % per_face * BLOCK_CELLS, r / per_face * BLOCK_CELLS);
-        let middle = at(face, 2 * x0 + BLOCK_CELLS, 2 * y0 + BLOCK_CELLS);
-        let samples: Vec<(Vec3, f64, f64)> = (0..BLOCK_CELLS * BLOCK_CELLS)
-            .map(|k| {
-                let (x, y) = (2 * (x0 + k % BLOCK_CELLS) + 1, 2 * (y0 + k / BLOCK_CELLS) + 1);
+    let rows = par::map(par, 6 * n, &|r| {
+        let (face, y) = (r / n, 4 * (r % n) + 2);
+        (0..n)
+            .map(|i| {
+                let x = 4 * i + 2;
                 let d = at(face, x, y);
-                let area = (at(face, x + 1, y) - at(face, x - 1, y)).cross(at(face, x, y + 1) - at(face, x, y - 1)).length();
-                (d, area, if src.land_depth(d) > 0.0 { 1.0 } else { 0.0 })
+                let area = (at(face, x + 2, y) - at(face, x - 2, y)).cross(at(face, x, y + 2) - at(face, x, y - 2)).length();
+                // The share of land from the middles of the cell's quarters: one yes or no a cell would draw the coast in steps of the lattice.
+                let quarters = [(x - 1, y - 1), (x + 1, y - 1), (x - 1, y + 1), (x + 1, y + 1)];
+                let land = quarters.iter().filter(|q| src.land_depth(at(face, q.0, q.1)) > 0.0).count();
+                let heat = if land > 0 { land as f64 / 4.0 * (1.0 + src.e0(d).max(0.0) / HEAT_HEIGHT_M).min(HEAT_MAX) } else { 0.0 };
+                HeatCell { d, area, heat }
             })
-            .collect();
-        let reach = samples.iter().map(|s| (s.0 - middle).length()).fold(0.0, f64::max);
-        Block { middle, reach, samples }
-    })
+            .collect::<Vec<_>>()
+    });
+    rows.into_iter().flatten().collect()
 }
 
-/// The gradient per radian of the smooth land share at `d`: the mean of the samples' land with the weight `(1 - (c / R)^2)^3` of their chord `c`, differentiated by hand.
-fn smooth_gradient(blocks: &[Block], d: Vec3) -> Vec3 {
-    let radius = LAND_RADIUS_M / EARTH_RADIUS_M;
-    let (mut weight, mut land) = (0.0, 0.0);
-    let (mut weight_slope, mut land_slope) = (Vec3::ZERO, Vec3::ZERO);
-    for block in blocks.iter().filter(|b| (b.middle - d).length() <= radius + b.reach) {
-        for &(p, area, is_land) in &block.samples {
-            let to = p - d;
-            let u = 1.0 - to.dot(to) / (radius * radius);
-            if u > 0.0 {
-                let slope = to * (6.0 * area * u * u / (radius * radius));
-                weight += area * u * u * u;
-                land += area * u * u * u * is_land;
-                weight_slope = weight_slope + slope;
-                land_slope = land_slope + slope * is_land;
-            }
+/// The cells of `n` a face edge joined two by two along each axis: the mean heat, at the middle of the area.
+fn halved(cells: &[HeatCell], n: usize) -> Vec<HeatCell> {
+    let h = n / 2;
+    (0..6 * h * h)
+        .map(|c| {
+            let (face, x, y) = (c / (h * h), c % h, c / h % h);
+            let four = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(i, j)| cells[(face * n + 2 * y + j) * n + 2 * x + i]);
+            let area = four.iter().map(|q| q.area).sum::<f64>();
+            let d = four.iter().fold(Vec3::ZERO, |s, q| s + q.d * q.area).normalized();
+            HeatCell { d, area, heat: four.iter().map(|q| q.heat * q.area).sum::<f64>() / area }
+        })
+        .collect()
+}
+
+/// The middle of some directions and the farthest of them from it (a chord).
+fn bound(d: impl Iterator<Item = Vec3> + Clone) -> (Vec3, f64) {
+    let middle = d.clone().fold(Vec3::ZERO, |s, p| s + p).normalized();
+    (middle, d.map(|p| (p - middle).length()).fold(0.0, f64::max))
+}
+
+/// The gradient per radian at the nodes of `grid` of the mean heat of `cells` (`n` a face edge) with the weight `(1 - (c / R)^2)^3` of a cell's chord `c`, differentiated by hand.
+fn scale_gradient(cells: &[HeatCell], n: usize, radius_m: f64, grid: &Grid, par: &dyn Par) -> Vec<Vec3> {
+    let r2 = (radius_m / EARTH_RADIUS_M) * (radius_m / EARTH_RADIUS_M);
+    // The samples and the nodes in blocks, so that a node visits the near samples only.
+    let split = |n: usize| {
+        let per_edge = n.div_ceil(BLOCK_CELLS);
+        let members = move |b: usize| {
+            let (face, x0, y0) = (b / (per_edge * per_edge), b % per_edge * BLOCK_CELLS, b / per_edge % per_edge * BLOCK_CELLS);
+            (y0..(y0 + BLOCK_CELLS).min(n)).flat_map(move |y| (x0..(x0 + BLOCK_CELLS).min(n)).map(move |x| (face * n + y) * n + x))
+        };
+        (6 * per_edge * per_edge, members)
+    };
+    let (sample_blocks, samples_of) = split(n);
+    let samples: Vec<(Vec3, f64, Vec<HeatCell>)> = (0..sample_blocks)
+        .map(|b| {
+            let (middle, reach) = bound(samples_of(b).map(|k| cells[k].d));
+            (middle, reach, samples_of(b).map(|k| cells[k]).collect())
+        })
+        .collect();
+    let (node_blocks, nodes_of) = split(grid.n + 1);
+    let gradients = par::map(par, node_blocks, &|b| {
+        let (middle, reach) = bound(nodes_of(b).map(|k| grid.dir(k)));
+        let near = |at: Vec3, slack: f64, s: &(Vec3, f64, Vec<HeatCell>)| (s.0 - at).length() <= radius_m / EARTH_RADIUS_M + s.1 + slack;
+        let close: Vec<_> = samples.iter().filter(|s| near(middle, reach, s)).collect();
+        nodes_of(b)
+            .map(|k| {
+                let d = grid.dir(k);
+                let (mut weight, mut heat) = (0.0, 0.0);
+                let (mut weight_slope, mut heat_slope) = (Vec3::ZERO, Vec3::ZERO);
+                for cell in close.iter().filter(|s| near(d, 0.0, s)).flat_map(|s| &s.2) {
+                    let to = cell.d - d;
+                    let u = 1.0 - to.dot(to) / r2;
+                    if u > 0.0 {
+                        let slope = to * (6.0 * cell.area * u * u / r2);
+                        weight += cell.area * u * u * u;
+                        heat += cell.area * u * u * u * cell.heat;
+                        weight_slope = weight_slope + slope;
+                        heat_slope = heat_slope + slope * cell.heat;
+                    }
+                }
+                let g = (heat_slope - weight_slope * (heat / weight)) * (1.0 / weight);
+                g - d * g.dot(d)
+            })
+            .collect::<Vec<Vec3>>()
+    });
+    let mut out = vec![Vec3::ZERO; 6 * (grid.n + 1) * (grid.n + 1)];
+    for (b, block) in gradients.into_iter().enumerate() {
+        for (k, g) in nodes_of(b).zip(block) {
+            out[k] = g;
         }
     }
-    let g = (land_slope - weight_slope * (land / weight)) * (1.0 / weight);
-    g - d * g.dot(d)
+    out
 }
 
 impl LandField {
-    fn build(src: &dyn BaseElevation, kind: MonsoonLand, par: &dyn Par) -> LandField {
+    fn build(src: &dyn BaseElevation, kind: MonsoonLand, cells: usize, par: &dyn Par) -> LandField {
         match kind {
             MonsoonLand::Lattice => LandField::lattice(src, par),
-            MonsoonLand::Smooth => LandField::smooth(src, par),
+            MonsoonLand::Heat => LandField::heat(src, cells, par),
         }
     }
 
-    fn smooth(src: &dyn BaseElevation, par: &dyn Par) -> LandField {
-        let blocks = land_blocks(src, par);
-        let grid = Grid { n: LAND_GRADIENT_CELLS };
-        let w = grid.n + 1;
-        let rows = par::map(par, 6 * w, &|r| (0..w).map(|i| smooth_gradient(&blocks, grid.dir(r * w + i))).collect::<Vec<Vec3>>());
-        let axis = |f: fn(&Vec3) -> f64| rows.iter().flatten().map(|g| f(g) as f32).collect();
-        LandField::Smooth { gradient: [axis(|g| g.x), axis(|g| g.y), axis(|g| g.z)], grid }
+    /// The heat field for a climate of `cells` a face edge. A scale whose land samples are finer than the climate's lattice is left out (a coarse lattice of the tests); the coarsest always counts.
+    fn heat(src: &dyn BaseElevation, cells: usize, par: &dyn Par) -> LandField {
+        let samples = |k: usize| OROGRAPHY_CELLS >> k;
+        let first = (0..HEAT_SCALES).find(|&k| samples(k) <= cells).unwrap_or(HEAT_SCALES - 1);
+        let grid = Grid { n: samples(first) };
+        // The wind towards a heated area with friction is the gradient of the heat seen through the kernel K0(r / reach). That kernel is a sum of normal ones of every spread `s`, which weigh `s^2 exp(-s^2 /
+        // (2 reach^2))` an octave; the weight `(1 - (c / R)^2)^3` has the spread `R / sqrt(10)`.
+        let (mut total, mut coast) = (vec![Vec3::ZERO; 6 * (grid.n + 1) * (grid.n + 1)], 0.0);
+        let mut land = heat_cells(src, grid.n, par);
+        for k in first..HEAT_SCALES {
+            if k > first {
+                land = halved(&land, samples(k - 1));
+            }
+            let radius_m = HEAT_RADIUS_M * (1 << k) as f64;
+            let spread2 = radius_m * radius_m / 10.0;
+            let share = spread2 * libm::exp(-spread2 / (2.0 * HEAT_REACH_M * HEAT_REACH_M));
+            // Twenty nodes a radius, no more than the finest scale has.
+            let nodes = Grid { n: (4 * samples(k)).min(grid.n) };
+            let g = scale_gradient(&land, samples(k), radius_m, &nodes, par);
+            let axes = [|g: &Vec3| g.x, |g: &Vec3| g.y, |g: &Vec3| g.z]
+                .map(|axis: fn(&Vec3) -> f64| g.iter().map(|g| axis(g) as f32).collect::<Vec<f32>>());
+            for (node, sum) in total.iter_mut().enumerate() {
+                let at = nodes.locate(grid.dir(node));
+                let [x, y, z] = axes.each_ref().map(|a| f64::from(nodes.read(a, at)));
+                *sum = *sum + Vec3::new(x, y, z) * share;
+            }
+            coast += share * COAST_SLOPE * EARTH_RADIUS_M / radius_m;
+        }
+        let axis = |f: fn(&Vec3) -> f64| total.iter().map(|g| (f(g) / coast) as f32).collect();
+        LandField::Heat { gradient: [axis(|g| g.x), axis(|g| g.y), axis(|g| g.z)], grid }
     }
 
     fn lattice(src: &dyn BaseElevation, par: &dyn Par) -> LandField {
@@ -270,7 +354,7 @@ impl LandField {
         LandField::Lattice { grid, land: rows.into_iter().flatten().collect() }
     }
 
-    /// The gradient of the land fraction at `d` per radian, as a tangent vector.
+    /// The gradient of the land fraction at `d` per radian, or of the land's heat in units of a straight low coast's, as a tangent vector.
     fn gradient(&self, d: Vec3) -> Vec3 {
         match self {
             LandField::Lattice { grid, land } => {
@@ -279,7 +363,7 @@ impl LandField {
                 let comp = |t: Vec3| (grid.at(land, step(d, t, h)) - grid.at(land, step(d, t, -h))) / (2.0 * h);
                 east * comp(east) + north * comp(north)
             }
-            LandField::Smooth { grid, gradient } => {
+            LandField::Heat { grid, gradient } => {
                 let at = grid.locate(d);
                 let [x, y, z] = gradient.each_ref().map(|g| f64::from(grid.read(g, at)));
                 Vec3::new(x, y, z)
@@ -287,12 +371,19 @@ impl LandField {
         }
     }
 
-    /// The share of its full strength that the monsoon term has at a gradient `len`: 1 from [`MONSOON_GRADIENT`] on, for the smooth field without a kink there.
+    /// The strength of the monsoon term at a gradient `len`, 1 at a straight low coast: capped at 1 for the lattice, linear for the heat, as the cap would let the wind end at one distance from the coast.
     fn strength(&self, len: f64) -> f64 {
-        let x = len / MONSOON_GRADIENT;
         match self {
-            LandField::Lattice { .. } => x.min(1.0),
-            LandField::Smooth { .. } => x / libm::sqrt(libm::sqrt(1.0 + x * x * x * x)),
+            LandField::Lattice { .. } => (len / MONSOON_GRADIENT).min(1.0),
+            LandField::Heat { .. } => len,
+        }
+    }
+
+    /// The distance from the thermal equator in degrees for the zonal bands: with the heat field without the kink at 0, which draws a line of rain along the latitude (`hem`: [`wind_at`]'s smooth sign).
+    fn band_latitude(&self, lat_eff: f64, hem: f64) -> f64 {
+        match self {
+            LandField::Lattice { .. } => libm::fabs(lat_eff),
+            LandField::Heat { .. } => lat_eff * hem,
         }
     }
 }
@@ -302,7 +393,8 @@ fn wind_at(seed: u64, land: &LandField, season: &Season, d: Vec3) -> Vec3 {
     let lat = libm::asin(d.z.clamp(-1.0, 1.0)).to_degrees();
     let lat_eff = lat - SEASON_SHIFT_DEG * season.sign;
     // The meridional part changes sign at the thermal equator over a few degrees (a step would be an infinite convergence and a line of rain).
-    let (a, hem) = (libm::fabs(lat_eff), libm::tanh(lat_eff / 4.0));
+    let hem = libm::tanh(lat_eff / 4.0);
+    let a = land.band_latitude(lat_eff, hem);
     let (g1, g2, g3) = (gauss(a, 15.0, 14.0), gauss(a, 45.0, 15.0), gauss(a, 78.0, 12.0));
     let zonal = -8.0 * g1 + 12.0 * g2 - 5.0 * g3;
     let meridional = hem * (-2.0 * g1 + 2.5 * g2 - 1.5 * g3);
@@ -392,7 +484,7 @@ impl Orography {
         );
         let par: &dyn Par = &threads;
         let grid = Grid { n: cells };
-        let land = LandField::build(src, land, par);
+        let land = LandField::build(src, land, cells, par);
         let w = cells + 1;
         let rows = par::map(par, 6 * w, &|r| {
             (0..w)
@@ -633,10 +725,8 @@ mod tests {
         }
     }
 
-    /// The largest departure of the monsoon field's divergence from its mean on a circle around a round continent, as a share of the largest mean: 0 for a field that knows nothing of its lattice.
-    /// The divergence is taken as `run_season` takes the wind's.
-    fn unroundness(middle: Vec3, kind: MonsoonLand) -> f64 {
-        let field = LandField::build(&Round { middle }, kind, &2usize);
+    /// The divergence of the monsoon term on circles `km` around `middle`, taken as `run_season` takes the wind's: per circle the mean and the largest departure from it.
+    fn rings(field: &LandField, middle: Vec3, km: &[f64]) -> Vec<(f64, f64)> {
         let delta = 1.5 * core::f64::consts::FRAC_PI_2 / OROGRAPHY_CELLS as f64;
         let term = |d: Vec3| {
             let g = field.gradient(d);
@@ -648,19 +738,18 @@ mod tests {
             along(east) + along(north)
         };
         let (east, north) = frame(middle);
-        let (mut off, mut largest) = (0.0f64, 0.0f64);
-        for km in [1800.0, 2100.0, 2500.0, 2900.0, 3200.0] {
-            let ring: Vec<f64> = (0..180)
-                .map(|k| {
-                    let a = core::f64::consts::TAU * f64::from(k) / 180.0;
-                    divergence(step(middle, east * libm::cos(a) + north * libm::sin(a), km * 1000.0 / EARTH_RADIUS_M))
-                })
-                .collect();
-            let mean = ring.iter().sum::<f64>() / ring.len() as f64;
-            largest = largest.max(libm::fabs(mean));
-            off = ring.iter().fold(off, |m, v| m.max(libm::fabs(v - mean)));
-        }
-        off / largest
+        km.iter()
+            .map(|km| {
+                let ring: Vec<f64> = (0..180)
+                    .map(|k| {
+                        let a = core::f64::consts::TAU * f64::from(k) / 180.0;
+                        divergence(step(middle, east * libm::cos(a) + north * libm::sin(a), km * 1000.0 / EARTH_RADIUS_M))
+                    })
+                    .collect();
+                let mean = ring.iter().sum::<f64>() / ring.len() as f64;
+                (mean, ring.iter().fold(0.0, |m, v| f64::max(m, libm::fabs(v - mean))))
+            })
+            .collect()
     }
 
     // spec: GEN-117
@@ -669,10 +758,53 @@ mod tests {
         // The middle of a face, a place off its axes, and a corner of the cube.
         for middle in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.8, 0.5, 0.33), Vec3::new(1.0, 1.0, 1.0)] {
             let middle = middle.normalized();
-            let (smooth, lattice) = (unroundness(middle, MonsoonLand::Smooth), unroundness(middle, MonsoonLand::Lattice));
-            println!("round {middle:?}: smooth {smooth:.3}, lattice {lattice:.3}");
+            let field = |kind| LandField::build(&Round { middle }, kind, OROGRAPHY_CELLS, &2usize);
+            // The departure as a share of the largest mean: 0 for a field that knows nothing of its lattice.
+            let unround = |f: &LandField| {
+                let r = rings(f, middle, &[1800.0, 2100.0, 2500.0, 2900.0, 3200.0]);
+                r.iter().map(|x| x.1).fold(0.0, f64::max) / r.iter().map(|x| libm::fabs(x.0)).fold(0.0, f64::max)
+            };
+            let heat = field(MonsoonLand::Heat);
+            let (smooth, lattice) = (unround(&heat), unround(&field(MonsoonLand::Lattice)));
+            println!("round {middle:?}: heat {smooth:.3}, lattice {lattice:.3}");
             assert!(smooth < 0.2, "around {middle:?} the convergence is {:.0} % off its mean on a circle", 100.0 * smooth);
             assert!(lattice > 1.0, "the measure sees the lattice's blocks: {:.0} %", 100.0 * lattice);
+
+            // The coast lies at 2,500 km. From 150 km inland the convergence only falls: a rise farther inland is a ribbon of rain along the coast.
+            let inland: Vec<f64> =
+                rings(&heat, middle, &[2350.0, 2200.0, 2050.0, 1900.0, 1750.0, 1600.0, 1450.0, 1300.0]).iter().map(|x| -x.0).collect();
+            assert!(inland.windows(2).all(|w| w[1] < w[0]) && inland[7] > 0.0, "the convergence every 150 km inland: {inland:.2?}");
         }
+    }
+
+    // spec: GEN-117
+    #[test]
+    fn high_land_is_hotter_and_the_wind_bands_have_no_kink_at_the_thermal_equator() {
+        /// Land everywhere, of one height.
+        struct Plateau(f64);
+        impl BaseElevation for Plateau {
+            fn e0(&self, _: Vec3) -> f64 {
+                self.0
+            }
+            fn land_depth(&self, _: Vec3) -> f64 {
+                1.0
+            }
+        }
+        for (height, heat) in [(-50.0, 1.0), (0.0, 1.0), (1250.0, 1.5), (2500.0, 2.0), (9000.0, 2.5)] {
+            let cells = heat_cells(&Plateau(height), 8, &1usize);
+            assert!(cells.iter().all(|c| libm::fabs(c.heat - heat) < 1e-12), "land at {height} m has the heat {heat}");
+            let area: f64 = halved(&cells, 8).iter().map(|c| c.area).sum();
+            assert!(libm::fabs(area / (4.0 * core::f64::consts::PI) - 1.0) < 0.02, "the cells cover the sphere once: {area}");
+        }
+        // The slope just north and just south of the thermal equator.
+        let slope = |field: &LandField, at: f64| {
+            let band = |x: f64| field.band_latitude(x, libm::tanh(x / 4.0));
+            (band(at + 0.01) - band(at - 0.01)) / 0.02
+        };
+        let grid = || Grid { n: 1 };
+        let heat = LandField::Heat { grid: grid(), gradient: [vec![], vec![], vec![]] };
+        let lattice = LandField::Lattice { grid: grid(), land: vec![] };
+        assert!(libm::fabs(slope(&heat, 0.05) - slope(&heat, -0.05)) < 0.1, "no kink");
+        assert!(libm::fabs(slope(&lattice, 0.05) - slope(&lattice, -0.05)) > 1.9, "the measure sees the kink of |x|");
     }
 }

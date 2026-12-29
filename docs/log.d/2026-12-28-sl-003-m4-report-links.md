@@ -1,0 +1,1 @@
+- 2026-12-28 **sl-003-m4-report-links** (`SL-003` PR2b; `ADR 0078` single-kind `links` maintenance: updated moved `docs/milestones/M4-report.md` -> `docs/archive/M4/M4-report.md` path citations in ADRs `0031` and `0033` with `Maintained:` traces).

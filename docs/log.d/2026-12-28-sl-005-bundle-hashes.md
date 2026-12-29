@@ -1,0 +1,1 @@
+- 2026-12-28 **sl-005-bundle-hashes** (`SL-005`; WDEF-024, VIEW-085, TEST-008, CON-19: bumped `TerrainBundle` to format 4 and `ReproBundle` to format 3, added `cover_hash` and compact alphanumeric `build_hash` (`< 16` chars, `buildinfo::short_hash`) with validation and older-format backward compatibility, and updated `repro_shelf` and Tier-A tests).

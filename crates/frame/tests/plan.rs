@@ -102,6 +102,8 @@ fn bundle() -> ReproBundle {
         res: 16,
         definition_hash: 0,
         material_hash: None,
+        cover_hash: None,
+        build_hash: None,
         adapter: "dx12-microsoft-basic-render-driver".into(),
         request,
         plan,
@@ -172,11 +174,48 @@ fn a_repro_bundle_records_the_material_hash_and_a_format_1_bundle_reads_without_
     let mut b = bundle();
     b.material_hash = Some(0x0123_4567_89ab_cdef);
     let text = b.to_text();
-    assert!(text.starts_with("planet-repro 2\n") && text.contains("\nmaterial_hash 0123456789abcdef\n"), "{text}");
+    assert!(text.starts_with("planet-repro 3\n") && text.contains("\nmaterial_hash 0123456789abcdef\n"), "{text}");
     assert_eq!(ReproBundle::from_text(&text).unwrap(), b);
     // A bundle of format 1 has no material hash line and reads as `None`; format 1 never had the line.
-    let old = text.replacen("planet-repro 2\n", "planet-repro 1\n", 1).replacen("material_hash 0123456789abcdef\n", "", 1);
+    let old = text.replacen("planet-repro 3\n", "planet-repro 1\n", 1).replacen("material_hash 0123456789abcdef\n", "", 1);
     assert_eq!(ReproBundle::from_text(&old).unwrap().material_hash, None);
-    let mixed = text.replacen("planet-repro 2\n", "planet-repro 1\n", 1);
+    let mixed = text.replacen("planet-repro 3\n", "planet-repro 1\n", 1);
     assert!(ReproBundle::from_text(&mixed).unwrap_err().contains("material_hash"), "a format-1 bundle with the line is refused");
+}
+
+// spec: WDEF-024, VIEW-085, CON-19
+#[test]
+fn a_repro_bundle_records_cover_and_short_build_hash_and_format_2_reads_without_them() {
+    let mut b = bundle();
+    b.material_hash = Some(0x0123_4567_89ab_cdef);
+    b.cover_hash = Some(0xabcd_ef01_2345_6789);
+    b.build_hash = Some("1815dd3856ed".into());
+    let text = b.to_text();
+    assert!(
+        text.starts_with("planet-repro 3\n")
+            && text.contains("\ncover_hash abcdef0123456789\n")
+            && text.contains("\nbuild_hash 1815dd3856ed\n"),
+        "{text}"
+    );
+    assert_eq!(ReproBundle::from_text(&text).unwrap(), b);
+    // Format 2 has neither cover_hash nor build_hash and loads both as `None`.
+    let old = text.replacen("planet-repro 3\n", "planet-repro 2\n", 1).replacen("cover_hash abcdef0123456789\n", "", 1).replacen(
+        "build_hash 1815dd3856ed\n",
+        "",
+        1,
+    );
+    let parsed_old = ReproBundle::from_text(&old).unwrap();
+    assert_eq!(parsed_old.cover_hash, None);
+    assert_eq!(parsed_old.build_hash, None);
+    assert_eq!(parsed_old.material_hash, b.material_hash);
+    // Format 2 carrying cover_hash or build_hash is refused.
+    let v2_with_cover = text.replacen("planet-repro 3\n", "planet-repro 2\n", 1).replacen("build_hash 1815dd3856ed\n", "", 1);
+    assert!(ReproBundle::from_text(&v2_with_cover).unwrap_err().contains("cover_hash"));
+    let v2_with_build = text.replacen("planet-repro 3\n", "planet-repro 2\n", 1).replacen("cover_hash abcdef0123456789\n", "", 1);
+    assert!(ReproBundle::from_text(&v2_with_build).unwrap_err().contains("build_hash"));
+    // Invalid build_hash (>= 16 chars or non-alphanumeric) is refused.
+    let too_long = text.replacen("build_hash 1815dd3856ed\n", "build_hash 0123456789abcdef\n", 1);
+    assert!(ReproBundle::from_text(&too_long).unwrap_err().contains("build_hash"));
+    let non_alnum = text.replacen("build_hash 1815dd3856ed\n", "build_hash 1815dd3+dirty\n", 1);
+    assert!(ReproBundle::from_text(&non_alnum).unwrap_err().contains("build_hash"));
 }
