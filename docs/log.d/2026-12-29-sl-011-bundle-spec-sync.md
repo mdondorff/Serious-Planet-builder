@@ -1,0 +1,1 @@
+- 2026-12-29 **sl-011-bundle-spec-sync** (`SL-011`; WDEF-022, WDEF-024, VIEW-074, VIEW-085, CON-19: synced `openspec/specs/` repro bundle format 4/3 wording for `cover_hash` and short `build_hash` from `SL-005` `#2165`, and refreshed the synthetic-bundle comment in `coverfeed.rs`).
