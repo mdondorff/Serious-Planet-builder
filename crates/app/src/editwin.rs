@@ -878,6 +878,17 @@ impl EditRuntime {
         self.rebuild_world_view();
     }
 
+    /// Syncs an external `world.toml` `[cover.*]` reload into the editor's definition without
+    /// triggering an unnecessary tile refresh when no item edits are pending (`WDEF-024`).
+    pub fn sync_external_cover(&mut self, table: planet_world_def::cover::CoverKindTable) -> Result<(), String> {
+        let was_synced = self.published == self.session.editor().revision();
+        self.session.editor_mut().set_cover(BodyId::PLANET, table)?;
+        if was_synced {
+            self.published = self.session.editor().revision();
+        }
+        Ok(())
+    }
+
     /// Queues a validated Relief tab (`WDEF-023`) edit for live `GEN-232` compilation and
     /// incremental visible-tile reload without mutating `session.editor()` until the terrain
     /// accepts it (`confirm_live_relief_applied`).
@@ -4295,6 +4306,69 @@ mod tests {
         let published_def = e.take_changed_definition().expect("pending stamp edit still publishes");
         assert!(published_def.has_items());
         assert_eq!(published_def.surface_material(BodyId::PLANET).name(1), Some("basalt"));
+        assert!(e.take_changed_definition().is_none());
+    }
+
+    // spec: WDEF-024, WDEF-022, CON-19
+    #[test]
+    fn sync_external_cover_updates_definition_without_republish_and_preserves_cover_across_stamp_edits() {
+        use planet_world_def::cover::CoverKindTable;
+        use planet_world_def::surface_material::SurfaceMaterialTable;
+
+        let mut e = runtime(None);
+        let hash_before = e.session.editor().definition().hash();
+        let base_hash_before = e.session.editor().definition().base_hash();
+        assert!(e.take_changed_definition().is_none());
+
+        // 1. Syncing an external [cover.*] reload updates the editor definition without triggering a tile refresh
+        //    and without moving the definition/base hashes.
+        let mut edited_cover = CoverKindTable::earth();
+        edited_cover.kinds[0].dist.g = 0.42;
+        e.sync_external_cover(edited_cover.clone()).unwrap();
+        assert!(e.take_changed_definition().is_none(), "synced cover reload must not trigger tile refresh");
+        assert_eq!(e.session.editor().definition().hash(), hash_before);
+        assert_eq!(e.session.editor().definition().base_hash(), base_hash_before);
+        assert_eq!(e.session.editor().definition().cover(BodyId::PLANET).content_hash(), edited_cover.content_hash());
+
+        // 2. A subsequent stamp edit publishes a definition that preserves the reloaded cover table (SL-002 follow-up).
+        e.toggle();
+        let cam = above(unit(0.0, 0.0), 10_000.0);
+        e.apply(vec![Event::Tool(Tool::Stamp("hill".to_string()))]);
+        e.press(&cam, VIEWPORT, CENTRE, &limits(), &Flat);
+        e.release();
+        assert_eq!(e.edit_count(), 1);
+        let published_after = e.take_changed_definition().expect("new stamp edit publishes definition");
+        assert!(published_after.has_items());
+        assert_eq!(published_after.cover(BodyId::PLANET).content_hash(), edited_cover.content_hash());
+        assert!(e.take_changed_definition().is_none());
+
+        // 3. When a stamp edit is pending, sync_external_cover preserves the pending publish carrying the new cover table.
+        e.apply(vec![Event::Tool(Tool::Stamp("hill".to_string()))]);
+        e.press(&cam, VIEWPORT, [CENTRE[0] + 60.0, CENTRE[1]], &limits(), &Flat);
+        e.release();
+        assert_eq!(e.edit_count(), 2);
+        let mut edited_cover2 = CoverKindTable::earth();
+        edited_cover2.kinds[0].dist.g = 0.25;
+        e.sync_external_cover(edited_cover2.clone()).unwrap();
+        let published_pending = e.take_changed_definition().expect("pending stamp edit still publishes after cover sync");
+        assert_eq!(published_pending.cover(BodyId::PLANET).content_hash(), edited_cover2.content_hash());
+        assert!(e.take_changed_definition().is_none());
+
+        // 4. Syncing surface_material before cover allows a cover table referencing a renamed/new material to validate,
+        //    while an invalid cover table is refused without mutating the editor definition.
+        let sm = SurfaceMaterialTable::earth();
+        e.sync_external_surface_material(sm).unwrap();
+        let mut invalid = CoverKindTable::earth();
+        invalid.kinds[0].dist.g = 1.5; // > 1.0 is refused by WDEF-024 / GEN-240
+        assert!(e.sync_external_cover(invalid).is_err());
+        assert_eq!(
+            e.session.editor().definition().cover(BodyId::PLANET).content_hash(),
+            edited_cover2.content_hash(),
+            "refused cover reload must leave the editor definition unchanged"
+        );
+        // Removing [cover.*] on disk reloads as barren.
+        e.sync_external_cover(CoverKindTable::barren()).unwrap();
+        assert_eq!(e.session.editor().definition().cover(BodyId::PLANET).content_hash(), CoverKindTable::barren().content_hash());
         assert!(e.take_changed_definition().is_none());
     }
 
