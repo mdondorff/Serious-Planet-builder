@@ -122,12 +122,14 @@ fn diff_rgb(a: &[f32], b: &[f32], m: &Manifest, v: &View, scale_m: f64) -> Vec<[
     out
 }
 
-fn overlay_water(rgb: &mut [[f64; 3]], m: &Manifest, v: &View, hydro: Option<&HydroSummary>, lakes: &[u8]) {
+fn overlay_water(rgb: &mut [[f64; 3]], z: &[f32], m: &Manifest, v: &View, hydro: Option<&HydroSummary>, lakes: &[u8]) {
+    const RIV_50_M2: f64 = 50.0e6;
+    const RIV_300_M2: f64 = 300.0e6;
     let (pw, ph) = v.px();
     for py in 0..ph {
         for px in 0..pw {
             let mut is_lake = false;
-            let mut is_river = false;
+            let mut max_area_m2 = 0.0f64;
             let mut is_uphill = false;
             for dy in 0..v.step {
                 for dx in 0..v.step {
@@ -136,8 +138,11 @@ fn overlay_water(rgb: &mut [[f64; 3]], m: &Manifest, v: &View, hydro: Option<&Hy
                         is_lake = true;
                     }
                     if let Some(h) = hydro {
-                        if h.river_mask[p] != 0 {
-                            is_river = true;
+                        if f64::from(z[p]) > m.sea_m {
+                            let a = h.area_m2[p];
+                            if a > max_area_m2 {
+                                max_area_m2 = a;
+                            }
                         }
                         if h.uphill_mask[p] != 0 {
                             is_uphill = true;
@@ -151,8 +156,12 @@ fn overlay_water(rgb: &mut [[f64; 3]], m: &Manifest, v: &View, hydro: Option<&Hy
             }
             if is_uphill {
                 *c = [0.98, 0.16, 0.16];
-            } else if is_river {
-                *c = [0.08, 0.82, 0.98];
+            } else if max_area_m2 >= RIV_300_M2 {
+                // > 300 km^2 (major fixed rivers, Rule 25): vivid royal blue
+                *c = [0.05, 0.30, 0.98];
+            } else if max_area_m2 >= RIV_50_M2 {
+                // 50-300 km^2 (river network tier, Rule 28): bright cyan
+                *c = [0.10, 0.88, 0.86];
             }
         }
     }
@@ -230,11 +239,15 @@ pub fn write_stage_sheet(
             rgb: height_rgb(&st.z, &m, &view, z_max),
         });
     }
-    // Row 1: Hillshade NW (315 deg) + river/uphill/lake overlay
+    // Row 1: Hillshade NW (315 deg) + river (50-300 km^2 cyan, >300 km^2 blue) / uphill (red) / lake overlay
     for (i, st) in run.stages.iter().enumerate() {
         let mut rgb = hillshade_rgb(&st.z, &m, &view, SUN_NW_DEG, gain_boost);
-        let lakes: &[u8] = if i >= 2 { &run.lake_mask_l } else { &[] };
-        overlay_water(&mut rgb, &m, &view, hydros.get(i), lakes);
+        let lakes: &[u8] = if st.id != "01_ref_base" && st.id != "02_base" && st.id != "03_water_plan" {
+            &run.lake_mask_l
+        } else {
+            &[]
+        };
+        overlay_water(&mut rgb, &st.z, &m, &view, hydros.get(i), lakes);
         panels.push(GridPanel {
             label: format!("{} 315NW +WATER", st.id),
             rgb,
@@ -255,6 +268,12 @@ pub fn write_stage_sheet(
                 format!("REF BASE (GAIN {:.1}X)", gain_boost),
                 hillshade_rgb(&st.z, &m, &view, SUN_NW_DEG, gain_boost),
             )
+        } else if st.id == "03_water_plan" {
+            let scale = if z_max < 250.0 { 25.0 } else { 50.0 };
+            (
+                format!("{} - BASE (+/-{:.0}m)", st.id, scale),
+                diff_rgb(&st.z, &run.stages[i - 1].z, &m, &view, scale),
+            )
         } else {
             let scale = if i == 1 { base_diff_scale } else { 50.0 };
             (
@@ -266,8 +285,8 @@ pub fn write_stage_sheet(
     }
 
     let banner = format!(
-        "{} ({}) | {} | F{} S{} m={} | {} | {}x{} step={} gain={:.1}x",
-        run.region.name, run.region.role, run.label, run.region.face, run.region.seed, run.margin, commit, run.w, run.h, step, gain_boost
+        "{} ({}) | {} | F{} S{} m={} | {} | WATER: CYAN=50-300KM2 BLUE=>300KM2 RED=UP",
+        run.region.name, run.region.role, run.label, run.region.face, run.region.seed, run.margin, commit
     );
     let img = compose_sheet(cols, 4, pw, ph, &panels, &banner);
     img.write_png(out_path).map_err(|e| format!("write {}: {e}", out_path.display()))

@@ -853,6 +853,9 @@ pub struct Coarse814Result {
     pub mesh: CompactVoronoi,
     #[allow(dead_code)]
     pub base_z: Vec<f32>,
+    /// Post-water-plan (exits + crossings, pre-erosion) elevation delta vs `base_z` (pictures only).
+    pub plan_delta_z: Vec<f32>,
+    pub plan_elapsed_s: f64,
     #[allow(dead_code)]
     pub solved_z: Vec<f32>,
     pub delta_z: Vec<f32>,
@@ -924,6 +927,7 @@ pub fn solve_coarse_814(
 
     // Spec v16 Rule 10: lower window border ONLY where a major river leaves (`>= fixed_river_min_m2`, 300 km^2),
     // using land-only sampling from the global coarse route (never mixing sea level into land borders).
+    let t_plan = Instant::now();
     if params.switches.real_exits {
         let exits = crate::water_plan::load_or_build_coarse_exits(inputs, seed, layout.regional, threads, cache_dir)?;
         let rep = crate::water_plan::apply_river_border_exits(&mesh, &mut z, &outlet, &exits, face, rw, rh, params.fixed_river_min_m2);
@@ -945,6 +949,10 @@ pub fn solve_coarse_814(
             rep.basins, rep.basin_cells, rep.cells_cut, rep.max_cut_m, rep.elapsed_s
         );
     }
+
+    // Snapshot water-plan ground delta (after exits + crossings, before 814 m erosion) for _stages.png display only.
+    let plan_delta_z: Vec<f32> = z.iter().zip(&base_z).map(|(&p, &b)| (p as f32) - b).collect();
+    let plan_elapsed_s = t_plan.elapsed().as_secs_f64();
 
     let fixed_none = vec![None; n];
     let floor_zero = vec![0.0; n];
@@ -1012,6 +1020,8 @@ pub fn solve_coarse_814(
     Ok(Coarse814Result {
         mesh,
         base_z,
+        plan_delta_z,
+        plan_elapsed_s,
         solved_z,
         delta_z,
         rivers_50km2: rivers,
@@ -1088,6 +1098,26 @@ pub fn run_fine_204_from_coarse(
         z: base_102.clone(),
         elapsed_s: t2.elapsed().as_secs_f64(),
     });
+
+    // Stage 3: Water plan (ground after exits and crossings, before 814 m erosion; pictures only)
+    if params.switches.real_exits || params.switches.basin_crossings {
+        let t3 = Instant::now();
+        let mut plan_102 = vec![0.0f32; w * h];
+        par_fill_f32(&mut plan_102, w, threads, &|p| {
+            let lx = x0 + p % w;
+            let ly = y0 + p / w;
+            let qx = (lx as f64 + 0.5) / LOCAL_PER_REGIONAL as f64;
+            let qy = (ly as f64 + 0.5) / LOCAL_PER_REGIONAL as f64;
+            let dz = coarse.mesh.eval_mls(&coarse.plan_delta_z, qx, qy, params.mls_r_204_to_102);
+            f64::from(base_102[p]) + dz
+        });
+        stages.push(StageSurface {
+            id: "03_water_plan".into(),
+            title: "3 WATER PLAN (814m)".into(),
+            z: plan_102,
+            elapsed_s: coarse.plan_elapsed_s + t3.elapsed().as_secs_f64(),
+        });
+    }
 
     // Stage 4: 814 m Voronoi mesh result read at 102 m via Wendland C2 MLS (R = 2.4 for display)
     let t4 = Instant::now();
