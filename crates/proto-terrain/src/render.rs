@@ -549,3 +549,85 @@ pub fn write_border_sheet(
     let img = compose_sheet(cols, 3, pw, ph, &panels, &banner);
     img.write_png(out_path).map_err(|e| format!("write {}: {e}", out_path.display()))
 }
+
+fn upscale_nearest(rgb: &[[f64; 3]], w: usize, h: usize, zoom: usize) -> Vec<[f64; 3]> {
+    if zoom <= 1 {
+        return rgb.to_vec();
+    }
+    let zw = w * zoom;
+    let zh = h * zoom;
+    let mut out = vec![[0.0; 3]; zw * zh];
+    for y in 0..zh {
+        let sy = y / zoom;
+        for x in 0..zw {
+            out[y * zw + x] = rgb[sy * w + (x / zoom)];
+        }
+    }
+    out
+}
+
+/// Renders fixed close-up spot checks (Spec v18: Unseen1 Box 1 & Box 2 ravine checks, M1b Spot A G5 fixed-bed check).
+pub fn write_fixed_spot_checks(
+    ctrl: &RunOutput,
+    cand: &RunOutput,
+    out_dir: &Path,
+    commit: &str,
+) -> Result<(), String> {
+    struct SpotSpec {
+        region: &'static str,
+        tag: &'static str,
+        title: &'static str,
+        x0: usize,
+        y0: usize,
+        w: usize,
+        h: usize,
+        zoom: usize,
+    }
+    const SPOTS: &[SpotSpec] = &[
+        SpotSpec { region: "Unseen1", tag: "box1", title: "UNSEEN1 BOX 1 (NW MARK)", x0: 665, y0: 650, w: 314, h: 212, zoom: 2 },
+        SpotSpec { region: "Unseen1", tag: "box2", title: "UNSEEN1 BOX 2 (NE MARK)", x0: 802, y0: 741, w: 155, h: 176, zoom: 4 },
+        SpotSpec { region: "M1b", tag: "spotA", title: "M1B SPOT A (FIXED RIVER G5)", x0: 732, y0: 512, w: 260, h: 140, zoom: 3 },
+    ];
+    let (Some(cs), Some(ns)) = (ctrl.stage("08_final_bl"), cand.stage("08_final_bl")) else {
+        return Ok(());
+    };
+    let m = manifest_for(ctrl);
+    let z_max = region_z_max(&ctrl.stages[0].z);
+    let gain_boost = if z_max < 180.0 { 3.5 } else if z_max < 500.0 { 1.8 } else { 1.0 };
+
+    for sp in SPOTS {
+        if ctrl.region.name != sp.region || sp.x0 + sp.w > ctrl.w || sp.y0 + sp.h > ctrl.h {
+            continue;
+        }
+        let view = View { x: sp.x0, y: sp.y0, size_x: sp.w, size_y: sp.h, step: 1 };
+        let pw = sp.w * sp.zoom;
+        let ph = sp.h * sp.zoom;
+        let panels = vec![
+            GridPanel {
+                label: "CTRL FINAL 315NW".into(),
+                rgb: upscale_nearest(&hillshade_rgb(&cs.z, &m, &view, SUN_NW_DEG, gain_boost), sp.w, sp.h, sp.zoom),
+            },
+            GridPanel {
+                label: "CAND FINAL 315NW".into(),
+                rgb: upscale_nearest(&hillshade_rgb(&ns.z, &m, &view, SUN_NW_DEG, gain_boost), sp.w, sp.h, sp.zoom),
+            },
+            GridPanel {
+                label: "CTRL FINAL 45NE".into(),
+                rgb: upscale_nearest(&hillshade_rgb(&cs.z, &m, &view, SUN_NE_DEG, gain_boost), sp.w, sp.h, sp.zoom),
+            },
+            GridPanel {
+                label: "CAND FINAL 45NE".into(),
+                rgb: upscale_nearest(&hillshade_rgb(&ns.z, &m, &view, SUN_NE_DEG, gain_boost), sp.w, sp.h, sp.zoom),
+            },
+        ];
+        let banner = format!(
+            "SPOT CHECK {} | {}x ZOOM (x={}..{}, y={}..{}) | {} | m={} | {}",
+            sp.title, sp.zoom, sp.x0, sp.x0 + sp.w, sp.y0, sp.y0 + sp.h, cand.label, ctrl.margin, commit
+        );
+        let img = compose_sheet(2, 2, pw, ph, &panels, &banner);
+        let path = out_dir.join(format!("{}_m{}_spot_{}.png", ctrl.region.name, ctrl.margin, sp.tag));
+        img.write_png(&path).map_err(|e| format!("write {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+

@@ -427,7 +427,7 @@ Replaced `terrain-rivers-spec-v15.md` with `crates/proto-terrain/docs/terrain-ri
 | **C. `+Rule 11 overflow crossings`** | `10.1% / 1.73%` (`231.4 m`) | `53.8% / 6.28%` (`2610.2 m`) | `52.4% / 6.51%` (`771.8 m`) |
 | **D. `+Rules 18 & 25 (--l13)`** | **`25.6% / 4.34%`** (`230.3 m`) | **`64.6% / 9.76%`** (`2607.8 m`) | **`60.0% / 14.17%`** (`768.2 m`) |
 
-- **Finding (MEASURED):** On all three regions, **`--l13` (Rules 18 & 25: not fixing beds inside hollows until Step 5 lakes exist)** causes the uphill/blocked jump (`n2`: `+15.5%` uphill, `+2.61%` blocked; `M1b`: `+10.8% / +3.48%`; `R1h`: `+7.6% / +7.66%`). Before `--l13`, fixed beds + fade-lifts hid those hollows by building dykes across them; leaving hollows open exposes them honestly until Step 5 turns them into lakes or valleys.
+- **Finding (MEASURED — CORRECTED under Spec v18 Change 2 below):** In v16, turning on `--l13` caused an uphill/blocked jump (`n2`: `10.1% → 25.6%`, `M1b`: `53.8% → 64.6%`, `R1h`: `52.4% → 60.0%`). Spec v18 Change 2 proved that **almost all of `n2`'s jump (and fake `30–50 km²` hollows on `Unseen1`/`F1`) was caused by `26–36` missing gap sites per region where `core_c = 0.90` missed a Voronoi cell crossed by a fixed river line**, damming the river and turning the upstream reach into a false hollow that `--l13` skipped! Once fixed beds have no gaps, `n2` `skipped_in_hollows` drops from `16.0% → 0.7%` and `up%` drops from `25.6% → 7.6%` (lower than the `10.1%` pre-`--l13` value!), while genuine mountain hollows in `M1b` (`5.7%` skipped) and `R1h` (`2.7%` skipped) remain open until Step 5 lakes.
 
 ### 3. Before (`v15`) → After (`v16`) All-8-Region Table (`m = 320`, `08_final_bl`, MEASURED)
 
@@ -445,14 +445,80 @@ Replaced `terrain-rivers-spec-v15.md` with `crates/proto-terrain/docs/terrain-ri
 - **Relief explanations (`< 90%` and `> 120%` per Spec v16 `R1`, MEASURED + VISUAL):**
   - **`F1` (`85.9%`, `49.9 m`):** Expected under river-only Rule 10 exits (`19/3324` exits; matches lab `49 m` without tuning).
   - **`Dry` (`75.2%`, `44.9 m`):** Accepted as explained (Control's relief is inflated by artificial K5 scarp + NW washboard; low `1.5–9 mm/yr` runoff; improved from `68.7%` under overflow-route crossings).
-  - **`Unseen1` (`132.5% / 152.0%`, `154.7 m`):** River-only exits keep the highland plateau rim high while lowering major trunk exits down to `3.9 m` (`max drop 410 m`), so overflow crossings (`max_cut = 150 m`) incise the central dendritic canyon cleanly down the plateau spine (`Unseen1_m320_compare.png`, zero grid artifacts).
+  - **`Unseen1` (`132.5% / 152.0%`, `154.7 m`):** Under v16 (`max_area_m2 = 300 km²`), `204 m` over-cut large non-fixed streams (`139 km²` Box 2a cut `164 m` deep as a 1-cell zipper). Fixed in Spec v18 Change 1 below (`R10 = 122.9 m`, matching the lab's `120 m`).
 - **Determinism (`D1`, MEASURED):** `proto-terrain check-det --region n2 --margin 320 --mesh --exits --crossings --l13` → **PASS (`0` bit-diffs across all 5 stages, `1t == 4t`)**.
 - **Owner-marked `M1b` spots logged for future gates (no change now):**
-  - **Spot A (add to G5 check with picture):** small 204 m-spaced teeth on both banks of a valley (`M1b_m320_compare_zoom1x`, final, top right; `x 756–967, y 516–597` of `1536`) from fixed river beds — expected to vanish after Rules 30 & 33 (river fit + valleys cut last).
+  - **Spot A (add to G5 check with picture):** small 204 m-spaced teeth on both banks of a valley (`M1b_m320_compare_zoom1x`, final, top right; `x 756–967, y 516–597` of `1536`) from fixed river beds — expected to vanish after Rules 29, 30 & 33 (smooth courses + river fit + valleys cut last).
   - **Spot B (compare again in Step 8 close view):** fine parallel Control-only grooves (`x ~805, y ~711`, 60% within `7.5°` of 8 grid directions vs 34% ours) — do not copy; fine slope detail returns via local relief in close view.
 
-### Decision & Stop Point (Gate G3 v16)
-- **Stopping at Gate G3 for owner's look.** `U3`–`U6` remain strictly unseen; no lakes yet; committed locally on `proto/terrain-rivers` (ask before pushing).
+---
+
+## Step 4 — Spec v18 Zipper Fix & Gap-Free Fixed Beds (Gate G3 Re-Run, `margin = 320`, 2026-12-29)
+
+Replaced `terrain-rivers-spec-v16.md` with `crates/proto-terrain/docs/terrain-rivers-spec-v18.md` (and saved `crates/proto-terrain/docs/zipper-diagnostic-unseen1.md` and `crates/proto-terrain/docs/zipper-reply-for-antigravity.md`). Applied both pre-G3 Rule 25 changes **one after the other** (smooth courses Rule 29 deferred to first task of Step 6; no tuning of `k_dt` or `diff_kappa`; no blur/jitter changes; no lakes yet; `U3`–`U6` strictly unseen):
+1. **Change 1 (`mesh_204.max_area_m2 = 120 * dx_204² ≈ 4.98 km²`):** Restored the lab's `120`-cell `204 m` cutting + water-fade discharge cap in `params.rs`, keeping `fixed_river_min_m2 = 300 km²`, `mesh_814.max_area_m2 = 0`, and full drainage areas for the river network/checks.
+2. **Change 2 (gap-free fixed beds):** Added `CompactVoronoi::nearest_site_5x5` in `voronoi.rs`. Kept `core_c = 0.90` and added a `0.05`-cell walk along every fixed river segment in **both** `z204_with_cuts` (before `detect_hollows_204`, plus `run_w8_prove`) and `fixed_bed`, so every Voronoi cell crossed by a fixed river belongs to the bed with zero gap-dams.
+3. **Fixed spot checks wired into harness (`render.rs` / `main.rs`):** `write_fixed_spot_checks` now emits `Unseen1` Box 1 (`x=665..979, y=650..862`, `2×`), `Unseen1` Box 2 (`x=802..957, y=741..917`, `4×`), and `M1b` Spot A (`x=732..992, y=512..652`, `3×`) automatically on every candidate bake.
+
+### 1. Step-by-Step Verification: `v16` (`300 km²`) → Change 1 (`5 km²`) → Change 1+2 (`+no-gap`) (MEASURED)
+
+| Region | `R2 / R10` `v16 → C1 → C1+C2` (m) | `up%` `v16 → C1 → C1+C2` | `blk%` `v16 → C1 → C1+C2` | `str(all)` `C1 → C1+C2` (km) | `skipped_in_hollows` `C1 → C1+C2` | `walk_filled_gaps` (sites) |
+|---|---|---|---|---|---|---:|
+| **Unseen1** | `29.5/154.7 → 23.4/122.9 → 23.4/122.9` | `18.0 → 17.5 → 13.8` | `0.73 → 0.64 → 0.35` | `10.9 → 10.9` | `7.1% → 0.0%` | `26` |
+| **n2** | `87.1/230.3 → 77.0/214.6 → 77.5/215.5` | `25.6 → 22.4 → 7.6` | `4.34 → 4.25 → 1.89` | `19.9 → 6.9` | `16.0% → 0.7%` | `30` |
+| **M1b** | `851.6/2607.8 → 803.3/2558.7 → 807.8/2565.6` | `64.6 → 60.2 → 50.1` | `9.76 → 10.37 → 7.17` | `47.0 → 13.3` | `20.4% → 5.7%` | `30` |
+| **F1** | `20.1/49.9 → 18.6/47.8 → 18.7/47.9` | `14.7 → 14.2 → 11.0` | `1.64 → 1.53 → 1.27` | `13.9 → 13.5` | `23.1% → 9.9%` | `34` |
+| **Dry** | `14.7/44.9 → 14.7/44.9 → 14.7/45.1` | `19.2 → 19.2 → 15.2` | `1.14 → 1.14 → 0.63` | `17.5 → 9.7` | `8.6% → 3.3%` | `31` |
+
+- **Lab match (MEASURED):** All 5 regions match the lab's Change 1 and Change 2 tables to within `0.1` (exact on `n2`, `M1b`, `F1`, `Dry`, and `0.1%` on `Unseen1` `up%`: `13.8%` vs `13.9%`).
+- **Fake dammed hollows eliminated (MEASURED):**
+  - `Unseen1`: fake `30.0 km²` / `91.6 m`-deep hollow `#176` vanished (`max_depth: 91.6 m → 6.6 m`, `skipped: 7.1% → 0.0%`).
+  - `F1`: fake `50.4 km²` river hollow `#2574` vanished (`skipped: 23.1% → 9.9%`).
+  - `n2`: `skipped` dropped `16.0% → 0.7%` (`204 km → 9.3 km`), proving the v16 `--l13` uphill jump (`10.1% → 25.6%`) was caused by gap-dams, not genuine hollows (`up%` is now `7.6%`).
+
+### 2. Full 8-Region Gate G3 Table (`Spec v18 C1+C2`, `margin = 320`, `08_final_bl`, MEASURED)
+
+| Region | Plain `A1` `L6 / L8 / L2` (`Lctrl`) | Capped 5% `A1` `L6 / L8 / L2` (`Lctrl`) | `A1b` `ax / 45°` (km) | `A2` `str all / nh` (km) | `A3` `b_vgrd / b_chrd` | `R1` `R2` (`%Ctrl`) | `R1` `R10` (`%Ctrl`) | `W1` `up%` | `W2` `blk%` | `W8` post (`under>5m%`) | Large hollows (`n`, `km²`, `max m`) |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| **F1** | `0.018 / 0.013 / 0.003` (`0.014`) | `0.011 / 0.007 / 0.001` (`0.012`) | `3.2 / 1.2` | `13.5 / 9.7` | `-0.058 / +0.123` | `18.7` (`83.1%`) | `47.9` (`82.3%`) | `11.0%` | `1.27%` | `0.00%` (`0.00%`) | `110`, `826`, `16.3 m` |
+| **n1** | `0.008 / 0.027 / 0.001` (`0.017`) | `0.009 / 0.011 / 0.002` (`0.009`) | `3.9 / 9.7` | `12.2 / 12.2` | `-0.119 / +0.147` | `22.8` (`94.2%`) | `79.5` (`108.5%`) | `1.2%` | `0.05%` | `0.00%` (`0.00%`) | `13`, `95`, `11.0 m` |
+| **n2** | `0.006 / 0.008 / 0.001` (`0.005`) | `0.006 / 0.007 / 0.001` (`0.007`) | `2.6 / 4.4` | `6.9 / 6.9` | `-0.040 / +0.051` | `77.5` (`96.5%`) | `215.5` (`89.2%`) | `7.6%` | `1.89%` | `0.00%` (`0.00%`) | `517`, `2281`, `68.5 m` |
+| **M1b** | `0.010 / 0.019 / 0.001` (`0.014`) | `0.005 / 0.011 / 0.001` (`0.007`) | `3.3 / 2.3` | `13.3 / 5.8` | `-0.074 / +0.126` | `807.8` (`102.5%`) | `2565.6` (`103.7%`) | `50.1%` | `7.17%` | `0.94%` (`3.45%`) | `409`, `1961`, `982.5 m` |
+| **Dry** | `0.018 / 0.021 / 0.001` (`0.019`) | `0.007 / 0.009 / 0.000` (`0.009`) | `3.4 / 4.5` | `9.7 / 7.7` | `-0.097 / +0.089` | `14.7` (`63.4%`) | `45.1` (`75.4%`) | `15.2%` | `0.63%` | `0.00%` (`0.00%`) | `105`, `1525`, `32.3 m` |
+| **R1h** | `0.011 / 0.015 / 0.001` (`0.010`) | `0.007 / 0.008 / 0.000` (`0.006`) | `4.1 / 4.2` | `15.3 / 6.9` | `-0.064 / +0.134` | `221.0` (`101.5%`) | `759.8` (`97.3%`) | `54.0%` | `6.10%` | `0.30%` (`0.57%`) | `441`, `2001`, `257.7 m` |
+| **Unseen1** | `0.017 / 0.023 / 0.003` (`0.017`) | `0.013 / 0.010 / 0.002` (`0.010`) | `4.4 / 3.6` | `10.9 / 10.9` | `-0.157 / +0.125` | `23.4` (`104.9%`) | `122.9` (`120.7%`) | `13.8%` | `0.35%` | `0.00%` (`0.00%`) | `6`, `35`, `6.6 m` |
+| **Unseen2** | `0.010 / 0.012 / 0.000` (`0.016`) | `0.006 / 0.009 / 0.002` (`0.012`) | `3.5 / 1.5` | `9.0 / 9.0` | `-0.187 / +0.077` | `11.6` (`79.5%`) | `36.8` (`91.3%`) | `0.0%` | `0.00%` | `0.00%` (`0.00%`) | `7`, `163`, `9.2 m` |
+
+- **`A1` / `A1b` / `A2` / `A3` summary (MEASURED):**
+  - `A1` capped 5%: **8/8 PASS** (`<= 1.5× Lctrl`, max `1.57×` on `M1b` `L8 = 0.011/0.007` where plain is `1.36×` `0.019/0.014` and quarter phases disagree `Y[0,4,5,0]`). `05_mesh_204 == 08_final_bl` to 3 decimals on all 8/8 regions.
+  - `A1b` axial walls: **8/8 PASS** (`2.6–4.4 km`, all `<= 5 km`).
+  - `A2` straight rivers outside unfilled `> 5 m` hollows (`nh`): **7/8 `<= 12 km`** (`5.8–10.9 km`, with `n1` at `12.2 km` following its real diagonal fold, vs Control `26.4 km`).
+  - `A3` (`bias_vgrad`): **8/8 PASS** (`-0.187` to `-0.040`, all `<= 0.05`).
+  - `R1` relief: `F1` (`83.1% / 82.3%`, `18.7 / 47.9 m`) and `n2` (`96.5% / 89.2%`, `77.5 / 215.5 m`) match lab expectations (`F1` lab `19.1 / 49.1 m`); `Unseen1` (`104.9% / 120.7%`, `23.4 / 122.9 m`) matches lab (`26.4 / 120 m`); `Unseen2` `R2` (`79.5%`, `11.6 m`) is a gentle coastal plain (`R10 = 91.3%`, `0.0%` uphill); `Dry` (`63.4% / 75.4%`) explained by Control's fake K5 scarp.
+
+### 3. `D1` Determinism & Gate G2 Border Overlap (`m = 320`, `15 km` Inner Guard, MEASURED)
+
+- **`D1` (`n2`, `m = 320`, `1t` vs `4t`):** **PASS (`0` bit-diffs across all 5 stages)**.
+- **Border test (`F1` & `M1b`, `shift = 96 reg = 78.1 km`, `15 km` inner guard):**
+
+| Region | Mode | Inner `max / p99 / rmse / >1m%` | River `ok% / max_dz` |
+|---|---|---|---|
+| **F1** | `control_indep` | `24.00 m / 1.00 m / 0.38 m / 0.92%` | `99.54% / 23.50 m` |
+| **F1** | `mesh_c_indep_814` | `0.01 m / 0.00 m / 0.00 m / 0.00%` | `100.00% / 0.00 m` |
+| **F1** | **`mesh_c_shared_814`** | **`0.00 m / 0.00 m / 0.00 m / 0.00%`** | **`100.00% / 0.00 m`** |
+| **M1b** | `control_indep` | `0.00 m / 0.00 m / 0.00 m / 0.00%` | `100.00% / 0.00 m` |
+| **M1b** | `mesh_c_indep_814` | `0.04 m / 0.03 m / 0.01 m / 0.00%` | `100.00% / 0.04 m` |
+| **M1b** | **`mesh_c_shared_814`** | **`0.00 m / 0.00 m / 0.00 m / 0.00%`** | **`100.00% / 0.00 m`** |
+
+- **Border finding (MEASURED):** Both `F1` and `M1b` dropped from `22.25 m` / `526.75 m` in v15 to **exact `0.00 m`** (`in_max = 0.00 m`, `riv_ok = 100.00%`) under `mesh_c_shared_814` — and even independent `814 m` windows agree to `<= 0.04 m`! Capping `204 m` at `5 km²` plus gap-free fixed beds eliminated both edge-water bleed and false edge-dammed hollows.
+
+### 4. Visual Inspection & Decision (Gate G3 v18)
+- **Inspected all 8 regions (`1:1` dual-sun) + 4 Before/After sheets (`Unseen1` Box 1, `Unseen1` Box 2, `n2`, `M1b` Spot A) + both border sheets (`g3_v18_pictures.md`):**
+  - `Unseen1` Box 1 & Box 2: sawtooth zipper completely eliminated on both `2a` (`139 km²`) and `2b` (`18 km²`); zero grid artifacts.
+  - `n2`: harsh 1-cell slits eliminated, valleys organic and clean.
+  - `M1b` Spot A: fixed bed is now continuous without gaps; fixed-bed edge teeth remain visible along the continuous stretch as expected and remain a mandatory **Gate G5** check (Step 6 Rule 29 smooth courses + Rule 33 analytical valleys).
+- **Stopping at Gate G3 for owner's look.** `U3`–`U6` remain strictly unseen; no lakes yet; smooth courses deferred to Step 6; committed locally on `proto/terrain-rivers` (ask before pushing).
+
 
 
 

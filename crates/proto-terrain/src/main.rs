@@ -336,6 +336,7 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
                 &reg_dir.join(format!("{}_m{}_compare_zoom1x.png", reg.name, params.margin)),
                 &commit,
             )?;
+            render::write_fixed_spot_checks(&ctrl, &run, &reg_dir, &commit)?;
         }
     }
 

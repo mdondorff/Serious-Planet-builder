@@ -166,7 +166,11 @@ impl Default for Params {
                 ridge_slope: 0.14,
                 breach_max_m: 140.0,
                 breach_slope: 2.0e-4,
-                max_area_m2: 300.0e6,
+                // Spec v18 Rule 25: 120 mean 204 m cells (~4.98 km^2), independent of fixed_river_min_m2 (300 km^2)
+                max_area_m2: {
+                    let dx_204 = 2.0 * planet_cache::window_reads::CELL_M;
+                    120.0 * dx_204 * dx_204
+                },
                 incise_only: true,
             },
         }
@@ -186,24 +190,26 @@ impl Params {
             format!("mls_r_814_204={:.2}", self.mls_r_814_to_204),
             format!("mls_r_204_102={:.2}", self.mls_r_204_to_102),
             format!(
-                "mesh_814={}x{} k_dt={} mfd_p={} diff={} breach={}/{:.1e}",
+                "mesh_814={}x{} k_dt={} mfd_p={} diff={} breach={}/{:.1e} max_area_km2={:.2}",
                 self.mesh_814.rounds,
                 self.mesh_814.steps,
                 self.mesh_814.k_dt,
                 self.mesh_814.mfd_p,
                 self.mesh_814.diff_kappa,
                 self.mesh_814.breach_max_m,
-                self.mesh_814.breach_slope
+                self.mesh_814.breach_slope,
+                self.mesh_814.max_area_m2 * 1.0e-6
             ),
             format!(
-                "mesh_204={}x{} k_dt={} mfd_p={} diff={} breach={}/{:.1e}",
+                "mesh_204={}x{} k_dt={} mfd_p={} diff={} breach={}/{:.1e} max_area_km2={:.2}",
                 self.mesh_204.rounds,
                 self.mesh_204.steps,
                 self.mesh_204.k_dt,
                 self.mesh_204.mfd_p,
                 self.mesh_204.diff_kappa,
                 self.mesh_204.breach_max_m,
-                self.mesh_204.breach_slope
+                self.mesh_204.breach_slope,
+                self.mesh_204.max_area_m2 * 1.0e-6
             ),
         ]
     }

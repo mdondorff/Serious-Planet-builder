@@ -282,6 +282,48 @@ impl CompactVoronoi {
         (f64::from(self.area_q16[idx]) / AREA_SCALE) * self.dx_m * self.dx_m
     }
 
+    /// Returns `(site_idx, dist_cells)` of the nearest Voronoi site to `(qx, qy)`
+    /// in the 5x5 cell window around `(floor(qx), floor(qy))` (Spec v18 Rule 25).
+    /// Returns `None` if `(qx, qy)` lies outside the mesh window `[i0..i0+w) x [j0..j0+h)`.
+    #[inline]
+    pub fn nearest_site_5x5(&self, qx: f64, qy: f64) -> Option<(usize, f64)> {
+        let i0 = self.i0 as isize;
+        let j0 = self.j0 as isize;
+        let i1 = i0 + self.w as isize;
+        let j1 = j0 + self.h as isize;
+        if qx < i0 as f64 || qx >= i1 as f64 || qy < j0 as f64 || qy >= j1 as f64 {
+            return None;
+        }
+        let cx = libm::floor(qx) as isize;
+        let cy = libm::floor(qy) as isize;
+        let mut best_d2 = f64::INFINITY;
+        let mut best_idx = usize::MAX;
+        for gy in (cy - 2)..=(cy + 2) {
+            if gy < j0 || gy >= j1 {
+                continue;
+            }
+            let row = (gy - j0) as usize * self.w;
+            for gx in (cx - 2)..=(cx + 2) {
+                if gx < i0 || gx >= i1 {
+                    continue;
+                }
+                let (fx, fy) = site_frac(self.seed, self.face, self.level_tag, gx as i64, gy as i64);
+                let dx = (gx as f64 + fx) - qx;
+                let dy = (gy as f64 + fy) - qy;
+                let d2 = dx * dx + dy * dy;
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best_idx = row + (gx - i0) as usize;
+                }
+            }
+        }
+        if best_idx == usize::MAX {
+            None
+        } else {
+            Some((best_idx, libm::sqrt(best_d2)))
+        }
+    }
+
     /// Iterates over symmetric Voronoi neighbors of `idx` yielding `(neighbor_idx, dist_m)`.
     #[inline]
     pub fn for_each_neighbor(&self, idx: usize, mut f: impl FnMut(usize, f64)) {

@@ -1217,6 +1217,19 @@ pub fn run_fine_204_from_coarse(
                     }
                 }
             }
+            // Spec v18 Rule 25: walk fixed line in 0.05-cell steps and include every Voronoi cell it passes through.
+            let n_walk = (libm::ceil(libm::sqrt(len2) / 0.05) as usize).max(1);
+            for k in 0..=n_walk {
+                let t = k as f64 / n_walk as f64;
+                let qx = e.x0 + t * ex;
+                let qy = e.y0 + t * ey;
+                if let Some((idx, _d)) = mesh204.nearest_site_5x5(qx, qy) {
+                    let zb_seg = e.z0 + t * (e.z1 - e.z0);
+                    if zb_seg < z204_with_cuts[idx] {
+                        z204_with_cuts[idx] = zb_seg;
+                    }
+                }
+            }
         }
     }
 
@@ -1404,6 +1417,7 @@ pub fn run_fine_204_from_coarse(
         let pad_c = libm::ceil(fade_c + 1.5) as isize;
         let mut best_d = vec![f64::INFINITY; n204];
         let mut best_bed = vec![f64::INFINITY; n204];
+        let mut on_line = vec![false; n204];
 
         for e in &active_rivers {
             let min_x = libm::floor(e.x0.min(e.x1)) as isize - pad_c - i0_204 as isize;
@@ -1444,21 +1458,43 @@ pub fn run_fine_204_from_coarse(
                     }
                 }
             }
+            // Spec v18 Rule 25: walk fixed line in 0.05-cell steps so every Voronoi cell the line crosses is fixed.
+            let n_walk = (libm::ceil(libm::sqrt(len2) / 0.05) as usize).max(1);
+            for k in 0..=n_walk {
+                let t = k as f64 / n_walk as f64;
+                let qx = e.x0 + t * ex;
+                let qy = e.y0 + t * ey;
+                if let Some((idx, d)) = mesh204.nearest_site_5x5(qx, qy) {
+                    on_line[idx] = true;
+                    let zb_seg = e.z0 + t * (e.z1 - e.z0);
+                    if d < best_d[idx] {
+                        best_d[idx] = d;
+                        best_bed[idx] = zb_seg;
+                    }
+                }
+            }
         }
 
+        let mut core_fixed_total = 0usize;
+        let mut walk_added_gaps = 0usize;
         for idx in 0..n204 {
             let d = best_d[idx];
             if !d.is_finite() {
                 continue;
             }
             let zb = best_bed[idx];
+            let is_core = d <= core_c || on_line[idx];
             if params.switches.l13_hollows {
                 // L13: never fix a bed inside a true hollow and never lift existing ground into a dyke
                 if site_in_hollow[idx] {
                     continue;
                 }
                 let zb_safe = zb.min(z204_start[idx]);
-                if d <= core_c {
+                if is_core {
+                    core_fixed_total += 1;
+                    if d > core_c {
+                        walk_added_gaps += 1;
+                    }
                     fixed_bed[idx] = Some(zb_safe);
                     floor_z[idx] = Some(zb_safe);
                     floor_w[idx] = 1.0;
@@ -1469,7 +1505,11 @@ pub fn run_fine_204_from_coarse(
                     floor_z[idx] = Some(zb_safe);
                     floor_w[idx] = w_fade;
                 }
-            } else if d <= core_c {
+            } else if is_core {
+                core_fixed_total += 1;
+                if d > core_c {
+                    walk_added_gaps += 1;
+                }
                 fixed_bed[idx] = Some(zb);
                 floor_z[idx] = Some(zb);
                 floor_w[idx] = 1.0;
@@ -1483,6 +1523,10 @@ pub fn run_fine_204_from_coarse(
                 }
             }
         }
+        println!(
+            "  [FIXED BEDS 204m {}] total_fixed={} (walk_filled_gaps={})",
+            region.name, core_fixed_total, walk_added_gaps
+        );
     }
 
     let mut outlet204 = vec![false; n204];
@@ -2075,6 +2119,18 @@ pub fn run_w8_prove(
                         if zb < z204_with_cuts[idx] {
                             z204_with_cuts[idx] = zb;
                         }
+                    }
+                }
+            }
+            let n_walk = (libm::ceil(libm::sqrt(len2) / 0.05) as usize).max(1);
+            for k in 0..=n_walk {
+                let t = k as f64 / n_walk as f64;
+                let qx = e.x0 + t * ex;
+                let qy = e.y0 + t * ey;
+                if let Some((idx, _d)) = mesh204.nearest_site_5x5(qx, qy) {
+                    let zb = e.z0 + t * (e.z1 - e.z0);
+                    if zb < z204_with_cuts[idx] {
+                        z204_with_cuts[idx] = zb;
                     }
                 }
             }
