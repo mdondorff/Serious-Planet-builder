@@ -42,7 +42,7 @@ pub enum MonsoonLand {
 }
 
 /// The land field of a product, and with it the foot of the mountain belts ([`crate::classes::BELT_FOOT`]). [`MonsoonLand::Heat`] lands switched off (ADR 0118 point 2); a change of this constant raises
-/// [`OROGRAPHY_VERSION`] and `CLASS_SOURCE_VERSION`.
+/// [`OROGRAPHY_VERSION`], `CLASS_SOURCE_VERSION` and `GLOBAL_VERSION` (the elevation and the rain of a class-source world's samples).
 pub const MONSOON_LAND: MonsoonLand = MonsoonLand::Lattice;
 
 /// The cells a face edge of the lattice a product or a bake builds: the production [`OROGRAPHY_CELLS`], or in a build with debug assertions (tests) the value of `PLANET_OROGRAPHY_CELLS` (`.cargo/config.toml`: a
@@ -774,6 +774,12 @@ mod tests {
             println!("round {middle:?}: heat {smooth:.3}, lattice {lattice:.3}");
             assert!(smooth < 0.2, "around {middle:?} the convergence is {:.0} % off its mean on a circle", 100.0 * smooth);
             assert!(lattice > 1.0, "the measure sees the lattice's blocks: {:.0} %", 100.0 * lattice);
+
+            // The strength at the coast does not depend on whether the lattice holds the finest scale: its share is in the field and in the coast's normalisation, or in neither.
+            let at_coast = |f: &LandField| f.strength(f.gradient(step(middle, frame(middle).0, 2.5e6 / EARTH_RADIUS_M)).length());
+            let coarser = LandField::build(&Round { middle }, MonsoonLand::Heat, cells / 2, &2usize);
+            let (here, there) = (at_coast(&heat), at_coast(&coarser));
+            assert!(libm::fabs(here - there) < 0.015, "the strength at the coast: {here} on {cells} cells, {there} on half as many");
 
             // The coast lies at 2,500 km. From 150 km inland the convergence only falls: a rise farther inland is a ribbon of rain along the coast.
             let inland: Vec<f64> =

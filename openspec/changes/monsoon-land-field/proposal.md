@@ -10,7 +10,7 @@ A single smooth average of the land (the first version of this change, 1,200 km)
 - GEN-094: with `Heat` the foot of a mountain belt is rounded over 0.3 of its half-width (`BELT_FOOT_ROUNDED`). Today a belt is a tent with a corner at its foot, and rain that follows the slope has a step there: seed 14, 26.6 S, 85 E, from 1,569 to 318 mm within 56 km. One switch for both (owner, 2026-12-29).
 - With `Heat` the zonal bands lose the kink at the thermal equator, which draws a faint line of rain along 12 degrees north and south.
 - It lands switched off (ADR 0118 point 2, routing rule 6): `MONSOON_LAND` stays `Lattice` and `BELT_FOOT` with it 0; the output, `OROGRAPHY_VERSION` and `CLASS_SOURCE_VERSION` do not change (the pinned values hold).
-- A separate change switches it on after the owner's look at the maps, with `OROGRAPHY_VERSION` 2 and `CLASS_SOURCE_VERSION` 12, new pinned values and the goldens it moves, and removes `Lattice` and the hard foot.
+- A separate change switches it on after the owner's look at the maps, with `OROGRAPHY_VERSION` 2, `CLASS_SOURCE_VERSION` 12 and `GLOBAL_VERSION` raised, new pinned values, the planet-wide belt checks (TEST-082) and the goldens it moves (`LITHOLOGY_VERSION` and `UPLIFT_VERSION` too, as their province terms read the core), and removes `Lattice` and the hard foot.
 
 ## Measured
 Production lattice (512), the class source, CPU, `Lattice` with the hard foot / `Heat` with the rounded one. "Without mountains": the same land at height 0, so only the wind makes structure. Step: the difference of the annual rain between neighbouring lattice cells on land. Variation: the spread of the rain at 300 to 1,000 km, in shares of its mean, within 54 degrees of the equator.
@@ -21,7 +21,7 @@ Production lattice (512), the class source, CPU, `Lattice` with the hard foot / 
 | 15 | 5.6 / 2.0 | 351 / 155 | 772 / 757 | 6.6 / 5.5 % | 13.2 / 14.0 % | 19 % |
 | 1 | 26.4 / 3.1 | 434 / 178 | 1,153 / 1,060 | 8.9 / 10.8 % | 15.4 / 16.3 % | 33 % |
 
-- Round continent (the test): `Lattice` 152 to 198 % off its circle's mean, `Heat` 9 to 10 %.
+- Round continent (the test): `Lattice` 152 to 198 % off its circle's mean, `Heat` 6 to 10 %.
 - The build of a production climate takes about 25 s instead of 13 s on 2 cores; the rounded foot has no measurable share in it.
 - The rounded foot, seed 14 (routing at 10 km without erosion): 4 % of the land rises by more than 5 m; 0.9 % of it drains to another mouth; rivers over 100 m3/s move by more than 25 km on 0.5 % of their length, 8 % in the foot zones. It reaches the rivers through the ground, hardly through the rain. The new rain changes the river water that reaches the sea by -12 %.
 
@@ -45,6 +45,7 @@ Named constants of `generators::orography` and `generators::classes` with Earth 
 | `BELT_FOOT_ROUNDED` | 0.3 | - | shape, start value: 0.15 leaves half of the step in the rain |
 
 ## Not covered
+- For the switch-on: `the_valley_floors_keep_their_relief_against_the_old_rule_and_the_first_floor_fails_the_bar` (GEN-215) reads 0.797 against its bar of 0.8 with the switch on (0.81 off; a stand-in `libm`). The bar stays (CON-31): the cause is looked for first.
 - `HEAT_REACH_M`, `HEAT_HEIGHT_M` and `HEAT_MAX` are start values. High plateau edges get more rain: seed 1, 12 S, 40 W, an edge from 500 to 2,300 m, up to 2,400 mm.
 - A dry rim of about two lattice cells (40 km) stays on some dry coasts: the convergence is taken over 3 cells, and at the shore half of that is sea.
 - The belts keep their even slopes and their sharp crest; only the foot changes. After erosion a river at a belt's foot can take another course (seed 14, face 1, cells 8352-8543 x 768-959: the main river leaves south instead of west).

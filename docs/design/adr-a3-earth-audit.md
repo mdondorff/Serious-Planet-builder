@@ -76,6 +76,7 @@ Category per `ADR 0108` Decision 4: `Earth state`, `calibration`, `class thresho
 | File:line | Symbol / Expression | Default & Unit | Category | Parameter Group |
 |---|---|---|---|---|
 | `classes.rs:973,975,977` | `RIDGED_WAVELENGTHS_M`, `HILL_WAVELENGTHS_M`, `SLOPE_STEP_M` | `[16,8,4,2,1]` km, `[8,4,2]` km, `3000.0` m (scales by `self.radius_m`, which is hardcoded Earth at `:219`) | `calibration` | `classes` |
+| `classes.rs` | `BELT_FOOT_ROUNDED` (GEN-094, 2026-12-29) | 0.3 of a belt's half-width | `calibration` | `classes` |
 | `shelf.rs:41-51` | `ShelfProfile::earth()` updated (`passive_width_km: 80.0`, `coast_lattice_cells: 512`, `coast_ramp: 0.01`, `min_sea_m: 5.0`, `min_sea_ramp: 0.01`) | km, cells, m (struct exists; hardcoded in `classes.rs:223`) | `Earth state` / `calibration` | `shelf` / `ocean` |
 | `coast.rs:14` | `MIN_BUCKET_RAD` | `0.02` rad (~130 km on Earth) | `calibration` | `shelf` |
 | `ice.rs:39-45,84` | `IceParams::earth()` (`lgm_cooling_c: 6.0`, `ela_dry_temp_c: -10.0`, `ela_dry_precip_mm: 300.0`, `ela_temp_per_decade_c: 10.0`, `ela_temp_range_c: (-12.0, 2.0)`, `cover_ramp_m: 200.0`, `land_ramp_m: 50.0`) | °C, mm/yr, m (struct exists; not in `WorldDefinition`; `:84` assumes `0.0` m sea) | `Earth state` / `calibration` | `climate` / `ice` |
