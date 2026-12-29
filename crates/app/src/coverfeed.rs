@@ -478,7 +478,8 @@ mod tests {
         assert_ne!(k0, k1, "a table edit re-keys the cell");
         assert_ne!(t0, t1, "and the bundle differs, so a replay of the other table is refused");
         assert_eq!((k0, &t0), (k2, &t2), "the same table gives the same bundle");
-        // The bundle's own hashes do not carry the table (the definition hash and the material hash exclude it): only the cover keys of the plan do.
+        // The definition hash and the material hash exclude the cover table; in a synthetic bundle with `cover_hash: None`
+        // (live emitters also record `cover_hash`, WDEF-024), only the cover keys of the plan distinguish the table.
         let text_without_cover = {
             let mut tp = plan_terrain(&request).unwrap();
             tp.cover = None;
