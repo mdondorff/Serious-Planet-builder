@@ -27,6 +27,16 @@ pub struct StageMetrics {
     pub lock8: f64,     // v3 A1 phase-lock at period 8 (814 m)
     pub lock2: f64,     // v3 A1 phase-lock at period 2 (204 m)
     pub lock_ctrl: f64, // v3 A1 control = max(lock5, lock7); pass mark: lock <= 1.5 * lock_ctrl
+    pub lock6_cap: f64, // A1 period 6 with steepest 5% of |d2| capped at p95
+    pub lock8_cap: f64, // A1 period 8 with steepest 5% of |d2| capped at p95
+    pub lock2_cap: f64, // A1 period 2 with steepest 5% of |d2| capped at p95
+    pub lock_ctrl_cap: f64, // max(lock5_cap, lock7_cap)
+    pub lock6_axis: char,
+    pub lock6_qmax: [u8; 4], // argmax phase per quarter [NW, NE, SW, SE] along dominant axis
+    pub lock8_axis: char,
+    pub lock8_qmax: [u8; 4],
+    pub lock2_axis: char,
+    pub lock2_qmax: [u8; 4],
     pub fft102_lat: f64, // 2.5..6.5 L-cell lattice share (isotropic = 0.222)
     pub fft102_axis: f64,
     pub rms102_m: f64,
@@ -578,15 +588,55 @@ fn lattice_period_peak_ratio(psd: &[f64], n: usize, period_cells: f64) -> f64 {
     }
 }
 
-/// Spec v3 A1 lattice lock: mean |second difference| per phase of `period` along X and Y,
-/// returning `max(lock_x, lock_y)` where `lock = (max_phase - min_phase) / mean_phase`.
-fn phase_lock(z: &[f64], w: usize, h: usize, mask: &[bool], period: usize) -> f64 {
+struct PhaseLockDetail {
+    plain: f64,
+    capped: f64,
+    axis: char,
+    quarter_max: [u8; 4],
+}
+
+/// Computes `d2x` and `d2y` 95th-percentile caps across all masked interior cells.
+fn phase_lock_p95_caps(z: &[f64], w: usize, h: usize, mask: &[bool]) -> (f64, f64) {
+    let mut vx = Vec::with_capacity(w * h);
+    let mut vy = Vec::with_capacity(w * h);
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let i = y * w + x;
+            if !mask[i] {
+                continue;
+            }
+            vx.push(libm::fabs(z[i - 1] - 2.0 * z[i] + z[i + 1]));
+            vy.push(libm::fabs(z[i - w] - 2.0 * z[i] + z[i + w]));
+        }
+    }
+    if vx.is_empty() {
+        return (f64::INFINITY, f64::INFINITY);
+    }
+    vx.sort_by(f64::total_cmp);
+    vy.sort_by(f64::total_cmp);
+    (percentile(&vx, 95.0), percentile(&vy, 95.0))
+}
+
+/// Spec v16 A1 lattice lock: plain, steepest-5%-capped (`d2.min(p95)`), dominant axis,
+/// and argmax phase per quarter `[NW, NE, SW, SE]` along that dominant axis.
+fn phase_lock_detail(z: &[f64], w: usize, h: usize, mask: &[bool], period: usize, cap_x: f64, cap_y: f64) -> PhaseLockDetail {
     let mut sx = vec![0.0f64; period];
+    let mut sxc = vec![0.0f64; period];
     let mut cx = vec![0usize; period];
     let mut sy = vec![0.0f64; period];
+    let mut syc = vec![0.0f64; period];
     let mut cy = vec![0usize; period];
+
+    let mut qsx = vec![vec![0.0f64; period]; 4];
+    let mut qcx = vec![vec![0usize; period]; 4];
+    let mut qsy = vec![vec![0.0f64; period]; 4];
+    let mut qcy = vec![vec![0usize; period]; 4];
+
+    let half_w = w / 2;
+    let half_h = h / 2;
     for y in 1..h - 1 {
         let py = y % period;
+        let qy = if y < half_h { 0 } else { 2 };
         for x in 1..w - 1 {
             let i = y * w + x;
             if !mask[i] {
@@ -595,10 +645,17 @@ fn phase_lock(z: &[f64], w: usize, h: usize, mask: &[bool], period: usize) -> f6
             let d2x = libm::fabs(z[i - 1] - 2.0 * z[i] + z[i + 1]);
             let d2y = libm::fabs(z[i - w] - 2.0 * z[i] + z[i + w]);
             let px = x % period;
+            let q = qy + usize::from(x >= half_w);
             sx[px] += d2x;
+            sxc[px] += d2x.min(cap_x);
             cx[px] += 1;
             sy[py] += d2y;
+            syc[py] += d2y.min(cap_y);
             cy[py] += 1;
+            qsx[q][px] += d2x;
+            qcx[q][px] += 1;
+            qsy[q][py] += d2y;
+            qcy[q][py] += 1;
         }
     }
     let ratio = |s: &[f64], c: &[usize]| -> f64 {
@@ -625,7 +682,41 @@ fn phase_lock(z: &[f64], w: usize, h: usize, mask: &[bool], period: usize) -> f6
             (hi - lo) / (sum / n as f64)
         }
     };
-    ratio(&sx, &cx).max(ratio(&sy, &cy))
+    let argmax_phase = |s: &[f64], c: &[usize]| -> u8 {
+        let mut best_p = 0usize;
+        let mut best_m = f64::NEG_INFINITY;
+        for (p, (&sv, &cv)) in s.iter().zip(c).enumerate() {
+            if cv > 0 {
+                let m = sv / cv as f64;
+                if m > best_m {
+                    best_m = m;
+                    best_p = p;
+                }
+            }
+        }
+        best_p as u8
+    };
+    let rx = ratio(&sx, &cx);
+    let ry = ratio(&sy, &cy);
+    let rxc = ratio(&sxc, &cx);
+    let ryc = ratio(&syc, &cy);
+    let (plain, axis, qs, qc) = if rx >= ry {
+        (rx, 'X', &qsx, &qcx)
+    } else {
+        (ry, 'Y', &qsy, &qcy)
+    };
+    let quarter_max = [
+        argmax_phase(&qs[0], &qc[0]),
+        argmax_phase(&qs[1], &qc[1]),
+        argmax_phase(&qs[2], &qc[2]),
+        argmax_phase(&qs[3], &qc[3]),
+    ];
+    PhaseLockDetail {
+        plain,
+        capped: rxc.max(ryc),
+        axis,
+        quarter_max,
+    }
 }
 
 /// Spec v15 A1b: longest continuous single straight wall along the X or Y axes (gradient normal within +/-10 deg
@@ -778,15 +869,25 @@ pub fn evaluate_stage(
     let land_frac = land_n as f64 / n as f64;
     let rmse_vs_ref_m = if land_n > 0 { libm::sqrt(sq_sum / land_n as f64) } else { 0.0 };
 
-    // A1: X6/X8 + spec v15 phase-lock (periods 6, 8, 2 vs controls 5, 7) + A1b + multi-period 2D FFT
+    // A1: X6/X8 + spec v16 phase-lock (periods 6, 8, 2 vs controls 5, 7; plain, steepest-5%-capped, quarter argmax) + A1b + 2D FFT
     let x6_all = lattice_excess_at(&z, w, h, &mask, 6);
     let x8_all = lattice_excess_at(&z, w, h, &mask, 8);
     let x8_cx = lattice_excess_convex_at(&z, w, h, &mask, 8);
     let x8_cv = lattice_excess_concave_at(&z, w, h, &mask, 8);
-    let lock6 = phase_lock(&z, w, h, &mask, 6);
-    let lock8 = phase_lock(&z, w, h, &mask, 8);
-    let lock2 = phase_lock(&z, w, h, &mask, 2);
-    let lock_ctrl = phase_lock(&z, w, h, &mask, 5).max(phase_lock(&z, w, h, &mask, 7));
+    let (cap_x, cap_y) = phase_lock_p95_caps(&z, w, h, &mask);
+    let d6 = phase_lock_detail(&z, w, h, &mask, 6, cap_x, cap_y);
+    let d8 = phase_lock_detail(&z, w, h, &mask, 8, cap_x, cap_y);
+    let d2 = phase_lock_detail(&z, w, h, &mask, 2, cap_x, cap_y);
+    let d5 = phase_lock_detail(&z, w, h, &mask, 5, cap_x, cap_y);
+    let d7 = phase_lock_detail(&z, w, h, &mask, 7, cap_x, cap_y);
+    let lock6 = d6.plain;
+    let lock8 = d8.plain;
+    let lock2 = d2.plain;
+    let lock_ctrl = d5.plain.max(d7.plain);
+    let lock6_cap = d6.capped;
+    let lock8_cap = d8.capped;
+    let lock2_cap = d2.capped;
+    let lock_ctrl_cap = d5.capped.max(d7.capped);
     let (a1b_axial_km, a1b_rot45_km) = measure_a1b_walls(&z, w, h, cell_m);
 
     let mut p6s = Vec::new();
@@ -863,6 +964,16 @@ pub fn evaluate_stage(
             lock8,
             lock2,
             lock_ctrl,
+            lock6_cap,
+            lock8_cap,
+            lock2_cap,
+            lock_ctrl_cap,
+            lock6_axis: d6.axis,
+            lock6_qmax: d6.quarter_max,
+            lock8_axis: d8.axis,
+            lock8_qmax: d8.quarter_max,
+            lock2_axis: d2.axis,
+            lock2_qmax: d2.quarter_max,
             fft102_lat,
             fft102_axis,
             rms102_m,

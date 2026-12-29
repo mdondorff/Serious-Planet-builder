@@ -1,6 +1,6 @@
 # Spec: terrain without grid artifacts, one river network, editable rivers and lakes
 
-**Version 15, 2026-12-28. Released by the owner, valid.** Proven as far as the lab can (part 6). Version 15 adds to version 14 only what the lab's slope smoothing always did and the spec had left out: rule 23, last sentences, and two starting values (`claude/relief-gap-smoothing-and-crossings.md`). Version 14 replaced version 13: same goals, fewer rules: 106 numbered rules of the solution became 45. Nothing was dropped silently: part 7 says where each old rule went. Lab numbers and history are in the findings documents of this project; version 13 stays readable as `claude/archive-spec-terrain-rivers-v13.md`. State of the branch and first tasks: `claude/handover-terrain-rivers-v14.md`.
+**Version 16, 2026-12-29. Released by the owner, valid.** Proven as far as the lab can (part 6). Version 16 makes rules 11 and 34 clearer after the review of gate G3 (`claude/g3-review-2026-12-29.md`); version 15 added the slope smoothing (23). Version 14 replaced version 13: same goals, fewer rules: 106 numbered rules of the solution became 45. Nothing was dropped silently: part 7 says where each old rule went. Lab numbers and history are in the findings documents of this project; version 13 stays readable as `claude/archive-spec-terrain-rivers-v13.md`. State of the branch and first tasks: `claude/handover-terrain-rivers-v14.md`.
 
 **How it stays small.** A new fault must first be explained by an existing rule, or become a check. A new rule is the last resort. Every change raises the version.
 
@@ -72,7 +72,7 @@ terrain function
 
 ### 3.2 Water plan, before erosion
 10. **Exits.** Every river that leaves the solved area has a real level there, from one coarse route over the whole planet.
-11. **Crossing a basin** without a lake follows a natural path of least effort on the mesh, never a square grid, and cuts no more than about 150 m. Higher barriers are left to the erosion.
+11. **Crossing a basin** without a lake follows the water's own overflow route, inside the basin along its deepest line, on the mesh, never a square grid. It takes no shortcut into another valley and cuts no more than about 150 m. Higher barriers are left to the erosion.
 12. The result is the course graph: rivers, lakes, outlets, exits.
 
 ### 3.3 Lakes
@@ -111,7 +111,7 @@ terrain function
 
 ### 3.6 Ground
 33. **Valleys are cut last**, from the final rivers, into the stored ground: the same walls as in the close view, as a mean over each cell and never below the exact valley. **The floor lies at bank height, not at the water**; the height counts at the upstream edge of the river's width. Shores are not cut open, and courses and levels do not change here.
-34. **The store holds** base plus change plus valleys, no beds or banks. Read it with GEN-205's kernel on coefficients, also beside rivers, where main switches to the plain read (GEN-188) today. Single-cell readers get the height, not the coefficient. The broad floor of rule 29 lives only here; the close view does not keep its own copy.
+34. **The store holds** base plus change plus valleys, no beds or banks. Read it with GEN-205's kernel on coefficients, also beside rivers, where main switches to the plain read (GEN-188) today. Single-cell readers get the height, not the coefficient. Rounding must not depend on the 611 m base: on flat ground that brings its grid back. The broad floor of rule 29 lives only here; the close view does not keep its own copy.
 35. **Crests** at view time: exact function minus stored base, times the share of old relief that erosion has kept (relief between neighbouring 204 m points, after / before). Everywhere, without a mask, before valleys and banks.
 36. **Close view.** Walls, banks and channel are functions of the distance to the river, its level and the bank slope, by rule 1. The channel is carved after local relief. Water surface and bed come from the same line. **Inside its channel a river is wet where the ground lies below its level, as in a lake**, not by distance from its line: this leaves room for bars, small islands and uneven banks. Line, level and width are smooth curves, not straight pieces. Soft edges between two surfaces never reach below the river's bank.
 37. **Ground beside water stays above it**, local relief included, for every recipe. A strip beside the river is lifted where needed, bumps stay. Farther away, dips below the level are allowed and stay dry. The strip is a safety net: if it lifts much, an earlier stage is wrong.
@@ -209,7 +209,7 @@ Regional cells (12288 per face, 814 m), inclusive. All rows except the U rows ha
 | 9 | Editing (41 to 44) | G8: preview against bake, locks, undo, incremental equals fresh |
 
 - Design steps 4 and 5 together. After G3, meet the new regions once.
-- **Before refining step 4:** measure W8 on M1b before any ground is raised beside rivers. Fix no beds inside hollows (18, 25); until step 5 only report large ones. Explain the low 10 km relief before tuning: F1 32 m (lab 49), n2 172 m (lab 277). M1b had 8.8 % blocked land and 49.5 % uphill there, the lab about 1.2 % and almost 0 %; the dyke fault and missing exits are possible causes, not proven.
+- **In step 4:** measure W8 on M1b before any ground is raised beside rivers. Fix no beds inside hollows (18, 25); until step 5 only report large ones. The lab's relief numbers are no target: in n2 they depend mostly on where one large river runs.
 - **G2 passes if** two boxes with the same 814 m result agree from 15 km inside their edges, with the river steps run once for both, join without a visible step, broken river or second water level, also with a lake on the border, and about 60 bytes a point is shown to be possible. It fails if the mesh cannot be made small enough: then the fallback. For the first prototype, one large window whose 814 m result all boxes share is enough.
 - **Prototype:** no OpenSpec changes, requirement IDs or ADRs; decisions go into one findings file. Bit-equality across machines, incremental bakes, cube edges and budgets are checked for blockers, not finished.
 - **Old workarounds** for grid faults in main (list in `claude/no-last-step.md`) are removed one at a time, only after the new chain is proven.
@@ -238,6 +238,7 @@ Regional cells (12288 per face, 814 m), inclusive. All rows except the U rows ha
 | Mesh 814 / 204 m | rounds × steps 4 × 5 / 4 × 3; strength 0.05 / 0.05; sharing 1.25 / 1.30; smoothing 0.05 / 0.032; deepest breach 500 / 140 m; smallest fall 1e-3 / 2e-4 |
 | Smoothing 814 / 204 m | per step: strength × water fade × crest fade × (weighted mean of the neighbours − own height). Water fade 1 / (1 + A / A0), A = shared upstream area, A0 = 10 / 16 mean cells. Crest fade 1 / (1 + (s / 0.14)²), s = steepest slope to a neighbour, only where the ground is above its neighbours' mean |
 | Weights by shared edge | water sharing: edge length × slope^sharing; smoothing: edge length / distance |
+| Basin crossing (11) | least effort from the overflow point inwards, cost per metre exp(4 × (1 − depth / greatest depth of the basin)); then each point lowered to just below the one upstream |
 | Mesh read | radius 2.4 cells; 814 to 204 m: broad shape with radius 4 cells |
 | Fixed beds | ground held for 3 cells of 102 m, fading over 8 |
 | Hollows after erosion | lake from 0.5 km² and 5 m depth, smaller ones on a drawn river always go; sill cut by half the depth, at most 150 m, the rest filled |

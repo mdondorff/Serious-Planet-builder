@@ -83,6 +83,28 @@ fn print_stage_table(region_name: &str, label: &str, margin: usize, ms: &[StageM
             m.blocked_land_pct,
         );
     }
+    for m in ms {
+        if m.stage_id == "05_mesh_204" || m.stage_id == "08_final_bl" {
+            println!(
+                "  [A1 {region_name} {:<11}] plain L6={:.3} L8={:.3} L2={:.3} ctrl={:.3} | cap5% L6={:.3} L8={:.3} L2={:.3} ctrl={:.3} | qmax L6:{}[{},{},{},{}] L8:{}[{},{},{},{}] L2:{}[{},{},{},{}]",
+                m.stage_id,
+                m.lock6,
+                m.lock8,
+                m.lock2,
+                m.lock_ctrl,
+                m.lock6_cap,
+                m.lock8_cap,
+                m.lock2_cap,
+                m.lock_ctrl_cap,
+                m.lock6_axis,
+                m.lock6_qmax[0], m.lock6_qmax[1], m.lock6_qmax[2], m.lock6_qmax[3],
+                m.lock8_axis,
+                m.lock8_qmax[0], m.lock8_qmax[1], m.lock8_qmax[2], m.lock8_qmax[3],
+                m.lock2_axis,
+                m.lock2_qmax[0], m.lock2_qmax[1], m.lock2_qmax[2], m.lock2_qmax[3],
+            );
+        }
+    }
 }
 
 fn get_or_build_seed<'a>(
@@ -200,7 +222,7 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
     std::fs::create_dir_all(&out_root).map_err(|e| format!("mkdir {}: {e}", out_root.display()))?;
 
     let mut summary_csv = String::from(
-        "region,label,margin,stage,land_frac,rmse_ref_m,max_err_ref_m,p6_peak,p8_peak,x6_all,x8_all,x8_cx,x8_cv,lock6,lock8,lock2,lock_ctrl,fft102_lat,fft102_axis,rms102_m,a1b_axial_km,a1b_rot45_km,straight_km,straight_nh_km,bias_vgrad,bias_agrad,bias_chord,r2_p50_m,r2_p95_m,r10_p50_m,r10_p95_m,uphill_pct,riv_len_km,blocked_pct,mean_fill_m,elapsed_s\n",
+        "region,label,margin,stage,land_frac,rmse_ref_m,max_err_ref_m,p6_peak,p8_peak,x6_all,x8_all,x8_cx,x8_cv,lock6,lock8,lock2,lock_ctrl,lock6_cap,lock8_cap,lock2_cap,lock_ctrl_cap,lock6_qmax,lock8_qmax,lock2_qmax,fft102_lat,fft102_axis,rms102_m,a1b_axial_km,a1b_rot45_km,straight_km,straight_nh_km,bias_vgrad,bias_agrad,bias_chord,r2_p50_m,r2_p95_m,r10_p50_m,r10_p95_m,uphill_pct,riv_len_km,blocked_pct,mean_fill_m,elapsed_s\n",
     );
 
     let mut seed_cache: BTreeMap<u64, (WorldDefinition, Arc<BakeInputs>)> = BTreeMap::new();
@@ -223,8 +245,11 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
         let mut all_hydros = Vec::with_capacity(run.stages.len());
         for st in &run.stages {
             let (m, h) = evaluate_stage(&st.id, &st.z, ref_z, run.w, run.h, run.cell_m, &params);
+            let q6 = format!("{}:{}/{}/{}/{}", m.lock6_axis, m.lock6_qmax[0], m.lock6_qmax[1], m.lock6_qmax[2], m.lock6_qmax[3]);
+            let q8 = format!("{}:{}/{}/{}/{}", m.lock8_axis, m.lock8_qmax[0], m.lock8_qmax[1], m.lock8_qmax[2], m.lock8_qmax[3]);
+            let q2 = format!("{}:{}/{}/{}/{}", m.lock2_axis, m.lock2_qmax[0], m.lock2_qmax[1], m.lock2_qmax[2], m.lock2_qmax[3]);
             summary_csv.push_str(&format!(
-                "{},{},{},{},{:.4},{:.3},{:.3},{:.2},{:.2},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.2},{:.2},{:.2},{:.2},{:.4},{:.4},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.1},{:.2},{:.3},{:.2}\n",
+                "{},{},{},{},{:.4},{:.3},{:.3},{:.2},{:.2},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{},{},{},{:.4},{:.4},{:.3},{:.2},{:.2},{:.2},{:.2},{:.4},{:.4},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.1},{:.2},{:.3},{:.2}\n",
                 run.region.name,
                 run.label,
                 run.margin,
@@ -242,6 +267,13 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
                 m.lock8,
                 m.lock2,
                 m.lock_ctrl,
+                m.lock6_cap,
+                m.lock8_cap,
+                m.lock2_cap,
+                m.lock_ctrl_cap,
+                q6,
+                q8,
+                q2,
                 m.fft102_lat,
                 m.fft102_axis,
                 m.rms102_m,

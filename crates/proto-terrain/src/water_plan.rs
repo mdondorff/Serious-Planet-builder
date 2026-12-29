@@ -1,11 +1,14 @@
-//! Water plan before erosion (Spec v15 Rules 10–12):
+//! Water plan before erosion (Spec v16 Rules 10–12):
 //! - Rule 10: Real river exit heights from one deterministic coarse route over all 6 cube faces
-//!   (ocean-only outlets, zero artificial land borders, disk-cached per seed).
-//! - Rule 11: Mesh-only basin crossings (constrained least-effort path breaching on the 814 m
-//!   Voronoi graph, max cut 150 m, never a square grid).
+//!   (ocean-only outlets, real uplift, single cumulative breach cap, disk-cached per seed),
+//!   applied ONLY at window border cells where a river leaves the solved area (never mixing sea
+//!   into land border reads).
+//! - Rule 11: Mesh-only overflow-route basin crossings (1-pass: priority flood -> deep-axis
+//!   least-effort Dijkstra from each basin's overflow cell with cost/m = exp(4*(1 - d/d_max)) ->
+//!   topological source-to-outlet lowering capped at 150 m below original ground).
 
 use std::cmp::Ordering;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, VecDeque};
 use std::path::Path;
 use std::time::Instant;
 
@@ -16,7 +19,7 @@ use planet_generators::bake::inputs::BakeInputs;
 use planet_generators::runoff::{discharge_weight, k5_erodibility, runoff_mm, K5_K_EXPONENT};
 
 /// Resolution per cube face of the global planetary coarse route (Rule 10).
-/// `384` cells/face = `26.1 km` spacing (`12_288 / 384 = 32` regional cells per coarse cell; `884,736` global cells).
+/// `384` cells/face = `24.0 km` spacing (`12_288 / 384 = 32` regional cells per coarse cell; `884,736` global cells).
 pub const COARSE_PLANET_N: usize = 384;
 
 const DX8: [isize; 8] = [1, 1, 0, -1, -1, -1, 0, 1];
@@ -54,10 +57,11 @@ pub struct CoarsePlanetExits {
 }
 
 impl CoarsePlanetExits {
-    /// Bilinearly samples the solved global coarse elevation at regional (`814 m`) continuous coordinates `(px, py)`
-    /// on `face`. Always deterministic and window-independent.
+    /// Bilinearly samples ONLY land (`> 0`) cells of the solved global coarse surface at regional (`814 m`)
+    /// continuous coordinates `(px, py)` on `face`, preventing coastal ocean cells from pulling inland
+    /// river exits down to sea level. Returns `0.0` only if all 4 surrounding coarse cells are ocean.
     #[inline]
-    pub fn sample_regional(&self, face: u8, px: f64, py: f64) -> f64 {
+    pub fn sample_regional_land(&self, face: u8, px: f64, py: f64) -> f64 {
         let scale = self.n as f64 / self.face_regional_cells as f64;
         let fx = (px * scale - 0.5).clamp(0.0, (self.n - 1) as f64);
         let fy = (py * scale - 0.5).clamp(0.0, (self.n - 1) as f64);
@@ -68,13 +72,25 @@ impl CoarsePlanetExits {
         let tx = fx - x0 as f64;
         let ty = fy - y0 as f64;
         let base = face as usize * self.n * self.n;
-        let z00 = f64::from(self.solved_z[base + y0 * self.n + x0]);
-        let z10 = f64::from(self.solved_z[base + y0 * self.n + x1]);
-        let z01 = f64::from(self.solved_z[base + y1 * self.n + x0]);
-        let z11 = f64::from(self.solved_z[base + y1 * self.n + x1]);
-        let a = z00 + tx * (z10 - z00);
-        let b = z01 + tx * (z11 - z01);
-        a + ty * (b - a)
+        let corners = [
+            (f64::from(self.solved_z[base + y0 * self.n + x0]), (1.0 - tx) * (1.0 - ty)),
+            (f64::from(self.solved_z[base + y0 * self.n + x1]), tx * (1.0 - ty)),
+            (f64::from(self.solved_z[base + y1 * self.n + x0]), (1.0 - tx) * ty),
+            (f64::from(self.solved_z[base + y1 * self.n + x1]), tx * ty),
+        ];
+        let mut w_sum = 0.0;
+        let mut z_sum = 0.0;
+        for &(zv, w) in &corners {
+            if zv > 0.0 && w > 0.0 {
+                z_sum += zv * w;
+                w_sum += w;
+            }
+        }
+        if w_sum > 0.0 {
+            z_sum / w_sum
+        } else {
+            0.0
+        }
     }
 }
 
@@ -102,8 +118,9 @@ fn global_neighbor(n: usize, face: u8, ix: usize, iy: usize, d: usize) -> usize 
     nf.0 as usize * face_stride + niy * n + nix
 }
 
-/// Loads or computes the single planet-wide coarse route (Rule 10) for `seed`, cached in `cache_dir`.
-/// Runs global priority-flood + `1 m/km` breach + `4 x 5` coarse stream-power with ONLY ocean (`z <= 0`) as outlets.
+/// Loads or computes the single planet-wide coarse route (Spec v16 Rule 10) for `seed`, cached in `cache_dir`.
+/// Runs global priority-flood + cumulative-capped `1 m/km` breach (`<= 500 m` vs initial ground) +
+/// `4 x 5` coarse stream-power WITH real uplift and ONLY ocean (`z <= 0`) as outlets.
 pub fn load_or_build_coarse_exits(
     inputs: &BakeInputs,
     seed: u64,
@@ -113,7 +130,7 @@ pub fn load_or_build_coarse_exits(
 ) -> Result<CoarsePlanetExits, String> {
     let n = COARSE_PLANET_N;
     let total = 6 * n * n;
-    let path = cache_dir.join(format!("coarse_exits_s{seed}_n{n}_v1.f32"));
+    let path = cache_dir.join(format!("coarse_exits_s{seed}_n{n}_v3.f32"));
     if let Ok(bytes) = std::fs::read(&path) {
         if bytes.len() == total * 4 {
             let solved_z: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
@@ -126,14 +143,16 @@ pub fn load_or_build_coarse_exits(
     let orography = inputs.orography();
     let mut z = vec![0.0f64; total];
     let mut k_scale = vec![1.0f64; total];
+    let mut uplift = vec![0.0f64; total];
     let mut runoff_w = vec![1.0f64; total];
     let chunk = total.div_ceil(threads).max(1);
     let face_stride = n * n;
 
     std::thread::scope(|s| {
-        for (ci, ((zc, kc), rc)) in z
+        for (ci, (((zc, kc), uc), rc)) in z
             .chunks_mut(chunk)
             .zip(k_scale.chunks_mut(chunk))
+            .zip(uplift.chunks_mut(chunk))
             .zip(runoff_w.chunks_mut(chunk))
             .enumerate()
         {
@@ -149,6 +168,7 @@ pub fn load_or_build_coarse_exits(
                     let zb = inputs.base(d);
                     zc[local] = zb;
                     kc[local] = k5_erodibility(inputs.carve_factor(d) * inputs.climate_k(d, zb).k, K5_K_EXPONENT);
+                    uc[local] = inputs.uplift_at(d);
                     let ro = runoff_mm(orography.precipitation_mm(d), orography.temperature_c(d));
                     rc[local] = discharge_weight(ro);
                 }
@@ -156,7 +176,7 @@ pub fn load_or_build_coarse_exits(
         }
     });
 
-    // Exact global spherical cell spacing and ocean-only outlets
+    let z_init = z.clone();
     let cell_area_m2 = (4.0 * std::f64::consts::PI * SEED_WORLD_RADIUS_M * SEED_WORLD_RADIUS_M) / total as f64;
     let dx_m = libm::sqrt(cell_area_m2);
     let dist8_m: [f64; 8] = [
@@ -171,18 +191,16 @@ pub fn load_or_build_coarse_exits(
     ];
     let outlet: Vec<bool> = z.iter().map(|&v| v <= 0.0).collect();
     let eps = 1.0e-3;
-    let breach_slope = 1.0e-3;
-    let breach_max_m = 500.0;
+    let cross_max_m = 150.0;
     let k_dt = 0.05;
 
-    // 4 rounds x 5 steps of global ocean-bounded breach + stream-power (incise-only: never lifts ridges)
+    // 4 rounds x 5 steps of global ocean-bounded monotone crossing (<= 150 m vs z_init, no 24 m/cell forced breach)
+    // + stream-power with real uplift so continental rivers keep physical equilibrium profiles.
     for _round in 0..4 {
-        // 1. Global priority-flood from ocean across all 6 cube faces
         let (filled0, order0) = global_priority_flood(n, &z, &outlet, eps);
         let recv0 = global_steepest_receiver(n, &filled0, &outlet, &dist8_m);
-        let z_round_start = z.clone();
 
-        // 2. Global 1 m/km breach along drainage paths down to the ocean (never below sea level)
+        // Flat-trough monotone crossing down to the ocean (<= 150 m below z_init)
         for &u32_id in order0.iter().rev() {
             let u = u32_id as usize;
             let r = recv0[u];
@@ -193,23 +211,12 @@ pub fn load_or_build_coarse_exits(
             if outlet[rv] {
                 continue;
             }
-            // Compute actual edge distance (dist8_m for same face, geodesic across cube seam)
-            let fu = (u / face_stride) as u8;
-            let fr = (rv / face_stride) as u8;
-            let dist_m = if fu == fr {
-                let d_ix = ((rv % face_stride) % n) as isize - ((u % face_stride) % n) as isize;
-                let d_iy = ((rv % face_stride) / n) as isize - ((u % face_stride) / n) as isize;
-                if d_ix != 0 && d_iy != 0 { dist8_m[1] } else { dist8_m[0] }
-            } else {
-                dx_m
-            };
-            let want = (z[u] - breach_slope * dist_m).max(eps);
+            let want = (z[u] - eps).max(eps);
             if z[rv] > want {
-                z[rv] = want.max(z_round_start[rv] - breach_max_m);
+                z[rv] = want.max(z_init[rv] - cross_max_m);
             }
         }
 
-        // 3. Re-flood & accumulate global discharge
         let (filled, order) = global_priority_flood(n, &z, &outlet, eps);
         let recv = global_steepest_receiver(n, &filled, &outlet, &dist8_m);
         let mut q = vec![0.0f64; total];
@@ -229,7 +236,6 @@ pub fn load_or_build_coarse_exits(
             }
         }
 
-        // 4. 5 implicit stream-power steps (incise-only, ocean base level)
         for _step in 0..5 {
             for &u32_id in &order {
                 let u = u32_id as usize;
@@ -252,22 +258,162 @@ pub fn load_or_build_coarse_exits(
                 };
                 let f = k_dt * k_scale[u] * libm::sqrt(q[u]) / dist_m;
                 let hr = z[rv].max(0.0);
-                let hn = (z[u] + f * hr) / (1.0 + f);
-                z[u] = hn.max(hr + eps).max(eps).min(z[u]);
+                let up = k_dt * uplift[u];
+                let hn = (z[u] + up + f * hr) / (1.0 + f);
+                z[u] = hn.max(hr + eps).max(eps);
             }
         }
     }
 
-    let solved_z: Vec<f32> = z.iter().map(|&v| v as f32).collect();
+    // Never return an exit level higher than the initial surface
+    let solved_z: Vec<f32> = z.iter().zip(&z_init).map(|(&zv, &zi)| zv.min(zi) as f32).collect();
     std::fs::create_dir_all(cache_dir).map_err(|e| format!("mkdir {}: {e}", cache_dir.display()))?;
     let mut bytes = Vec::with_capacity(total * 4);
     for &v in &solved_z {
         bytes.extend_from_slice(&v.to_le_bytes());
     }
     let _ = std::fs::write(&path, &bytes);
-    println!("  [Rule 10 global coarse route: 6x{n}x{n} ({total} cells, dx={:.1}km) solved & cached in {:.1}s]", dx_m * 1.0e-3, t0.elapsed().as_secs_f64());
+    println!(
+        "  [Rule 10 global coarse route v2: 6x{n}x{n} ({total} cells, dx={:.1}km) solved & cached in {:.1}s]",
+        dx_m * 1.0e-3,
+        t0.elapsed().as_secs_f64()
+    );
 
     Ok(CoarsePlanetExits { n, face_regional_cells, solved_z })
+}
+
+/// Summary of window-border river exit lowering (Spec v16 Rule 10).
+#[derive(Clone, Debug, Default)]
+pub struct BorderExitReport {
+    pub total_border: usize,
+    pub land_border: usize,
+    pub river_exits: usize,
+    pub lowered_exits: usize,
+    pub raw_min_m: f64,
+    pub exit_min_m: f64,
+    pub max_drop_m: f64,
+}
+
+/// Spec v16 Rule 10: lowers the window border ONLY where a river actually leaves the solved window
+/// (`geo_area >= min_exit_area_m2` with at least one interior donor on the flooded initial surface).
+/// Non-river border cells stay at their natural initial elevation.
+pub fn apply_river_border_exits(
+    mesh: &crate::voronoi::CompactVoronoi,
+    z: &mut [f64],
+    outlet: &[bool],
+    exits: &CoarsePlanetExits,
+    face: u8,
+    rw: usize,
+    rh: usize,
+    min_exit_area_m2: f64,
+) -> BorderExitReport {
+    let n = mesh.len();
+    let eps = 1.0e-3;
+    // Priority flood + steepest receiver on the unmodified initial window surface to find exiting rivers
+    let mut filled = vec![0.0f64; n];
+    let mut closed = vec![false; n];
+    let mut heap = BinaryHeap::with_capacity(n / 8);
+    for i in 0..n {
+        if outlet[i] {
+            filled[i] = z[i];
+            closed[i] = true;
+            heap.push(HeapItem { z: z[i], idx: i as u32 });
+        }
+    }
+    let mut order = Vec::with_capacity(n);
+    while let Some(HeapItem { z: cz, idx }) = heap.pop() {
+        let u = idx as usize;
+        order.push(idx);
+        mesh.for_each_neighbor(u, |v, _d| {
+            if !closed[v] {
+                closed[v] = true;
+                let nz = z[v].max(cz + eps);
+                filled[v] = nz;
+                heap.push(HeapItem { z: nz, idx: v as u32 });
+            }
+        });
+    }
+
+    let mut recv = vec![-1i32; n];
+    for u in 0..n {
+        if outlet[u] {
+            continue;
+        }
+        let fu = filled[u];
+        let mut best_s = 0.0f64;
+        let mut best_v = -1i32;
+        mesh.for_each_neighbor(u, |v, dist_m| {
+            let df = fu - filled[v];
+            if df > 0.0 {
+                let s = df / dist_m;
+                if s > best_s || (s == best_s && (best_v < 0 || (v as i32) < best_v)) {
+                    best_s = s;
+                    best_v = v as i32;
+                }
+            }
+        });
+        recv[u] = best_v;
+    }
+
+    let mut a_geo = vec![0.0f64; n];
+    let mut has_interior_donor = vec![false; n];
+    for i in 0..n {
+        if !outlet[i] {
+            a_geo[i] = mesh.poly_area_m2(i);
+        }
+    }
+    for &u32_id in order.iter().rev() {
+        let u = u32_id as usize;
+        if outlet[u] {
+            continue;
+        }
+        let r = recv[u];
+        if r >= 0 {
+            let rv = r as usize;
+            a_geo[rv] += a_geo[u];
+            has_interior_donor[rv] = true;
+        }
+    }
+
+    let mut rep = BorderExitReport {
+        raw_min_m: f64::INFINITY,
+        exit_min_m: f64::INFINITY,
+        ..Default::default()
+    };
+    for y in 0..rh {
+        for x in 0..rw {
+            if !(x == 0 || y == 0 || x + 1 == rw || y + 1 == rh) {
+                continue;
+            }
+            rep.total_border += 1;
+            let i = y * rw + x;
+            if z[i] <= 0.0 {
+                continue;
+            }
+            rep.land_border += 1;
+            if has_interior_donor[i] && a_geo[i] >= min_exit_area_m2 {
+                rep.river_exits += 1;
+                let raw = z[i];
+                let (px, py) = mesh.global_pos(i);
+                let ze = exits.sample_regional_land(face, px, py).min(raw).max(0.0);
+                if raw < rep.raw_min_m {
+                    rep.raw_min_m = raw;
+                }
+                if ze < rep.exit_min_m {
+                    rep.exit_min_m = ze;
+                }
+                let drop = raw - ze;
+                if drop > 1.0e-6 {
+                    rep.lowered_exits += 1;
+                    if drop > rep.max_drop_m {
+                        rep.max_drop_m = drop;
+                    }
+                    z[i] = ze;
+                }
+            }
+        }
+    }
+    rep
 }
 
 fn global_priority_flood(n: usize, z: &[f64], outlet: &[bool], eps: f64) -> (Vec<f64>, Vec<u32>) {
@@ -336,75 +482,45 @@ fn global_steepest_receiver(n: usize, filled: &[f64], outlet: &[bool], dist8_m: 
     recv
 }
 
-/// Summary of pre-erosion mesh basin crossings (Spec v15 Rule 11).
+/// Summary of pre-erosion mesh basin crossings (Spec v16 Rule 11).
 #[derive(Clone, Debug, Default)]
 pub struct BasinCrossReport {
-    pub passes: usize,
-    pub drained: usize,
-    pub kept_over_cap: usize,
+    pub basins: usize,
+    pub basin_cells: usize,
     pub cells_cut: usize,
     pub max_cut_m: f64,
     pub elapsed_s: f64,
 }
 
 #[derive(Clone, Copy)]
-struct DijkstraItem {
+struct CostItem {
     cost: f64,
-    hops: u32,
     idx: u32,
 }
 
-impl PartialEq for DijkstraItem {
+impl PartialEq for CostItem {
     fn eq(&self, other: &Self) -> bool {
-        self.cost.to_bits() == other.cost.to_bits() && self.hops == other.hops && self.idx == other.idx
+        self.cost.to_bits() == other.cost.to_bits() && self.idx == other.idx
     }
 }
-impl Eq for DijkstraItem {}
-impl PartialOrd for DijkstraItem {
+impl Eq for CostItem {}
+impl PartialOrd for CostItem {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
-impl Ord for DijkstraItem {
+impl Ord for CostItem {
     fn cmp(&self, other: &Self) -> Ordering {
-        other
-            .cost
-            .total_cmp(&self.cost)
-            .then_with(|| other.hops.cmp(&self.hops))
-            .then_with(|| other.idx.cmp(&self.idx))
+        other.cost.total_cmp(&self.cost).then_with(|| other.idx.cmp(&self.idx))
     }
 }
 
-/// Ungraded Voronoi priority-flood (`eps = 0`) so every closed basin forms a flat at its exact spill height.
-fn voronoi_flood_ungraded(mesh: &crate::voronoi::CompactVoronoi, z: &[f64], outlet: &[bool]) -> Vec<f64> {
-    let n = mesh.len();
-    let mut filled = vec![0.0f64; n];
-    let mut closed = vec![false; n];
-    let mut heap = BinaryHeap::with_capacity(n / 8);
-    for i in 0..n {
-        if outlet[i] {
-            filled[i] = z[i];
-            closed[i] = true;
-            heap.push(HeapItem { z: z[i], idx: i as u32 });
-        }
-    }
-    while let Some(HeapItem { z: cz, idx }) = heap.pop() {
-        let u = idx as usize;
-        mesh.for_each_neighbor(u, |v, _dist_m| {
-            if !closed[v] {
-                closed[v] = true;
-                let nz = z[v].max(cz);
-                filled[v] = nz;
-                heap.push(HeapItem { z: nz, idx: v as u32 });
-            }
-        });
-    }
-    filled
-}
-
-/// Spec v15 Rule 11: drains closed basins on the 814 m Voronoi mesh before erosion along a natural
-/// least-effort path over Voronoi neighbors (never a square grid), cutting at most `max_cut_m` (150 m)
-/// relative to the initial pre-crossing surface. Higher barriers are left to erosion.
+/// Spec v16 Rule 11: one-pass overflow-route basin crossing on the 814 m Voronoi mesh:
+/// 1. Ungraded priority flood from outlets -> exact flooded height `filled` and unflooded receivers.
+/// 2. Inside each flooded basin (`filled > z`), replace receivers by a least-effort Dijkstra tree
+///    rooted at the basin's overflow cell with cost/m = `exp(4 * (1 - depth / max_depth))`.
+/// 3. Single topological pass from sources down, lowering each non-outlet receiver to just below
+///    its donor, never more than `max_cut_m` (150 m) below the original ground.
 pub fn cross_basins_voronoi(
     mesh: &crate::voronoi::CompactVoronoi,
     z: &mut [f64],
@@ -414,201 +530,202 @@ pub fn cross_basins_voronoi(
 ) -> BasinCrossReport {
     let t0 = Instant::now();
     let n = mesh.len();
-    let z_init = z.to_vec();
-    let min_lift_m = 0.5;
-    let max_passes = 8usize;
-    let max_hops = 200u32;
+    let z_orig = z.to_vec();
     let eps = 1.0e-3;
 
-    let mut report = BasinCrossReport::default();
-    let mut comp_id = vec![u32::MAX; n];
-    let mut stamp = vec![0u32; n];
-    let mut stamp_cur = 0u32;
-    let mut best_cost = vec![f64::INFINITY; n];
-    let mut best_hops = vec![u32::MAX; n];
-    let mut parent = vec![u32::MAX; n];
-    let mut touched: Vec<u32> = Vec::with_capacity(4096);
-    let mut bfs_q = std::collections::VecDeque::new();
-    let mut heap: BinaryHeap<DijkstraItem> = BinaryHeap::new();
-    let mut path_buf: Vec<usize> = Vec::new();
-    let mut cut_mask = vec![false; n];
+    // 1. Ungraded priority flood (`eps = 0`) recording exact parent and push rank
+    let mut filled = vec![0.0f64; n];
+    let mut closed = vec![false; n];
+    let mut pf_parent = vec![-1i32; n];
+    let mut push_rank = vec![u32::MAX; n];
+    let mut rank_ctr = 0u32;
+    let mut heap = BinaryHeap::with_capacity(n / 8);
 
-    for pass in 1..=max_passes {
-        let filled = voronoi_flood_ungraded(mesh, z, outlet);
-        comp_id.fill(u32::MAX);
-
-        // Identify connected flat components where `filled[u] > z[u] + 0.05` at the same spill level
-        let mut flats: Vec<Vec<u32>> = Vec::new();
-        let mut candidates: Vec<(f64, u32, usize)> = Vec::new();
-        let mut kept_this_pass = 0usize;
-
-        for start in 0..n {
-            if comp_id[start] != u32::MAX || outlet[start] || filled[start] - z[start] <= 0.05 {
-                continue;
-            }
-            let fid = flats.len() as u32;
-            let spill = filled[start];
-            comp_id[start] = fid;
-            bfs_q.clear();
-            bfs_q.push_back(start);
-            let mut cells = Vec::new();
-            let mut floor_idx = start as u32;
-            let mut floor_z = z[start];
-            while let Some(u) = bfs_q.pop_front() {
-                cells.push(u as u32);
-                if z[u] < floor_z || (z[u] == floor_z && (u as u32) < floor_idx) {
-                    floor_z = z[u];
-                    floor_idx = u as u32;
-                }
-                mesh.for_each_neighbor(u, |v, _d| {
-                    if comp_id[v] == u32::MAX
-                        && !outlet[v]
-                        && filled[v] - z[v] > 0.05
-                        && libm::fabs(filled[v] - spill) <= 1.0e-6
-                    {
-                        comp_id[v] = fid;
-                        bfs_q.push_back(v);
-                    }
-                });
-            }
-            let lift = spill - floor_z;
-            if lift >= min_lift_m {
-                if lift > max_cut_m {
-                    kept_this_pass += 1;
-                } else {
-                    candidates.push((floor_z, floor_idx, flats.len()));
-                }
-            }
-            flats.push(cells);
+    for i in 0..n {
+        if outlet[i] {
+            filled[i] = z[i];
+            closed[i] = true;
+            push_rank[i] = rank_ctr;
+            rank_ctr += 1;
+            heap.push(HeapItem { z: z[i], idx: i as u32 });
         }
-
-        // Deterministic order: lowest basin floor first, tie-broken by site index
-        candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        let mut drained_this_pass = 0usize;
-
-        for &(zp_orig, floor_u32, fi) in &candidates {
-            let floor = floor_u32 as usize;
-            let zp = z[floor];
-            if zp > zp_orig + 1.0e-9 {
-                continue;
+    }
+    while let Some(HeapItem { z: cz, idx }) = heap.pop() {
+        let u = idx as usize;
+        mesh.for_each_neighbor(u, |v, _dist_m| {
+            if !closed[v] {
+                closed[v] = true;
+                pf_parent[v] = u as i32;
+                push_rank[v] = rank_ctr;
+                rank_ctr += 1;
+                let nz = if cz > z[v] { cz } else { z[v] };
+                filled[v] = nz;
+                heap.push(HeapItem { z: nz, idx: v as u32 });
             }
-            stamp_cur = stamp_cur.wrapping_add(1);
-            if stamp_cur == 0 {
-                stamp.fill(0);
-                stamp_cur = 1;
-            }
-            for &c in &flats[fi] {
-                stamp[c as usize] = stamp_cur;
-            }
-
-            // Valid exit: outside this flat, strictly lower (or outlet <= zp) and drained (`filled < zp`)
-            let is_exit = |q: usize, z_slice: &[f64]| -> bool {
-                stamp[q] != stamp_cur && if outlet[q] { z_slice[q] <= zp } else { z_slice[q] < zp && filled[q] < zp }
-            };
-
-            heap.clear();
-            touched.clear();
-            best_cost[floor] = 0.0;
-            best_hops[floor] = 0;
-            parent[floor] = u32::MAX;
-            touched.push(floor_u32);
-            heap.push(DijkstraItem { cost: 0.0, hops: 0, idx: floor_u32 });
-
-            let mut found_exit: Option<usize> = None;
-            while let Some(DijkstraItem { cost, hops, idx }) = heap.pop() {
-                let u = idx as usize;
-                if cost.to_bits() != best_cost[u].to_bits() || hops != best_hops[u] {
-                    continue;
-                }
-                if is_exit(u, z) {
-                    found_exit = Some(u);
-                    break;
-                }
-                if hops >= max_hops {
-                    continue;
-                }
-                mesh.for_each_neighbor(u, |v, dist_m| {
-                    let exit = is_exit(v, z);
-                    if !exit {
-                        if outlet[v] {
-                            return;
-                        }
-                        // Total cut relative to original pre-crossing surface must never exceed `max_cut_m`
-                        let cut_from_init = z_init[v] - zp;
-                        if cut_from_init > max_cut_m {
-                            return;
-                        }
-                    }
-                    let up = (z[v] - zp).max(0.0);
-                    let edge_cost = if exit { 1.0e-3 * dist_m } else { up * dist_m + 1.0e-3 * dist_m };
-                    let nc = cost + edge_cost;
-                    let nh = hops + 1;
-                    if nc < best_cost[v] || (nc == best_cost[v] && nh < best_hops[v]) {
-                        if best_cost[v].is_infinite() {
-                            touched.push(v as u32);
-                        }
-                        best_cost[v] = nc;
-                        best_hops[v] = nh;
-                        parent[v] = idx;
-                        heap.push(DijkstraItem { cost: nc, hops: nh, idx: v as u32 });
-                    }
-                });
-            }
-
-            if let Some(exit_node) = found_exit {
-                path_buf.clear();
-                let mut cur = exit_node;
-                while cur != floor {
-                    path_buf.push(cur);
-                    let p = parent[cur];
-                    if p == u32::MAX {
-                        break;
-                    }
-                    cur = p as usize;
-                }
-                path_buf.push(floor);
-                path_buf.reverse();
-
-                // Carve strictly falling channel from `floor` to `exit_node` without exceeding `max_cut_m`
-                let z_end = z[exit_node];
-                let k_steps = path_buf.len().saturating_sub(1);
-                for (step_i, &v) in path_buf.iter().enumerate().skip(1).take(k_steps.saturating_sub(1)) {
-                    let target = (zp - eps * step_i as f64)
-                        .max(z_end)
-                        .max(z_init[v] - max_cut_m)
-                        .max(sea_level + eps);
-                    if z[v] > target {
-                        z[v] = target;
-                        cut_mask[v] = true;
-                        let cut = z_init[v] - z[v];
-                        if cut > report.max_cut_m {
-                            report.max_cut_m = cut;
-                        }
-                    }
-                }
-                drained_this_pass += 1;
-            } else {
-                kept_this_pass += 1;
-            }
-
-            for &t in &touched {
-                let ti = t as usize;
-                best_cost[ti] = f64::INFINITY;
-                best_hops[ti] = u32::MAX;
-                parent[ti] = u32::MAX;
-            }
-        }
-
-        report.kept_over_cap = kept_this_pass;
-        if drained_this_pass == 0 {
-            break;
-        }
-        report.passes = pass;
-        report.drained += drained_this_pass;
+        });
     }
 
-    report.cells_cut = cut_mask.iter().filter(|&&c| c).count();
-    report.elapsed_s = t0.elapsed().as_secs_f64();
-    report
-}
+    // Initial receivers on unflooded cells (`filled[u] == z[u]`): steepest descent on `filled`,
+    // falling back to `pf_parent` on flat ties (guaranteed acyclic forest rooted at outlets).
+    let mut recv = vec![-1i32; n];
+    for u in 0..n {
+        if outlet[u] || filled[u] > z[u] {
+            continue;
+        }
+        let fu = filled[u];
+        let mut best_s = 0.0f64;
+        let mut best_v = -1i32;
+        mesh.for_each_neighbor(u, |v, dist_m| {
+            let df = fu - filled[v];
+            if df > 0.0 {
+                let s = df / dist_m;
+                if s > best_s || (s == best_s && (best_v < 0 || (v as i32) < best_v)) {
+                    best_s = s;
+                    best_v = v as i32;
+                }
+            }
+        });
+        recv[u] = if best_v >= 0 { best_v } else { pf_parent[u] };
+    }
 
+    // 2. Identify connected flooded basins (`!outlet && filled > z` with identical spill height)
+    //    and build deep-axis least-effort Dijkstra receiver tree rooted at each basin's overflow cell.
+    let mut basin_id = vec![u32::MAX; n];
+    let mut bfs_q = VecDeque::new();
+    let mut basin_cells_buf: Vec<usize> = Vec::new();
+    let mut best_cost = vec![f64::INFINITY; n];
+    let mut cost_heap: BinaryHeap<CostItem> = BinaryHeap::new();
+    let mut n_basins = 0usize;
+    let mut total_basin_cells = 0usize;
+
+    for start in 0..n {
+        if outlet[start] || basin_id[start] != u32::MAX || filled[start] <= z[start] {
+            continue;
+        }
+        let bid = n_basins as u32;
+        n_basins += 1;
+        let spill_bits = filled[start].to_bits();
+        basin_id[start] = bid;
+        bfs_q.clear();
+        bfs_q.push_back(start);
+        basin_cells_buf.clear();
+
+        let mut first_cell = start;
+        let mut first_rank = push_rank[start];
+        let mut max_depth = filled[start] - z[start];
+
+        while let Some(u) = bfs_q.pop_front() {
+            basin_cells_buf.push(u);
+            if push_rank[u] < first_rank {
+                first_rank = push_rank[u];
+                first_cell = u;
+            }
+            let d = filled[u] - z[u];
+            if d > max_depth {
+                max_depth = d;
+            }
+            mesh.for_each_neighbor(u, |v, _dist_m| {
+                if !outlet[v]
+                    && basin_id[v] == u32::MAX
+                    && filled[v] > z[v]
+                    && filled[v].to_bits() == spill_bits
+                {
+                    basin_id[v] = bid;
+                    bfs_q.push_back(v);
+                }
+            });
+        }
+        total_basin_cells += basin_cells_buf.len();
+
+        // Overflow cell = `pf_parent` of the earliest-pushed cell in this basin (guaranteed unflooded & outside `B`)
+        let ov_i32 = pf_parent[first_cell];
+        debug_assert!(ov_i32 >= 0, "basin has no overflow parent");
+        let ov = ov_i32 as usize;
+
+        // Least-effort Dijkstra from `ov` into `B`: cost/m = exp(4 * (1 - depth / max_depth))
+        let inv_max_d = if max_depth > 1.0e-12 { 1.0 / max_depth } else { 0.0 };
+        cost_heap.clear();
+        best_cost[ov] = 0.0;
+        cost_heap.push(CostItem { cost: 0.0, idx: ov as u32 });
+
+        while let Some(CostItem { cost, idx }) = cost_heap.pop() {
+            let u = idx as usize;
+            if cost.to_bits() != best_cost[u].to_bits() {
+                continue;
+            }
+            let du = if u == ov { 0.0 } else { filled[u] - z[u] };
+            mesh.for_each_neighbor(u, |v, dist_m| {
+                if basin_id[v] != bid {
+                    return;
+                }
+                let dv = filled[v] - z[v];
+                let d_edge = if u == ov { dv } else { 0.5 * (du + dv) };
+                let frac = (d_edge * inv_max_d).clamp(0.0, 1.0);
+                let nc = cost + dist_m * libm::exp(4.0 * (1.0 - frac));
+                if nc < best_cost[v] {
+                    best_cost[v] = nc;
+                    recv[v] = u as i32;
+                    cost_heap.push(CostItem { cost: nc, idx: v as u32 });
+                }
+            });
+        }
+
+        // Reset local Dijkstra costs
+        best_cost[ov] = f64::INFINITY;
+        for &c in &basin_cells_buf {
+            best_cost[c] = f64::INFINITY;
+        }
+    }
+
+    // 3. Single topological pass from sources down: lower each non-outlet receiver to just below its donor,
+    //    never more than `max_cut_m` below original ground `z_orig`.
+    let mut in_deg = vec![0u32; n];
+    for u in 0..n {
+        let r = recv[u];
+        if r >= 0 {
+            in_deg[r as usize] += 1;
+        }
+    }
+    let mut topo_q = VecDeque::with_capacity(n / 4);
+    for i in 0..n {
+        if in_deg[i] == 0 {
+            topo_q.push_back(i);
+        }
+    }
+
+    let mut cut_mask = vec![false; n];
+    let mut max_cut_seen = 0.0f64;
+    let mut visited = 0usize;
+    while let Some(u) = topo_q.pop_front() {
+        visited += 1;
+        let r = recv[u];
+        if r >= 0 {
+            let rv = r as usize;
+            if !outlet[rv] {
+                let target = (z[u] - eps).max(z_orig[rv] - max_cut_m).max(sea_level + eps);
+                if target < z[rv] {
+                    z[rv] = target;
+                    cut_mask[rv] = true;
+                    let cut = z_orig[rv] - z[rv];
+                    if cut > max_cut_seen {
+                        max_cut_seen = cut;
+                    }
+                }
+            }
+            in_deg[rv] -= 1;
+            if in_deg[rv] == 0 {
+                topo_q.push_back(rv);
+            }
+        }
+    }
+    debug_assert_eq!(visited, n, "Rule 11 receiver graph had a cycle ({visited} != {n})");
+
+    let cells_cut = cut_mask.iter().filter(|&&c| c).count();
+    BasinCrossReport {
+        basins: n_basins,
+        basin_cells: total_basin_cells,
+        cells_cut,
+        max_cut_m: max_cut_seen,
+        elapsed_s: t0.elapsed().as_secs_f64(),
+    }
+}

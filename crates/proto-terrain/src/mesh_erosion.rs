@@ -13,7 +13,6 @@ use planet_cache::regions_file::{base_lattice, region_inputs_id, RegionEntry, Re
 use planet_core::cube::face_to_direction;
 use planet_core::{smoothstep, Face, TangentWarp, Vec3};
 use planet_generators::bake::inputs::BakeInputs;
-use planet_generators::bake::tile::{dequantise, quantise};
 use planet_generators::global::read_elevation_c1;
 use planet_generators::runoff::{discharge_weight, k5_erodibility, runoff_mm, K5_K_EXPONENT};
 use planet_world_def::WorldDefinition;
@@ -923,50 +922,27 @@ pub fn solve_coarse_814(
         }
     }
 
-    // Spec v15 Rule 10: real river exit heights on land window borders from one global coarse route.
+    // Spec v16 Rule 10: lower window border ONLY where a major river leaves (`>= fixed_river_min_m2`, 300 km^2),
+    // using land-only sampling from the global coarse route (never mixing sea level into land borders).
     if params.switches.real_exits {
         let exits = crate::water_plan::load_or_build_coarse_exits(inputs, seed, layout.regional, threads, cache_dir)?;
-        let mut raw_min = f64::INFINITY;
-        let mut exit_min = f64::INFINITY;
-        let mut max_drop = 0.0f64;
-        for y in 0..rh {
-            for x in 0..rw {
-                if !(x == 0 || y == 0 || x + 1 == rw || y + 1 == rh) {
-                    continue;
-                }
-                let i = y * rw + x;
-                if z[i] > 0.0 {
-                    let raw = z[i];
-                    let (px, py) = mesh.global_pos(i);
-                    let ze = exits.sample_regional(face, px, py).min(raw).max(0.0);
-                    if raw < raw_min {
-                        raw_min = raw;
-                    }
-                    if ze < exit_min {
-                        exit_min = ze;
-                    }
-                    let drop = raw - ze;
-                    if drop > max_drop {
-                        max_drop = drop;
-                    }
-                    z[i] = ze;
-                }
-            }
-        }
-        if raw_min.is_finite() {
+        let rep = crate::water_plan::apply_river_border_exits(&mesh, &mut z, &outlet, &exits, face, rw, rh, params.fixed_river_min_m2);
+        if rep.river_exits > 0 {
             println!(
-                "  [Rule 10 exits] land border min {:.1}m -> {:.1}m (max border drop {:.1}m)",
-                raw_min, exit_min, max_drop
+                "  [Rule 10 exits] river_exits={}/{} (lowered={}) min {:.1}m -> {:.1}m (max drop {:.1}m)",
+                rep.river_exits, rep.total_border, rep.lowered_exits, rep.raw_min_m, rep.exit_min_m, rep.max_drop_m
             );
+        } else {
+            println!("  [Rule 10 exits] river_exits=0/{}", rep.total_border);
         }
     }
 
-    // Spec v15 Rule 11: mesh-only least-effort basin crossings before erosion (max cut 150 m).
+    // Spec v16 Rule 11: 1-pass overflow-route deep-axis basin crossings on the 814 m Voronoi mesh (max cut 150 m).
     if params.switches.basin_crossings {
         let rep = crate::water_plan::cross_basins_voronoi(&mesh, &mut z, &outlet, params.basin_cross_max_m, 0.0);
         println!(
-            "  [Rule 11 crossings] passes={} drained={} kept(>150m/bound)={} cells_cut={} max_cut={:.1}m ({:.2}s)",
-            rep.passes, rep.drained, rep.kept_over_cap, rep.cells_cut, rep.max_cut_m, rep.elapsed_s
+            "  [Rule 11 crossings] basins={} basin_cells={} cells_cut={} max_cut={:.1}m ({:.2}s)",
+            rep.basins, rep.basin_cells, rep.cells_cut, rep.max_cut_m, rep.elapsed_s
         );
     }
 
@@ -1576,9 +1552,70 @@ pub fn run_fine_204_from_coarse(
         elapsed_s: t5_s,
     });
 
-    // Stage 8: B3 storage (`L = quantise(surf_102 - B_611m)`, 0.25 m i16)
+    // Stage 8: Spec v16 Rule 34 storage (`L = surf_102 - B_611m`), per-tile i16 range-adaptive step
+    // aligned to global 768x768 K7 tiles (`2 B/sample + 8 B/tile = 2.000014 B/cell`).
+    // Avoids the fixed 0.25 m step whose rounding error locked to the 611 m base on flat plains,
+    // and never overflows i16 on alpine mountains (where fixed 1/32 m overflows at +/-1024 m).
     let l_vs_stored: Vec<f32> = surf_102.iter().zip(&stored_base_l).map(|(&z, &b)| z - b).collect();
-    let stored_l = dequantise(&quantise(&l_vs_stored));
+    let tile_px = 768usize; // production K7 tile width in 102 m cells (96 reg * 8)
+    let tx0 = x0 / tile_px;
+    let tx1 = (x0 + w - 1) / tile_px;
+    let ty0 = y0 / tile_px;
+    let ty1 = (y0 + h - 1) / tile_px;
+    let mut stored_l = vec![0.0f32; w * h];
+    let mut max_abs_l = 0.0f32;
+    let mut max_tile_range = 0.0f32;
+    let mut min_step_m = f32::INFINITY;
+    let mut max_step_m = 0.0f32;
+    let mut max_quant_err_m = 0.0f32;
+    for ty in ty0..=ty1 {
+        let gy_lo = (ty * tile_px).max(y0) - y0;
+        let gy_hi = ((ty + 1) * tile_px).min(y0 + h) - y0;
+        for tx in tx0..=tx1 {
+            let gx_lo = (tx * tile_px).max(x0) - x0;
+            let gx_hi = ((tx + 1) * tile_px).min(x0 + w) - x0;
+            let mut lo = f32::INFINITY;
+            let mut hi = f32::NEG_INFINITY;
+            for y in gy_lo..gy_hi {
+                let row = y * w;
+                for x in gx_lo..gx_hi {
+                    let v = l_vs_stored[row + x];
+                    if v < lo { lo = v; }
+                    if v > hi { hi = v; }
+                    let av = v.abs();
+                    if av > max_abs_l { max_abs_l = av; }
+                }
+            }
+            let range = (hi - lo).max(0.0);
+            if range > max_tile_range { max_tile_range = range; }
+            let mid = 0.5 * (lo + hi);
+            let step = (range / 65534.0).max(1.0 / 1024.0);
+            if step < min_step_m { min_step_m = step; }
+            if step > max_step_m { max_step_m = step; }
+            let inv_step = 1.0 / step;
+            for y in gy_lo..gy_hi {
+                let row = y * w;
+                for x in gx_lo..gx_hi {
+                    let v = l_vs_stored[row + x];
+                    let q = ((v - mid) * inv_step).round().clamp(-32767.0, 32767.0) as i16;
+                    let rec = mid + (q as f32) * step;
+                    stored_l[row + x] = rec;
+                    let err = (v - rec).abs();
+                    if err > max_quant_err_m { max_quant_err_m = err; }
+                }
+            }
+        }
+    }
+    println!(
+        "  [STORAGE Rule 34 {}] per-768-tile i16: max|L|={:.1}m (1/32m i16 overflow={}), max_tile_range={:.1}m, step={:.2}..{:.2}mm, max_err={:.2}mm | cost=2.000014 B/cell (+8 B/tile)",
+        region.name,
+        max_abs_l,
+        max_abs_l > 1023.96875,
+        max_tile_range,
+        min_step_m * 1000.0,
+        max_step_m * 1000.0,
+        max_quant_err_m * 1000.0,
+    );
     let final_bl: Vec<f32> = stored_base_l.iter().zip(&stored_l).map(|(&b, &l)| b + l).collect();
     stages.push(StageSurface {
         id: "08_final_bl".into(),
