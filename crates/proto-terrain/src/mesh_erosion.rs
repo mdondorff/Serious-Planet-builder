@@ -921,7 +921,9 @@ pub struct Coarse814Result {
     pub delta_z: Vec<f32>,
     pub rivers_50km2: Vec<RiverEdge204>,
     pub pre_lakes: Option<crate::lakes::PreErosionLakes814>,
+    #[allow(dead_code)]
     pub pre_lakes_kept: usize,
+    #[allow(dead_code)]
     pub pre_lakes_sed_removed: usize,
     pub recv_814: Vec<i32>,
     pub geo_area_814: Vec<f64>,
@@ -1035,13 +1037,17 @@ pub fn solve_coarse_814(
         let n_closed = pl.lakes.iter().filter(|l| l.state == crate::lakes::LakeState::Closed).count();
         let n_dry = pl.lakes.iter().filter(|l| l.state == crate::lakes::LakeState::Dry).count();
         println!(
-            "  [Rule 13-17 pre-lakes 814m] candidates={} kept={} (open={} closed={} dry={}) sed_removed={}",
+            "  [Rule 13-17 pre-lakes 814m] limits={} candidates={} kept={} (open={} closed={} dry={}) rm(shore={} riv={} sed={} chain={})",
+            params.use_pre_lake_limits,
             pl.total_candidates,
             pl.lakes.len(),
             n_open,
             n_closed,
             n_dry,
+            pl.removed_by_shore_cut,
+            pl.removed_by_river_lvl,
             pl.removed_by_sediment,
+            pl.removed_by_chain,
         );
         Some(pl)
     } else {
@@ -1832,91 +1838,62 @@ pub fn run_fine_204_from_coarse(
             }
         }
 
-        let mut post = crate::lakes::solve_post_erosion_lakes_204(
+        let post = crate::lakes::solve_post_erosion_lakes_204(
             &mesh204,
             &z204,
             &runoff_204_m_s,
             &evap_204_m_s,
             &seed_area_204,
             &seed_q_204,
+            &coarse.rivers_50km2,
+            coarse.pre_lakes.as_ref(),
             rx0_204,
             ry0_204,
             rx1_204,
             ry1_204,
-            coarse.pre_lakes_kept,
-            coarse.pre_lakes_sed_removed,
             params,
         );
 
-        let delta204_after: Vec<f32> = post
-            .z204_after
+        // Smooth 204m -> 102m MLS of sill-cut ground (0.016 outward flare -> zero W12 walls),
+        // followed by wall-free pointwise max(surf_102_cut, F_102) inside Rule 19 filled hollows!
+        let delta204_cut: Vec<f32> = post
+            .z204_cut
             .iter()
             .zip(&base204)
             .map(|(&z, &b)| (z - f64::from(b)) as f32)
             .collect();
-        let mut surf_102_ground = vec![0.0f32; w * h];
-        par_fill_f32(&mut surf_102_ground, w, threads, &|p| {
+        let mut surf_102_cut = vec![0.0f32; w * h];
+        par_fill_f32(&mut surf_102_cut, w, threads, &|p| {
             let lx = x0 + p % w;
             let ly = y0 + p / w;
             let qx = (lx as f64 + 0.5) / LOCAL_PER_204 as f64;
             let qy = (ly as f64 + 0.5) / LOCAL_PER_204 as f64;
-            f64::from(base_102[p]) + mesh204.eval_mls(&delta204_after, qx, qy, r204)
+            f64::from(base_102[p]) + mesh204.eval_mls(&delta204_cut, qx, qy, r204)
         });
 
-        let surf_102_ground_f64: Vec<f64> = surf_102_ground.iter().map(|&v| f64::from(v)).collect();
-        let (hydro_ground, _, _, _, _, _, _, _) = crate::metrics::analyze_hydro(&surf_102_ground_f64, w, h, cell_m, params);
+        let surf_102_ground_raw = crate::lakes::apply_filled_hollows_to_102(
+            &mesh204,
+            &surf_102_cut,
+            &post.filled_hollows,
+            x0,
+            y0,
+            w,
+            h,
+        );
 
-        let (mask_102, surf_102_water) = crate::lakes::extract_lakes_102_and_checks(
+        let mut report = post.report;
+        let (mask_102, owner_102, surf_102_ground_adj, surf_102_water) = crate::lakes::extract_lakes_102(
+            &mesh204,
             &post.lakes,
-            &surf_102,
-            &surf_102_ground,
+            &surf_102_ground_raw,
             x0,
             y0,
             w,
             h,
             cell_m,
-            &hydro_ground.area_m2,
-            &mut post.report,
+            &mut report,
         );
         let t6_s = t6.elapsed().as_secs_f64();
-
-        let rep = &post.report;
-        println!(
-            "  [G4 LAKES {}] pre_814: kept={} sed_rm={} | post_204 BEFORE sed: lakes={} riv_in_lakes={:.1}km | AFTER sed (age={:.1}m): lakes={} (open={} closed={} dry={}) sed_rm={} filled_valleys={} riv_in_lakes={:.1}km ({:.2}s)",
-            region.name,
-            rep.pre_lakes_kept,
-            rep.pre_lakes_sed_removed,
-            rep.post_lakes_before_sed,
-            rep.post_riv_len_before_sed_km,
-            params.lake_age_post_m,
-            rep.post_lakes_after_sed,
-            rep.post_open,
-            rep.post_closed,
-            rep.post_dry,
-            rep.post_sed_removed,
-            rep.post_filled_valleys,
-            rep.post_riv_len_after_sed_km,
-            t6_s,
-        );
-        println!(
-            "  [W3/W12 {}] W3 checked={} outlet={}/{} flat={}/{} closed={}/{} no_wall={}/{} axis={:.1}% (target 17-27%) | W12 walls={} max_run={:.2}km max_exc={:.1}m",
-            region.name,
-            rep.w3_checked,
-            rep.w3_outlet_ok, rep.w3_checked,
-            rep.w3_flat_ok, rep.w3_checked,
-            rep.w3_closed_ok, rep.w3_checked,
-            rep.w3_no_wall_ok, rep.w3_checked,
-            rep.w3_axis_pct_weighted,
-            rep.w12_wall_count,
-            rep.w12_max_run_km,
-            rep.w12_max_excess_m,
-        );
-        if let Some(lk) = &rep.best_multi_inflow {
-            println!(
-                "  [G4 BEST MULTI-INFLOW {}] state={} A={:.2}km2 depth={:.1}m lvl={:.1}m inflows={} Q_in={:.2} Q_out={:.2}m3/s",
-                region.name, lk.state.tag(), lk.area_km2, lk.max_depth_m, lk.level_m, lk.inflow_count, lk.q_in_m3s, lk.q_out_m3s
-            );
-        }
 
         stages.push(StageSurface {
             id: "06_lakes".into(),
@@ -1924,10 +1901,15 @@ pub fn run_fine_204_from_coarse(
             z: surf_102_water.clone(),
             elapsed_s: t6_s,
         });
-        let n_lakes = rep.post_lakes_after_sed;
-        (surf_102_water, mask_102, n_lakes, Some(post.report))
+        let n_lakes = report.post_lakes_after_sed;
+        (
+            surf_102_water,
+            mask_102,
+            n_lakes,
+            Some((post.lakes, owner_102, surf_102_ground_adj, report, t6_s)),
+        )
     } else {
-        (surf_102, vec![0u8; w * h], 0usize, None)
+        (surf_102.clone(), vec![0u8; w * h], 0usize, None)
     };
 
     // Stage 8: Spec v16 Rule 34 storage (`L = surf_102_final - B_611m`), per-tile i16 range-adaptive step
@@ -1995,6 +1977,103 @@ pub fn run_fine_204_from_coarse(
         max_quant_err_m * 1000.0,
     );
     let final_bl: Vec<f32> = stored_base_l.iter().zip(&stored_l).map(|(&b, &l)| b + l).collect();
+
+    // Honestly evaluate W3 & W12 directly on the final stored `08_final_bl` surface (Check C & D.3)!
+    let lake_report = if let Some((lakes_post, owner_102, surf_102_ground_adj, mut rep, t6_s)) = lake_report {
+        let final_bl_f64: Vec<f64> = final_bl.iter().map(|&v| f64::from(v)).collect();
+        let (hydro_bl, _, _, _, _, _, _, _) = crate::metrics::analyze_hydro(
+            &final_bl_f64,
+            w,
+            h,
+            cell_m,
+            params,
+            Some(&lake_mask_l),
+        );
+        crate::lakes::measure_w3_w12_on_store(
+            &lakes_post,
+            &owner_102,
+            &surf_102,
+            &surf_102_ground_adj,
+            &final_bl,
+            x0,
+            y0,
+            w,
+            h,
+            cell_m,
+            &hydro_bl.area_m2,
+            &mut rep,
+        );
+        println!(
+            "  [G4 LAKES {}] pre_814: cand={} kept={} rm(sh={} riv={} sed={} ch={}) | post_204 BEFORE sed: lakes={} riv={:.1}km | AFTER (age={:.1}m): lakes={} (open={} closed={} dry={}) rm(sh={} riv={} sed={} ch={}) sed_prom={} filled={} | vol(fill={:.3}km3 vs sed={:.3}km3; all {:.3}/{:.3}km3) ({:.2}s)",
+            region.name,
+            rep.pre_lakes_candidates,
+            rep.pre_lakes_kept,
+            rep.pre_lakes_shore_removed,
+            rep.pre_lakes_river_removed,
+            rep.pre_lakes_sed_removed,
+            rep.pre_lakes_chain_removed,
+            rep.post_lakes_before_sed,
+            rep.post_riv_len_before_sed_km,
+            params.lake_age_post_m,
+            rep.post_lakes_after_sed,
+            rep.post_open,
+            rep.post_closed,
+            rep.post_dry,
+            rep.post_shore_removed,
+            rep.post_river_removed,
+            rep.post_sed_removed,
+            rep.post_chain_removed,
+            rep.post_promoted_by_sed_budget,
+            rep.post_filled_valleys,
+            rep.fill_vol_km3,
+            rep.sed_vol_km3,
+            rep.fill_vol_all_km3,
+            rep.sed_vol_all_km3,
+            t6_s,
+        );
+        println!(
+            "  [A1 HOLLOWS 204m {}] before: {} ({:.1}km2, max={:.1}m) -> after: {} ({:.1}km2, max={:.1}m) [all-window after: {} ({:.1}km2, max={:.1}m)]",
+            region.name,
+            rep.hollows_before_count,
+            rep.hollows_before_km2,
+            rep.hollows_before_max_depth_m,
+            rep.hollows_after_count,
+            rep.hollows_after_km2,
+            rep.hollows_after_max_depth_m,
+            rep.hollows_after_all_count,
+            rep.hollows_after_all_km2,
+            rep.hollows_after_all_max_depth_m,
+        );
+        println!(
+            "  [W3/W12 STORE {}] W3 checked={} outlet={}/{} flat={}/{} (max_span={:.3}m) closed={}/{} no_wall(plain={}/{}, tol={}/{}, near={:.4}/far={:.4}) axis={:.1}% | shore_raise={}px(max={:.1}m) rej_slope={} | W12 walls={} max_run={:.2}km max_exc={:.1}m",
+            region.name,
+            rep.w3_checked,
+            rep.w3_outlet_ok, rep.w3_checked,
+            rep.w3_flat_ok, rep.w3_checked,
+            rep.w3_max_flat_span_m,
+            rep.w3_closed_ok, rep.w3_checked,
+            rep.w3_no_wall_plain_ok, rep.w3_checked,
+            rep.w3_no_wall_ok, rep.w3_checked,
+            rep.w3_mean_near_slope, rep.w3_mean_far_slope,
+            rep.w3_axis_pct_weighted,
+            rep.w3_shore_raised_cells,
+            rep.w3_shore_max_raise_m,
+            rep.w3_rejected_slope_lakes,
+            rep.w12_wall_count,
+            rep.w12_max_run_km,
+            rep.w12_max_excess_m,
+        );
+        if let Some(lk) = &rep.best_multi_inflow {
+            println!(
+                "  [G4 BEST MULTI-INFLOW {}] state={} A={:.2}km2 depth={:.1}m lvl={:.1}m inflows={} Q_in={:.2} Q_out={:.2}m3/s",
+                region.name, lk.state.tag(), lk.area_km2, lk.max_depth_m, lk.level_m, lk.inflow_count, lk.q_in_m3s, lk.q_out_m3s
+            );
+        }
+        Some(rep)
+    } else {
+        None
+    };
+
     stages.push(StageSurface {
         id: "08_final_bl".into(),
         title: "8 FINAL B+L (APP C)".into(),
@@ -2135,8 +2214,8 @@ fn measure_overlap(
 
     // River agreement in the 10 km inner overlap (rivers with A >= 10 km^2 on each overlap surface)
     let cell_m = planet_cache::window_reads::CELL_M;
-    let (ha, _, _, _, _, _, _, _) = crate::metrics::analyze_hydro(&oa_f64, ow, oh, cell_m, params);
-    let (hb, _, _, _, _, _, _, _) = crate::metrics::analyze_hydro(&ob_f64, ow, oh, cell_m, params);
+    let (ha, _, _, _, _, _, _, _) = crate::metrics::analyze_hydro(&oa_f64, ow, oh, cell_m, params, None);
+    let (hb, _, _, _, _, _, _, _) = crate::metrics::analyze_hydro(&ob_f64, ow, oh, cell_m, params, None);
     let riv_thresh = 10.0e6; // 10 km^2
     let mut riv_total = 0usize;
     let mut riv_match = 0usize;
@@ -2303,6 +2382,53 @@ pub fn run_border_test(
         "MESH SHARED",
         params,
     );
+    if mp.switches.lakes {
+        let ow = ma_sh.w - shift_l;
+        let oh = ma_sh.h;
+        let seam_x = ow / 2;
+        let za = &ma_sh.stage("08_final_bl").expect("final").z;
+        let zb = &mb_sh.stage("08_final_bl").expect("final").z;
+        let mut lake_a_in = 0usize;
+        let mut lake_b_in = 0usize;
+        let mut mask_diff_in = 0usize;
+        let mut lake_max_dz = 0.0f64;
+        let mut seam_lake_px = 0usize;
+        let mut seam_mask_diff = 0usize;
+        let mut seam_max_dz = 0.0f64;
+        for y in guard_l..(oh - guard_l) {
+            for ox in guard_l..(ow - guard_l) {
+                let ia = y * ma_sh.w + (shift_l + ox);
+                let ib = y * mb_sh.w + ox;
+                let la = ma_sh.lake_mask_l[ia];
+                let lb = mb_sh.lake_mask_l[ib];
+                if la != 0 { lake_a_in += 1; }
+                if lb != 0 { lake_b_in += 1; }
+                if la != lb { mask_diff_in += 1; }
+                if la != 0 || lb != 0 {
+                    let dz = libm::fabs(f64::from(zb[ib]) - f64::from(za[ia]));
+                    if dz > lake_max_dz { lake_max_dz = dz; }
+                }
+                if ox == seam_x && (la != 0 || lb != 0) {
+                    seam_lake_px += 1;
+                    if la != lb { seam_mask_diff += 1; }
+                    let dz = libm::fabs(f64::from(zb[ib]) - f64::from(za[ia]));
+                    if dz > seam_max_dz { seam_max_dz = dz; }
+                }
+            }
+        }
+        println!(
+            "  [BORDER LAKES {}] inner_overlap: A_lake_px={} B_lake_px={} mask_diffs={} max_lake_dz={:.3}m | seam_x={}: seam_lake_px={} seam_mask_diffs={} seam_max_dz={:.3}m",
+            region.name,
+            lake_a_in,
+            lake_b_in,
+            mask_diff_in,
+            lake_max_dz,
+            seam_x,
+            seam_lake_px,
+            seam_mask_diff,
+            seam_max_dz,
+        );
+    }
     all_stats.push(ss);
     visuals.push(vs);
 

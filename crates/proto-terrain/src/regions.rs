@@ -37,6 +37,8 @@ pub const SPEC_REGIONS: &[RegionDef] = &[
     RegionDef { name: "R1h", face: 1, seed: 14, i0: 8352, i1: 8543, j0: 768, j1: 959, role: "alpine relief", unseen_gate_only: false },
     RegionDef { name: "Unseen1", face: 4, seed: 16, i0: 8640, i1: 8831, j0: 672, j1: 863, role: "highland; seen once", unseen_gate_only: false },
     RegionDef { name: "Unseen2", face: 2, seed: 16, i0: 9504, i1: 9695, j0: 5856, j1: 6047, role: "coastal plain; seen once", unseen_gate_only: false },
+    RegionDef { name: "FootEsouth", face: 2, seed: 14, i0: 5280, i1: 5471, j0: 2400, j1: 2591, role: "mountain foot", unseen_gate_only: false },
+    RegionDef { name: "FootW", face: 2, seed: 14, i0: 3744, i1: 3935, j0: 2496, j1: 2687, role: "mountain foot", unseen_gate_only: false },
 ];
 
 /// Fast inner-loop set (prompt: "Work quickly on F1, n2 and M1b").

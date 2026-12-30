@@ -138,7 +138,16 @@ fn connected_ocean(z: &[f64], w: usize, h: usize) -> Vec<bool> {
 }
 
 /// Priority-flood (Barnes 2014) with small epsilon gradient + D8 routing & drainage area on a `w x h` grid.
-pub fn analyze_hydro(z: &[f64], w: usize, h: usize, cell_m: f64, params: &Params) -> (HydroSummary, f64, f64, f64, f64, f64, f64, f64) {
+/// When `lake_mask` is provided (`1=Open, 2=Closed, 3=Dry`), closed lakes and dry basins act as real sinks/exits
+/// and all kept lakes/dry basins are excluded from `blocked_land_pct` (Check C).
+pub fn analyze_hydro(
+    z: &[f64],
+    w: usize,
+    h: usize,
+    cell_m: f64,
+    params: &Params,
+    lake_mask: Option<&[u8]>,
+) -> (HydroSummary, f64, f64, f64, f64, f64, f64, f64) {
     let n = w * h;
     let eps = 1.0e-4; // 0.1 mm step over flats so flow strictly descends
     let ocean = connected_ocean(z, w, h);
@@ -146,12 +155,13 @@ pub fn analyze_hydro(z: &[f64], w: usize, h: usize, cell_m: f64, params: &Params
     let mut closed = vec![false; n];
     let mut heap = BinaryHeap::with_capacity(w * 2 + h * 2);
 
-    // Seed outlets: box border and border-connected ocean only
+    // Seed outlets: box border, border-connected ocean, and kept Closed/Dry endorheic sinks (mask 2 or 3)
     for y in 0..h {
         for x in 0..w {
             let i = y * w + x;
             let on_edge = x == 0 || y == 0 || x + 1 == w || y + 1 == h;
-            if on_edge || ocean[i] {
+            let is_sink_lake = lake_mask.is_some_and(|lm| lm[i] == 2 || lm[i] == 3);
+            if on_edge || ocean[i] || is_sink_lake {
                 filled[i] = z[i];
                 closed[i] = true;
                 heap.push(HeapItem { z: z[i], idx: i as u32 });
@@ -183,14 +193,15 @@ pub fn analyze_hydro(z: &[f64], w: usize, h: usize, cell_m: f64, params: &Params
         }
     }
 
-    // W2: blocked land (> blocked_tol_m below lowest exit)
+    // W2: blocked land (> blocked_tol_m below lowest exit), excluding kept lakes & dry basins
     let mut land_n = 0usize;
     let mut blocked_n = 0usize;
     let mut fill_sum = 0.0f64;
     for y in 1..h.saturating_sub(1) {
         for x in 1..w.saturating_sub(1) {
             let i = y * w + x;
-            if !ocean[i] {
+            let is_lake = lake_mask.is_some_and(|lm| lm[i] != 0);
+            if !ocean[i] && !is_lake {
                 land_n += 1;
                 let depth = (filled[i] - z[i]).max(0.0);
                 fill_sum += depth;
@@ -208,7 +219,8 @@ pub fn analyze_hydro(z: &[f64], w: usize, h: usize, cell_m: f64, params: &Params
     for y in 1..h.saturating_sub(1) {
         for x in 1..w.saturating_sub(1) {
             let i = y * w + x;
-            if ocean[i] {
+            let is_sink_lake = lake_mask.is_some_and(|lm| lm[i] == 2 || lm[i] == 3);
+            if ocean[i] || is_sink_lake {
                 continue;
             }
             let fi = filled[i];
@@ -846,6 +858,7 @@ pub fn evaluate_stage(
     h: usize,
     cell_m: f64,
     params: &Params,
+    lake_mask: Option<&[u8]>,
 ) -> (StageMetrics, HydroSummary) {
     let n = w * h;
     let z: Vec<f64> = z_f32.iter().map(|&v| f64::from(v)).collect();
@@ -944,7 +957,7 @@ pub fn evaluate_stage(
 
     // Hydrology: W1, W2, A2, A3
     let (hydro, blocked_land_pct, mean_fill_m, uphill_river_pct, river_length_km, longest_straight_km, longest_straight_nonhollow_km, dir_bias_chord) =
-        analyze_hydro(&z, w, h, cell_m, params);
+        analyze_hydro(&z, w, h, cell_m, params, lake_mask);
     let dir_bias_valley_grad = gradient_dir_bias(&z, w, h, cell_m, Some(&hydro.area_m2), 1.0e6, 0.003);
     let dir_bias_all_grad = gradient_dir_bias(&z, w, h, cell_m, None, 0.0, 0.005);
 

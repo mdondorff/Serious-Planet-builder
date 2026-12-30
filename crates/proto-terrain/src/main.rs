@@ -206,6 +206,9 @@ fn parse_params(args: &[String]) -> Result<Params, String> {
     if let Some(a) = arg_val(args, "--lake-age-post") {
         params.lake_age_post_m = a.parse().map_err(|_| format!("bad --lake-age-post `{a}`"))?;
     }
+    if has_flag(args, "--no-pre-lake-limits") {
+        params.use_pre_lake_limits = false;
+    }
     Ok(params)
 }
 
@@ -249,8 +252,14 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
 
         let mut all_metrics = Vec::with_capacity(run.stages.len());
         let mut all_hydros = Vec::with_capacity(run.stages.len());
+        let has_lakes = run.lake_mask_l.iter().any(|&v| v != 0);
         for st in &run.stages {
-            let (m, h) = evaluate_stage(&st.id, &st.z, ref_z, run.w, run.h, run.cell_m, &params);
+            let lm = if has_lakes && (st.id == "06_lakes" || st.id == "08_final_bl") {
+                Some(run.lake_mask_l.as_slice())
+            } else {
+                None
+            };
+            let (m, h) = evaluate_stage(&st.id, &st.z, ref_z, run.w, run.h, run.cell_m, &params, lm);
             let q6 = format!("{}:{}/{}/{}/{}", m.lock6_axis, m.lock6_qmax[0], m.lock6_qmax[1], m.lock6_qmax[2], m.lock6_qmax[3]);
             let q8 = format!("{}:{}/{}/{}/{}", m.lock8_axis, m.lock8_qmax[0], m.lock8_qmax[1], m.lock8_qmax[2], m.lock8_qmax[3]);
             let q2 = format!("{}:{}/{}/{}/{}", m.lock2_axis, m.lock2_qmax[0], m.lock2_qmax[1], m.lock2_qmax[2], m.lock2_qmax[3]);

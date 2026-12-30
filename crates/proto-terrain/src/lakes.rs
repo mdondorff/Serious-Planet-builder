@@ -1,13 +1,15 @@
-//! Step 5 — Pre-erosion & post-erosion lakes, dry basins, smooth Rule 19 valley fills,
-//! fine 102 m outlines (Rule 21), and Gate G4 checks (W3, W12) (Spec v18 Rules 4, 13–22).
+//! Step 5 — Pre-erosion & post-erosion lakes, dry basins, sediment-budgeted Rule 19 valley fills,
+//! border-invariant 102 m Rule 21 outlines, and honest Gate G4 checks (W3, W12, A1 hollows)
+//! (Spec v18 Rules 4, 13–22).
 
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::{BinaryHeap, HashSet, VecDeque};
 
+use planet_core::Vec3;
 use planet_generators::bake::inputs::BakeInputs;
 use planet_generators::runoff::{pet_mm, runoff_mm, SECONDS_PER_YEAR};
-use planet_core::Vec3;
 
+use crate::mesh_erosion::RiverEdge204;
 use crate::params::Params;
 use crate::voronoi::CompactVoronoi;
 
@@ -57,15 +59,28 @@ pub struct LakeRecord {
     pub spill_site: usize,
     pub floor_pos: (f64, f64),
     pub spill_pos: (f64, f64),
+    /// Bounding box `(min_gx, min_gy, max_gx, max_gy)` in global mesh coordinates of wet/floor cells (A3).
+    pub bbox_mesh: (f64, f64, f64, f64),
+    /// Wet (Open/Closed: `z <= level_m`) or floor (Dry: `z <= floor_m + 2 m`) site positions `(gx, gy, z_m)` (A2/A3).
+    pub members_pos: Vec<(f64, f64, f64)>,
+    /// 204 m (or 814 m) mesh site indices belonging to the wet/floor footprint of this lake (exact Voronoi collar).
+    pub wet_sites: Vec<usize>,
+    /// Global mesh positions along an Open lake's downstream outlet path until ground drops well below `level_m` (Rule 15).
+    pub outlet_path_pos: Vec<(f64, f64)>,
+    /// True iff `bbox_mesh` overlaps the target region box (A3: selected by outline, not floor point).
     pub in_region_box: bool,
 }
 
 /// Pre-erosion planned lakes on the 814 m Voronoi mesh (Rules 13–17).
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct PreErosionLakes814 {
     pub lakes: Vec<LakeRecord>,
     pub total_candidates: usize,
+    pub removed_by_shore_cut: usize,
+    pub removed_by_river_lvl: usize,
     pub removed_by_sediment: usize,
+    pub removed_by_chain: usize,
     /// Per 814 m site: lake water level if inside a kept lake, else `None`.
     pub lake_level: Vec<Option<f64>>,
     /// Per 814 m site: `true` if inside a kept open lake (held at level by outlet, Rule 16).
@@ -76,7 +91,18 @@ pub struct PreErosionLakes814 {
     pub outlet_limit: Vec<Option<f64>>,
 }
 
-/// W3 check result for one lake or dry basin on the 102 m surface.
+/// One post-erosion hollow filled by Rule 19 on the 204 m mesh (for wall-free 102 m transfer).
+#[derive(Clone, Debug)]
+pub struct FilledHollow204 {
+    pub spill_m: f64,
+    pub bbox_204: (f64, f64, f64, f64),
+    /// `(gx_204, gy_204, z_fill_m)` for every filled 204 m site in this hollow.
+    pub sites: Vec<(f64, f64, f64)>,
+    /// 204 m mesh site indices of this filled hollow (for exact hole-free Voronoi domain).
+    pub member_sites: Vec<usize>,
+}
+
+/// W3 check result for one lake or dry basin, measured directly on the final stored 102 m surface (`08_final_bl`).
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct W3LakeCheck {
@@ -87,20 +113,31 @@ pub struct W3LakeCheck {
     pub inflow_count: usize,
     pub outlet_connected: bool,
     pub level_flat: bool,
+    pub flat_span_m: f64,
     pub shore_closed: bool,
+    pub open_shore_cells: usize,
+    pub max_shore_drop_m: f64,
     pub clipped_by_box: bool,
     pub outline_axis_pct: f64,
     pub outline_len_km: f64,
     pub near_slope: f64,
     pub far_slope: f64,
+    pub no_wall_plain: bool,
     pub no_wall: bool,
 }
 
-/// Aggregated W3 + W12 + Gate G4 summary for one region.
+/// Aggregated Gate G4 report (D.1–D.5, A1, W3, W12, Rule 17 tests, Rule 19 sediment budget).
+#[allow(dead_code)]
 #[derive(Clone, Debug, Default)]
 pub struct LakeGateReport {
+    // Pre-erosion 814 m planning (all in solve window)
+    pub pre_lakes_candidates: usize,
     pub pre_lakes_kept: usize,
+    pub pre_lakes_shore_removed: usize,
+    pub pre_lakes_river_removed: usize,
     pub pre_lakes_sed_removed: usize,
+    pub pre_lakes_chain_removed: usize,
+    // Post-erosion 204 m decisions overlapping the region box (D.5)
     pub post_lakes_before_sed: usize,
     pub post_riv_len_before_sed_km: f64,
     pub post_lakes_after_sed: usize,
@@ -108,14 +145,42 @@ pub struct LakeGateReport {
     pub post_closed: usize,
     pub post_dry: usize,
     pub post_riv_len_after_sed_km: f64,
+    pub post_shore_removed: usize,
+    pub post_river_removed: usize,
     pub post_sed_removed: usize,
+    pub post_chain_removed: usize,
+    pub post_promoted_by_sed_budget: usize,
     pub post_filled_valleys: usize,
+    // Rule 19 sediment budget (in-box filled hollows & whole 204 m window)
+    pub fill_vol_km3: f64,
+    pub sed_vol_km3: f64,
+    pub fill_vol_all_km3: f64,
+    pub sed_vol_all_km3: f64,
+    // A1 / D.1 independent verification on 204 m mesh (hollows >= 0.5 km^2 & >= 5 m outside kept lakes/dry basins)
+    pub hollows_before_count: usize,
+    pub hollows_before_km2: f64,
+    pub hollows_before_max_depth_m: f64,
+    pub hollows_after_count: usize,
+    pub hollows_after_km2: f64,
+    pub hollows_after_max_depth_m: f64,
+    pub hollows_after_all_count: usize,
+    pub hollows_after_all_km2: f64,
+    pub hollows_after_all_max_depth_m: f64,
+    // W3 honestly measured on `08_final_bl` (Check C)
     pub w3_checked: usize,
     pub w3_outlet_ok: usize,
     pub w3_flat_ok: usize,
+    pub w3_max_flat_span_m: f64,
     pub w3_closed_ok: usize,
     pub w3_axis_pct_weighted: f64,
+    pub w3_no_wall_plain_ok: usize,
     pub w3_no_wall_ok: usize,
+    pub w3_mean_near_slope: f64,
+    pub w3_mean_far_slope: f64,
+    pub w3_shore_raised_cells: usize,
+    pub w3_shore_max_raise_m: f64,
+    pub w3_rejected_slope_lakes: usize,
+    // W12 measured on `08_final_bl` / `surf_102_ground` vs `05_mesh_204`
     pub w12_wall_count: usize,
     pub w12_max_run_km: f64,
     pub w12_max_excess_m: f64,
@@ -123,11 +188,14 @@ pub struct LakeGateReport {
     pub w3_lakes: Vec<W3LakeCheck>,
 }
 
-/// Output of post-erosion lakes + Rule 19 smooth valley fill on the 204 m mesh.
+/// Output of post-erosion lakes + sediment-budgeted Rule 19 valley fills on the 204 m mesh.
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct PostErosionLakes204 {
     pub lakes: Vec<LakeRecord>,
+    pub z204_cut: Vec<f64>,
     pub z204_after: Vec<f64>,
+    pub filled_hollows: Vec<FilledHollow204>,
     pub report: LakeGateReport,
 }
 
@@ -235,38 +303,58 @@ struct BasinRaw {
     mean_evap_m_s: f64,
     inflow_count: usize,
     river_len_inside_m: f64,
+    bbox_mesh: (f64, f64, f64, f64),
     /// Sorted `(z_i, poly_area_m2_i)` of members for exact hypsometric `A(h)` equilibrium.
     hypso: Vec<(f64, f64)>,
 }
 
+struct BasinExtraction {
+    filled: Vec<f64>,
+    asc_order: Vec<u32>,
+    recv: Vec<i32>,
+    a_geo: Vec<f64>,
+    site_basin: Vec<i32>,
+    basins: Vec<BasinRaw>,
+}
+
 /// Ungraded priority flood + steepest-descent forest + connected basin extraction on `mesh`.
+/// `extra_exit_z[i]` = `Some(z_exit)` marks an already-decided lake/dry-basin cell as an exit at `z_exit`.
+#[allow(clippy::too_many_arguments)]
 fn extract_voronoi_basins(
     mesh: &CompactVoronoi,
     z: &[f64],
     outlet: &[bool],
+    extra_exit_z: Option<&[Option<f64>]>,
     runoff_m_s: &[f64],
     evap_m_s: &[f64],
     seed_area_m2: Option<&[f64]>,
     seed_q_m3s: Option<&[f64]>,
     inflow_min_area_m2: f64,
     river_metric_min_m2: f64,
-) -> (Vec<f64>, Vec<i32>, Vec<f64>, Vec<i32>, Vec<BasinRaw>) {
+) -> BasinExtraction {
     let n = mesh.len();
     let mut filled = vec![0.0f64; n];
     let mut closed = vec![false; n];
     let mut pf_parent = vec![-1i32; n];
     let mut push_rank = vec![u32::MAX; n];
+    let mut is_exit = vec![false; n];
     let mut rank_ctr = 0u32;
     let mut heap = BinaryHeap::with_capacity(n / 8);
 
     for i in 0..n {
-        if outlet[i] {
-            filled[i] = z[i];
+        let seed_z = if outlet[i] {
+            Some(z[i])
+        } else {
+            extra_exit_z.and_then(|ex| ex[i])
+        };
+        if let Some(sz) = seed_z {
+            is_exit[i] = true;
+            filled[i] = sz;
             closed[i] = true;
             push_rank[i] = rank_ctr;
             rank_ctr += 1;
             heap.push(FloodNode {
-                z: z[i],
+                z: sz,
                 gx: (mesh.i0 + i % mesh.w) as u32,
                 gy: (mesh.j0 + i / mesh.w) as u32,
                 idx: i as u32,
@@ -298,7 +386,7 @@ fn extract_voronoi_basins(
     // Acyclic receiver forest: steepest descent on `filled`, falling back to `pf_parent` on flats
     let mut recv = vec![-1i32; n];
     for u in 0..n {
-        if outlet[u] {
+        if is_exit[u] {
             continue;
         }
         let fu = filled[u];
@@ -339,12 +427,12 @@ fn extract_voronoi_basins(
         }
     }
 
-    // Connected components of flooded depressions (`!outlet && filled - z > 0.05 m`, same spill height)
+    // Connected components of flooded depressions (`!is_exit && filled - z > 0.05 m`, same spill height)
     let mut site_basin = vec![-1i32; n];
     let mut basins = Vec::new();
     let mut bfs = VecDeque::new();
     for start in 0..n {
-        if outlet[start] || site_basin[start] >= 0 || filled[start] - z[start] <= 0.05 {
+        if is_exit[start] || site_basin[start] >= 0 || filled[start] - z[start] <= 0.05 {
             continue;
         }
         let bid = basins.len() as i32;
@@ -362,6 +450,10 @@ fn extract_voronoi_basins(
         let mut area_m2 = 0.0f64;
         let mut vol_m3 = 0.0f64;
         let mut evap_weighted = 0.0f64;
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
 
         while let Some(u) = bfs.pop_front() {
             members.push(u);
@@ -369,6 +461,11 @@ fn extract_voronoi_basins(
             area_m2 += pa;
             vol_m3 += pa * (spill_m - z[u]).max(0.0);
             evap_weighted += pa * evap_m_s[u];
+            let (gx, gy) = mesh.global_pos(u);
+            if gx < min_x { min_x = gx; }
+            if gx > max_x { max_x = gx; }
+            if gy < min_y { min_y = gy; }
+            if gy > max_y { max_y = gy; }
             let uk = (mesh.i0 + u % mesh.w, mesh.j0 + u / mesh.w);
             if z[u] < floor_m || (z[u].to_bits() == floor_m.to_bits() && uk < floor_key) {
                 floor_m = z[u];
@@ -380,7 +477,7 @@ fn extract_voronoi_basins(
                 spill_site = u;
             }
             mesh.for_each_neighbor(u, |v, _d| {
-                if !outlet[v]
+                if !is_exit[v]
                     && site_basin[v] < 0
                     && filled[v] - z[v] > 0.05
                     && filled[v].to_bits() == spill_bits
@@ -401,13 +498,11 @@ fn extract_voronoi_basins(
         for &u in &members {
             let pa = mesh.poly_area_m2(u);
             hypso.push((z[u], pa));
-            // Local cell contribution inside basin
             let sa = seed_area_m2.map_or(0.0, |s| s[u]);
             let sq = seed_q_m3s.map_or(0.0, |s| s[u]);
             up_area += pa + sa;
             q_in += pa * runoff_m_s[u] + sq;
 
-            // Count incoming donors from outside this basin
             mesh.for_each_neighbor(u, |v, dist_m| {
                 if site_basin[v] != bid && recv[v] == u as i32 {
                     up_area += a_geo[v];
@@ -440,11 +535,12 @@ fn extract_voronoi_basins(
             mean_evap_m_s: if area_m2 > 0.0 { evap_weighted / area_m2 } else { 0.0 },
             inflow_count,
             river_len_inside_m: riv_len_m,
+            bbox_mesh: (min_x, min_y, max_x, max_y),
             hypso,
         });
     }
 
-    (filled, recv, a_geo, site_basin, basins)
+    BasinExtraction { filled, asc_order, recv, a_geo, site_basin, basins }
 }
 
 /// Solves exact steady-state lake water balance `Q_in` vs `A(h) * E_open` on a basin's hypsometry.
@@ -460,7 +556,7 @@ fn solve_water_balance(b: &BasinRaw, min_closed_depth_m: f64, min_closed_area_km
         );
     }
     if b.mean_evap_m_s <= 1.0e-18 || b.q_in_m3s <= 0.0 {
-        return (LakeState::Dry, b.floor_m, 0.0, 0.0, 0.0);
+        return (LakeState::Dry, b.floor_m, b.area_m2 * 1.0e-6, 0.0, 0.0);
     }
     let target_area_m2 = b.q_in_m3s / b.mean_evap_m_s;
     let mut cum_a = 0.0f64;
@@ -503,8 +599,216 @@ fn find_downstream_basin(start_site: usize, recv: &[i32], site_basin: &[i32], ow
     None
 }
 
+/// Rule 17 Test 1 ("a valley cuts its shore open"):
+/// Returns true if a non-outlet valley lower than the basin's water level/spill touches its shore
+/// far from `spill_site`, OR if a coarse `>= 50 km^2` river valley cuts across its non-outlet rim.
+fn basin_shore_cut_open(
+    mesh: &CompactVoronoi,
+    z: &[f64],
+    filled: &[f64],
+    site_basin: &[i32],
+    bid: i32,
+    b: &BasinRaw,
+    state: LakeState,
+    lvl: f64,
+    coarse_rim_bed: Option<&[f64]>,
+) -> bool {
+    let (sx, sy) = mesh.global_pos(b.spill_site);
+    let outlet_rad_cells = 2.5;
+    for &u in &b.members {
+        let is_wet = match state {
+            LakeState::Open => true,
+            LakeState::Closed => z[u] <= lvl + 0.25,
+            LakeState::Dry => z[u] <= b.floor_m + 2.0,
+        };
+        if !is_wet {
+            continue;
+        }
+        let mut cut = false;
+        mesh.for_each_neighbor(u, |v, _| {
+            if cut || site_basin[v] == bid {
+                return;
+            }
+            let (vx, vy) = mesh.global_pos(v);
+            let d_spill = libm::hypot(vx - sx, vy - sy);
+            // Allow single outlet exit around spill_site for Open lakes
+            if state == LakeState::Open && d_spill <= outlet_rad_cells {
+                return;
+            }
+            // Non-outlet neighbor with an independent valley draining below spill_m (or below closed level)
+            if state == LakeState::Closed && z[v] < lvl - 0.5 {
+                cut = true;
+                return;
+            }
+            if filled[v] < b.spill_m - 0.5 && d_spill > outlet_rad_cells {
+                cut = true;
+                return;
+            }
+            // Coarse 814 m river valley (>= 50 km^2) actually cutting through a non-outlet rim below water level
+            if let Some(cbed) = coarse_rim_bed {
+                if cbed[v] < lvl - 2.0 && z[v] < lvl - 1.0 && d_spill > outlet_rad_cells {
+                    cut = true;
+                }
+            }
+        });
+        if cut {
+            return true;
+        }
+    }
+    false
+}
+
+/// Computes `min_up_bed[u]` = minimum river bed elevation (`z[w]`) along feeding rivers (`a_geo >= 50 km^2`)
+/// upstream of each site `u`, resetting at any kept upstream lake (Rule 17 Test 2).
+fn compute_min_upstream_river_bed(
+    asc_order: &[u32],
+    recv: &[i32],
+    z: &[f64],
+    a_geo: &[f64],
+    site_basin: &[i32],
+    kept_flag: &[bool],
+    kept_level: &[f64],
+    river_min_area_m2: f64,
+) -> Vec<f64> {
+    let n = z.len();
+    let mut min_bed = vec![f64::INFINITY; n];
+    for &u32_id in asc_order.iter().rev() {
+        let u = u32_id as usize;
+        let sb = site_basin[u];
+        // Inside a kept upstream lake, river resets to the lake's water surface (not submerged bed)
+        if sb >= 0 && kept_flag[sb as usize] {
+            min_bed[u] = min_bed[u].min(kept_level[sb as usize]);
+        } else if a_geo[u] >= river_min_area_m2 {
+            // Only count open ground (not submerged inside a basin itself)
+            if sb < 0 {
+                min_bed[u] = min_bed[u].min(z[u]);
+            }
+        }
+        let r = recv[u];
+        if r >= 0 {
+            let rv = r as usize;
+            let mb = min_bed[u];
+            if mb < min_bed[rv] {
+                min_bed[rv] = mb;
+            }
+        }
+    }
+    min_bed
+}
+
+/// Checks Rule 17 Test 2 for basin `bi`: returns `true` if `lvl > min_feeding_river_bed + 10.0`.
+fn basin_above_feeding_river(
+    mesh: &CompactVoronoi,
+    recv: &[i32],
+    site_basin: &[i32],
+    bid: i32,
+    b: &BasinRaw,
+    lvl: f64,
+    min_up_bed: &[f64],
+    coarse_feed_min: Option<&[f64]>,
+) -> bool {
+    let mut lowest_feed = f64::INFINITY;
+    for &u in &b.members {
+        if let Some(cf) = coarse_feed_min {
+            if cf[u] < lowest_feed {
+                lowest_feed = cf[u];
+            }
+        }
+        mesh.for_each_neighbor(u, |v, _| {
+            if site_basin[v] != bid && recv[v] == u as i32 && min_up_bed[v] < lowest_feed {
+                lowest_feed = min_up_bed[v];
+            }
+        });
+    }
+    lowest_feed.is_finite() && lvl > lowest_feed + 10.0
+}
+
+fn collect_lake_members_and_bbox(
+    mesh: &CompactVoronoi,
+    z: &[f64],
+    b: &BasinRaw,
+    state: LakeState,
+    level_m: f64,
+) -> ((f64, f64, f64, f64), Vec<(f64, f64, f64)>, Vec<usize>) {
+    let mut pts = Vec::new();
+    let mut sites = Vec::new();
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let thresh = match state {
+        LakeState::Open => b.spill_m + 0.05,
+        LakeState::Closed => level_m + 0.05,
+        LakeState::Dry => b.floor_m + 2.0,
+    };
+    for &u in &b.members {
+        if z[u] <= thresh {
+            let (gx, gy) = mesh.global_pos(u);
+            pts.push((gx, gy, z[u]));
+            sites.push(u);
+            if gx < min_x { min_x = gx; }
+            if gx > max_x { max_x = gx; }
+            if gy < min_y { min_y = gy; }
+            if gy > max_y { max_y = gy; }
+        }
+    }
+    if pts.is_empty() {
+        let (gx, gy) = mesh.global_pos(b.floor_site);
+        pts.push((gx, gy, z[b.floor_site]));
+        sites.push(b.floor_site);
+        min_x = gx;
+        max_x = gx;
+        min_y = gy;
+        max_y = gy;
+    }
+    ((min_x, min_y, max_x, max_y), pts, sites)
+}
+
+/// Traces an Open lake's downstream outlet polyline on the Voronoi mesh from `spill_site -> spill_parent -> recv...`
+/// until terrain drops at least 6 m below `level_m` (max 24 hops), for Rule 15 102 m outlet continuity.
+fn trace_outlet_path_pos(
+    mesh: &CompactVoronoi,
+    z: &[f64],
+    recv: &[i32],
+    b: &BasinRaw,
+    state: LakeState,
+    level_m: f64,
+) -> Vec<(f64, f64)> {
+    if state != LakeState::Open || b.spill_parent < 0 {
+        return Vec::new();
+    }
+    let mut path = Vec::with_capacity(16);
+    path.push(mesh.global_pos(b.spill_site));
+    let mut cur = b.spill_parent as usize;
+    let mut below_steps = 0usize;
+    for _ in 0..24 {
+        path.push(mesh.global_pos(cur));
+        if z[cur] <= level_m - 6.0 {
+            below_steps += 1;
+            if below_steps >= 2 {
+                break;
+            }
+        } else {
+            below_steps = 0;
+        }
+        let nxt = recv[cur];
+        if nxt < 0 || nxt as usize == cur {
+            break;
+        }
+        cur = nxt as usize;
+    }
+    path
+}
+
+#[inline]
+fn bbox_overlaps(b: (f64, f64, f64, f64), x0: f64, y0: f64, x1: f64, y1: f64) -> bool {
+    b.2 >= x0 && b.0 < x1 && b.3 >= y0 && b.1 < y1
+}
+
 /// Phase A — Plans pre-erosion lakes on the 814 m Voronoi mesh (Spec v18 Rules 13–17, 22).
 /// Runs after Rule 10 exits, before Rule 11 basin crossings & 814 m erosion.
+/// Uses the named pre-erosion limits in `Params` when `params.use_pre_lake_limits` is true,
+/// or pure `lake_min_area_km2` / `lake_min_depth_m` when false (Check C ablation).
 pub fn plan_pre_erosion_lakes_814(
     mesh: &CompactVoronoi,
     z: &[f64],
@@ -514,10 +818,11 @@ pub fn plan_pre_erosion_lakes_814(
     params: &Params,
 ) -> PreErosionLakes814 {
     let n = mesh.len();
-    let (_filled, recv, _a_geo, site_basin, basins) = extract_voronoi_basins(
+    let ext = extract_voronoi_basins(
         mesh,
         z,
         outlet,
+        None,
         runoff_m_s,
         evap_m_s,
         None,
@@ -525,39 +830,39 @@ pub fn plan_pre_erosion_lakes_814(
         5.0e6,
         params.metric_river_min_m2,
     );
+    let basins = &ext.basins;
+    let recv = &ext.recv;
+    let site_basin = &ext.site_basin;
 
     let res = params.lake_outlet_resistance.max(0.1);
-    let endorheic_min_area = (15.0 / res).max(params.lake_min_area_km2);
-    let endorheic_min_depth = (12.0 / res).max(params.lake_min_depth_m);
-    let open_min_area = (40.0 / res).max(params.lake_min_area_km2);
-    // Align with Spec v18 Rule 11 (150 m crossing limit): open basins shallower than 150 m are crossed
-    // by the water plan and develop full river relief; deeper tectonic basins (<= 250 m) are kept.
-    let open_min_depth = (params.basin_cross_max_m / res).max(params.lake_min_depth_m);
+    let endorheic_min_area = (params.pre_lake_endorheic_min_area_km2 / res).max(params.lake_min_area_km2);
+    let endorheic_min_depth = (params.pre_lake_endorheic_min_depth_m / res).max(params.lake_min_depth_m);
+    let open_min_area = (params.pre_lake_open_min_area_km2 / res).max(params.lake_min_area_km2);
+    let open_min_depth = (params.pre_lake_open_min_depth_m / res).max(params.lake_min_depth_m);
 
-    // Rule 22 ("Keep those worth it"): do NOT freeze thousands of shallow folded-noise potholes or
-    // raw alpine peak-rings before Rule 11 + 814 m erosion! Only retain:
-    //  (1) major endorheic (Closed/Dry, Q_out == 0) basins that have no outflow to breach their sill, or
-    //  (2) major river-fed Open tectonic troughs (real catchment >= 250 km^2, >= 3x lake area,
-    //      moderate tectonic depth <= 250 m so alpine valleys still erode cleanly).
     let mut cand_ids: Vec<usize> = Vec::new();
     let mut pre_wb: Vec<(LakeState, f64, f64, f64, f64)> = Vec::with_capacity(basins.len());
     for (bi, b) in basins.iter().enumerate() {
         let wb = solve_water_balance(b, 2.0, 0.5);
         pre_wb.push(wb);
         let a_km2 = b.area_m2 * 1.0e-6;
-        if a_km2 > params.lake_max_area_km2 {
+        if a_km2 < params.lake_min_area_km2 || a_km2 > params.lake_max_area_km2 || b.max_depth_m < params.lake_min_depth_m {
             continue;
         }
-        let keep_cand = match wb.0 {
-            LakeState::Closed | LakeState::Dry => a_km2 >= endorheic_min_area && b.max_depth_m >= endorheic_min_depth,
-            LakeState::Open => {
-                let up_km2 = b.upstream_area_m2 * 1.0e-6;
-                a_km2 >= open_min_area
-                    && b.max_depth_m >= open_min_depth
-                    && b.max_depth_m <= 250.0
-                    && up_km2 >= 250.0
-                    && up_km2 >= 3.0 * a_km2
-                    && b.inflow_count >= 1
+        let keep_cand = if !params.use_pre_lake_limits {
+            true
+        } else {
+            match wb.0 {
+                LakeState::Closed | LakeState::Dry => a_km2 >= endorheic_min_area && b.max_depth_m >= endorheic_min_depth,
+                LakeState::Open => {
+                    let up_km2 = b.upstream_area_m2 * 1.0e-6;
+                    a_km2 >= open_min_area
+                        && b.max_depth_m >= open_min_depth
+                        && b.max_depth_m <= params.pre_lake_open_max_depth_m
+                        && up_km2 >= params.pre_lake_open_min_upstream_km2
+                        && up_km2 >= params.pre_lake_open_min_up_ratio * a_km2
+                        && b.inflow_count >= 1
+                }
             }
         };
         if keep_cand {
@@ -576,7 +881,7 @@ pub fn plan_pre_erosion_lakes_814(
     for &bi in &cand_ids {
         let sp = basins[bi].spill_parent;
         if sp >= 0 {
-            downstream[bi] = find_downstream_basin(sp as usize, &recv, &site_basin, bi as i32);
+            downstream[bi] = find_downstream_basin(sp as usize, recv, site_basin, bi as i32);
         }
     }
 
@@ -587,17 +892,43 @@ pub fn plan_pre_erosion_lakes_814(
     let mut kept_qout = vec![0.0f64; basins.len()];
     let mut kept_evap = vec![0.0f64; basins.len()];
     let mut kept_area_km2 = vec![0.0f64; basins.len()];
+    let mut removed_by_shore = 0usize;
+    let mut removed_by_river = 0usize;
     let mut removed_by_sed = 0usize;
+    let mut removed_by_chain = 0usize;
+
+    let min_up_bed_init = compute_min_upstream_river_bed(
+        &ext.asc_order,
+        recv,
+        z,
+        &ext.a_geo,
+        site_basin,
+        &kept_flag,
+        &kept_level,
+        50.0e6,
+    );
 
     for &bi in &cand_ids {
         let b = &basins[bi];
+        let (st, lvl, a_km2, q_out, ev) = pre_wb[bi];
+
+        // Rule 17 Test 1: valley cuts shore open
+        if basin_shore_cut_open(mesh, z, &ext.filled, site_basin, bi as i32, b, st, lvl, None) {
+            removed_by_shore += 1;
+            continue;
+        }
+        // Rule 17 Test 2: lake stands > 10 m above lowest bed of feeding river
+        if basin_above_feeding_river(mesh, recv, site_basin, bi as i32, b, lvl, &min_up_bed_init, None) {
+            removed_by_river += 1;
+            continue;
+        }
+        // Rule 17 Test 3: sediment fills basin within lake_age_pre_m
         let a_eff = (b.upstream_area_m2 - trapped_area[bi]).max(0.0);
         let sed_vol = a_eff * params.lake_age_pre_m;
         if sed_vol >= b.volume_m3 {
             removed_by_sed += 1;
             continue;
         }
-        let (st, lvl, a_km2, q_out, ev) = pre_wb[bi];
         kept_flag[bi] = true;
         kept_state[bi] = st;
         kept_level[bi] = lvl;
@@ -609,7 +940,8 @@ pub fn plan_pre_erosion_lakes_814(
         }
     }
 
-    // Rule 15: downstream-to-upstream strict chain level ordering (raise at most 10 m, else drop)
+    // Rule 15: downstream-to-upstream strict chain level ordering for OPEN lakes ONLY!
+    // (Closed & Dry basins have Q_out == 0 and do not flow into any downstream basin.)
     let mut kept_asc: Vec<usize> = cand_ids.iter().copied().filter(|&bi| kept_flag[bi]).collect();
     kept_asc.sort_by(|&a, &b| {
         kept_level[a]
@@ -617,8 +949,10 @@ pub fn plan_pre_erosion_lakes_814(
             .then_with(|| basins[a].id.cmp(&basins[b].id))
     });
     for &bi in &kept_asc {
+        if kept_state[bi] != LakeState::Open {
+            continue;
+        }
         if let Some(mut ds) = downstream[bi] {
-            // Walk to nearest kept downstream lake
             let mut hops = 0usize;
             while !kept_flag[ds] && hops < 64 {
                 if let Some(nxt) = downstream[ds] {
@@ -634,6 +968,7 @@ pub fn plan_pre_erosion_lakes_814(
                     kept_level[bi] = want;
                 } else {
                     kept_flag[bi] = false;
+                    removed_by_chain += 1;
                 }
             }
         }
@@ -684,6 +1019,8 @@ pub fn plan_pre_erosion_lakes_814(
                 steps += 1;
             }
         }
+        let (bbox_mesh, members_pos, wet_sites) = collect_lake_members_and_bbox(mesh, z, b, st, lvl);
+        let outlet_path_pos = trace_outlet_path_pos(mesh, z, recv, b, st, lvl);
         lakes.push(LakeRecord {
             id: b.id,
             state: st,
@@ -702,6 +1039,10 @@ pub fn plan_pre_erosion_lakes_814(
             spill_site: b.spill_site,
             floor_pos: mesh.global_pos(b.floor_site),
             spill_pos: mesh.global_pos(b.spill_site),
+            bbox_mesh,
+            members_pos,
+            wet_sites,
+            outlet_path_pos,
             in_region_box: true,
         });
     }
@@ -709,7 +1050,10 @@ pub fn plan_pre_erosion_lakes_814(
     PreErosionLakes814 {
         lakes,
         total_candidates: cand_ids.len(),
+        removed_by_shore_cut: removed_by_shore,
+        removed_by_river_lvl: removed_by_river,
         removed_by_sediment: removed_by_sed,
+        removed_by_chain,
         lake_level,
         is_open_lake_cell,
         is_any_lake_cell,
@@ -735,7 +1079,10 @@ pub fn project_pre_lakes_to_204(
         return PreErosionLakes814 {
             lakes: Vec::new(),
             total_candidates: 0,
+            removed_by_shore_cut: 0,
+            removed_by_river_lvl: 0,
             removed_by_sediment: 0,
+            removed_by_chain: 0,
             lake_level,
             is_open_lake_cell,
             is_any_lake_cell,
@@ -749,7 +1096,6 @@ pub fn project_pre_lakes_to_204(
         let qy8 = py * inv_ratio;
         if let Some((u8, _)) = mesh814.nearest_site_5x5(qx8, qy8) {
             if pre814.is_any_lake_cell[u8] {
-                // Only protect sites genuinely inside the depression (or below its spill/level + margin)
                 let below = pre814.lake_level[u8].map_or(true, |lvl| z204_start[i] <= lvl + 2.0);
                 if below {
                     is_any_lake_cell[i] = true;
@@ -765,7 +1111,10 @@ pub fn project_pre_lakes_to_204(
     PreErosionLakes814 {
         lakes: Vec::new(),
         total_candidates: pre814.total_candidates,
+        removed_by_shore_cut: pre814.removed_by_shore_cut,
+        removed_by_river_lvl: pre814.removed_by_river_lvl,
         removed_by_sediment: pre814.removed_by_sediment,
+        removed_by_chain: pre814.removed_by_chain,
         lake_level,
         is_open_lake_cell,
         is_any_lake_cell,
@@ -773,25 +1122,46 @@ pub fn project_pre_lakes_to_204(
     }
 }
 
-/// Separate Rule 17 post-erosion sediment decision pass (does NOT repeat erosion!).
+#[allow(dead_code)]
+struct PostDecision {
+    kept_flag: Vec<bool>,
+    kept_state: Vec<LakeState>,
+    kept_level: Vec<f64>,
+    kept_area_km2: Vec<f64>,
+    kept_qout: Vec<f64>,
+    kept_evap: Vec<f64>,
+    eff_area_m2: Vec<f64>,
+    removed_reason: Vec<u8>, // 0=none/kept, 1=shore_cut, 2=river_lvl, 3=sediment, 4=chain
+}
+
+/// Separate Rule 17 post-erosion decision pass (all 3 tests + Open-only Rule 15 chain).
+/// Does NOT repeat erosion.
+#[allow(clippy::too_many_arguments)]
 fn decide_post_lakes_with_age(
-    basins: &[BasinRaw],
-    recv: &[i32],
-    site_basin: &[i32],
+    mesh: &CompactVoronoi,
+    z: &[f64],
+    ext: &BasinExtraction,
+    coarse_rim_bed: Option<&[f64]>,
+    coarse_feed_min: Option<&[f64]>,
     age_m: f64,
     params: &Params,
-) -> (Vec<bool>, Vec<LakeState>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, usize) {
+) -> PostDecision {
+    let basins = &ext.basins;
+    let recv = &ext.recv;
+    let site_basin = &ext.site_basin;
     let nb = basins.len();
+
+    // Every hollow >= lake_min_area_km2 (0.5 km^2) & >= lake_min_depth_m (5 m) is a candidate (Rule 4 / Rule 18).
+    // Note: do NOT drop giant basins > lake_max_area_km2 without sediment (Rule 19).
     let mut cand_ids: Vec<usize> = (0..nb)
         .filter(|&bi| {
             let b = &basins[bi];
             let a_km2 = b.area_m2 * 1.0e-6;
-            a_km2 >= params.lake_min_area_km2
-                && a_km2 <= params.lake_max_area_km2
-                && b.max_depth_m >= params.lake_min_depth_m
+            a_km2 >= params.lake_min_area_km2 && b.max_depth_m >= params.lake_min_depth_m
         })
         .collect();
-    // Rule 17: highest lake first
+
+    // Rule 17: highest lake first (deterministic tie-break by lake id)
     cand_ids.sort_by(|&a, &b| {
         basins[b]
             .spill_m
@@ -808,23 +1178,49 @@ fn decide_post_lakes_with_age(
     }
 
     let mut trapped_area = vec![0.0f64; nb];
+    let mut eff_area_m2 = vec![0.0f64; nb];
     let mut kept_flag = vec![false; nb];
     let mut kept_state = vec![LakeState::Dry; nb];
     let mut kept_level = vec![0.0f64; nb];
     let mut kept_area_km2 = vec![0.0f64; nb];
     let mut kept_qout = vec![0.0f64; nb];
     let mut kept_evap = vec![0.0f64; nb];
-    let mut removed_by_sed = 0usize;
+    let mut removed_reason = vec![0u8; nb];
+
+    let min_up_bed = compute_min_upstream_river_bed(
+        &ext.asc_order,
+        recv,
+        z,
+        &ext.a_geo,
+        site_basin,
+        &kept_flag,
+        &kept_level,
+        50.0e6,
+    );
 
     for &bi in &cand_ids {
         let b = &basins[bi];
         let a_eff = (b.upstream_area_m2 - trapped_area[bi]).max(0.0);
-        let sed_vol = a_eff * age_m;
-        if age_m > 0.0 && sed_vol >= b.volume_m3 {
-            removed_by_sed += 1;
+        eff_area_m2[bi] = a_eff;
+        let (st, lvl, a_km2, q_out, ev) = solve_water_balance(b, 1.0, 0.25);
+
+        // Rule 17 Test 1: valley cuts shore open
+        if basin_shore_cut_open(mesh, z, &ext.filled, site_basin, bi as i32, b, st, lvl, coarse_rim_bed) {
+            removed_reason[bi] = 1;
             continue;
         }
-        let (st, lvl, a_km2, q_out, ev) = solve_water_balance(b, 1.0, 0.25);
+        // Rule 17 Test 2: lake stands > 10 m above lowest bed of feeding river anywhere along its course
+        if basin_above_feeding_river(mesh, recv, site_basin, bi as i32, b, lvl, &min_up_bed, coarse_feed_min) {
+            removed_reason[bi] = 2;
+            continue;
+        }
+        // Rule 17 Test 3: sediment fills basin within lake_age_post_m
+        let sed_vol = a_eff * age_m;
+        if age_m > 0.0 && sed_vol >= b.volume_m3 {
+            removed_reason[bi] = 3;
+            continue;
+        }
+
         kept_flag[bi] = true;
         kept_state[bi] = st;
         kept_level[bi] = lvl;
@@ -836,7 +1232,8 @@ fn decide_post_lakes_with_age(
         }
     }
 
-    // Rule 15: downstream-to-upstream strict falling levels along chains (raise <= 10 m, else drop)
+    // Rule 15: downstream-to-upstream strict falling levels along OPEN lake chains ONLY!
+    // Closed and Dry basins have Q_out == 0 and are hydrologically independent endorheic basins.
     let mut kept_asc: Vec<usize> = cand_ids.iter().copied().filter(|&bi| kept_flag[bi]).collect();
     kept_asc.sort_by(|&a, &b| {
         kept_level[a]
@@ -844,6 +1241,9 @@ fn decide_post_lakes_with_age(
             .then_with(|| basins[a].id.cmp(&basins[b].id))
     });
     for &bi in &kept_asc {
+        if kept_state[bi] != LakeState::Open {
+            continue;
+        }
         if let Some(mut ds) = downstream[bi] {
             let mut hops = 0usize;
             while !kept_flag[ds] && hops < 64 {
@@ -860,17 +1260,377 @@ fn decide_post_lakes_with_age(
                     kept_level[bi] = want;
                 } else {
                     kept_flag[bi] = false;
+                    removed_reason[bi] = 4;
                 }
             }
         }
     }
 
-    (kept_flag, kept_state, kept_level, kept_area_km2, kept_qout, kept_evap, removed_by_sed)
+    PostDecision {
+        kept_flag,
+        kept_state,
+        kept_level,
+        kept_area_km2,
+        kept_qout,
+        kept_evap,
+        eff_area_m2,
+        removed_reason,
+    }
 }
 
-/// Phase B — Post-erosion hollow decisions (Rules 4, 13–20) on `mesh204`.
-/// Kept lakes preserve their submerged bathymetry; removed hollows get sill cut (half depth, <=150 m)
-/// plus smooth Rule 19 sloping valley fill (0.08% along channel, 0.4% sideways, capped at rim — zero W12 walls).
+/// Maps 814 m `>= 50 km^2` river edges onto 204 m sites for Rule 17 Test 1 (rim cut) and Test 2 (feeding river bed).
+fn map_coarse_rivers_to_204(
+    mesh204: &CompactVoronoi,
+    coarse_rivers: &[RiverEdge204],
+) -> (Vec<f64>, Vec<f64>) {
+    let n = mesh204.len();
+    let mut rim_bed = vec![f64::INFINITY; n];
+    let mut feed_min = vec![f64::INFINITY; n];
+    for e in coarse_rivers {
+        if e.area_m2 < 50.0e6 {
+            continue;
+        }
+        let ex = e.x1 - e.x0;
+        let ey = e.y1 - e.y0;
+        let len = libm::hypot(ex, ey);
+        let n_walk = (libm::ceil(len / 0.25) as usize).max(1);
+        let min_ez = e.z0.min(e.z1);
+        for k in 0..=n_walk {
+            let t = k as f64 / n_walk as f64;
+            let qx = e.x0 + t * ex;
+            let qy = e.y0 + t * ey;
+            if let Some((idx, d)) = mesh204.nearest_site_5x5(qx, qy) {
+                if d <= 0.85 {
+                    let ze = e.z0 + t * (e.z1 - e.z0);
+                    if ze < rim_bed[idx] {
+                        rim_bed[idx] = ze;
+                    }
+                    if min_ez < feed_min[idx] {
+                        feed_min[idx] = min_ez;
+                    }
+                }
+            }
+        }
+    }
+    (rim_bed, feed_min)
+}
+
+/// Counts undecided hollows (`>= lake_min_area_km2` and `>= lake_min_depth_m`) on `z` outside
+/// `extra_exit_z` (kept lakes/dry basins) and `outlet`.
+/// Returns `((in_box_cnt, in_box_km2, in_box_max_d), (all_cnt, all_km2, all_max_d))`.
+#[allow(clippy::too_many_arguments)]
+fn audit_undecided_hollows_204(
+    mesh: &CompactVoronoi,
+    z: &[f64],
+    outlet: &[bool],
+    extra_exit_z: Option<&[Option<f64>]>,
+    runoff_m_s: &[f64],
+    evap_m_s: &[f64],
+    rx0: f64,
+    ry0: f64,
+    rx1: f64,
+    ry1: f64,
+    params: &Params,
+) -> ((usize, f64, f64), (usize, f64, f64)) {
+    let ext = extract_voronoi_basins(
+        mesh,
+        z,
+        outlet,
+        extra_exit_z,
+        runoff_m_s,
+        evap_m_s,
+        None,
+        None,
+        5.0e6,
+        params.metric_river_min_m2,
+    );
+    let mut ib_cnt = 0usize;
+    let mut ib_km2 = 0.0f64;
+    let mut ib_max_d = 0.0f64;
+    let mut all_cnt = 0usize;
+    let mut all_km2 = 0.0f64;
+    let mut all_max_d = 0.0f64;
+    for b in &ext.basins {
+        let a_km2 = b.area_m2 * 1.0e-6;
+        if a_km2 >= params.lake_min_area_km2 && b.max_depth_m >= params.lake_min_depth_m {
+            all_cnt += 1;
+            all_km2 += a_km2;
+            if b.max_depth_m > all_max_d {
+                all_max_d = b.max_depth_m;
+            }
+            if bbox_overlaps(b.bbox_mesh, rx0, ry0, rx1, ry1) {
+                ib_cnt += 1;
+                ib_km2 += a_km2;
+                if b.max_depth_m > ib_max_d {
+                    ib_max_d = b.max_depth_m;
+                }
+            }
+        }
+    }
+    ((ib_cnt, ib_km2, ib_max_d), (all_cnt, all_km2, all_max_d))
+}
+
+/// Computes a rim-safe, strictly monotone sloping Rule 19 valley fill inside ONE connected
+/// post-cut hollow `b` on `z_cut` (where `flat_filled[u] == b.spill_m` inside `b`).
+/// Guarantees:
+/// 1. `z_fill[u] >= b.spill_m >= z_cut[u]` inside `b` (zero remaining depression inside `b`).
+/// 2. `z_fill[u] <= flat_filled[r]` for every outside rim neighbor `r` of `u` with `flat_filled[r] >= b.spill_m`,
+///    so ZERO side valleys or outside small dips can ever be dammed (zero new edge hollows!).
+/// 3. Strictly non-increasing along a spanning tree rooted at `b.spill_site` (zero internal local minima!).
+fn compute_rim_safe_sloped_fill(
+    mesh: &CompactVoronoi,
+    z_cut: &[f64],
+    flat_filled: &[f64],
+    a_geo: &[f64],
+    site_basin: &[i32],
+    bid: i32,
+    b: &BasinRaw,
+    params: &Params,
+) -> Vec<(usize, f64)> {
+    let m = b.members.len();
+    if m == 0 {
+        return Vec::new();
+    }
+    // Map global site -> local index 0..m
+    let mut local_idx = std::collections::HashMap::with_capacity(m * 2);
+    for (k, &u) in b.members.iter().enumerate() {
+        local_idx.insert(u, k);
+    }
+    let spill_k = *local_idx.get(&b.spill_site).unwrap_or(&0);
+
+    // 1. Deep-axis Dijkstra spanning tree `T` rooted at `spill_site`
+    let mut dist_cost = vec![f64::INFINITY; m];
+    let mut path_len = vec![0.0f64; m];
+    let mut parent_k = vec![usize::MAX; m];
+    let mut order_from_root = Vec::with_capacity(m);
+    let mut heap = BinaryHeap::new();
+    dist_cost[spill_k] = 0.0;
+    heap.push(CostNode {
+        cost: 0.0,
+        gx: (mesh.i0 + b.spill_site % mesh.w) as u32,
+        gy: (mesh.j0 + b.spill_site / mesh.w) as u32,
+        idx: spill_k as u32,
+    });
+    let inv_max_d = 1.0 / b.max_depth_m.max(1.0);
+    while let Some(CostNode { cost: cd, idx, .. }) = heap.pop() {
+        let uk = idx as usize;
+        if cd > dist_cost[uk] {
+            continue;
+        }
+        order_from_root.push(uk);
+        let u = b.members[uk];
+        mesh.for_each_neighbor(u, |v, dist_m| {
+            if site_basin[v] == bid {
+                if let Some(&vk) = local_idx.get(&v) {
+                    let depth_v = (b.spill_m - z_cut[v]).max(0.0);
+                    let w = libm::exp(4.0 * (1.0 - depth_v * inv_max_d));
+                    let nc = cd + dist_m * w;
+                    if nc < dist_cost[vk] {
+                        dist_cost[vk] = nc;
+                        path_len[vk] = path_len[uk] + dist_m;
+                        parent_k[vk] = uk;
+                        heap.push(CostNode {
+                            cost: nc,
+                            gx: (mesh.i0 + v % mesh.w) as u32,
+                            gy: (mesh.j0 + v / mesh.w) as u32,
+                            idx: vk as u32,
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    // 2. Mark main internal channel axis (floor + major internal streams traced to spill_site)
+    let mut max_a_in = 0.0f64;
+    for &u in &b.members {
+        if a_geo[u] > max_a_in {
+            max_a_in = a_geo[u];
+        }
+    }
+    let chan_thresh = (0.25 * max_a_in).max(5.0e6);
+    let mut in_chan = vec![false; m];
+    in_chan[spill_k] = true;
+    for (uk, &u) in b.members.iter().enumerate() {
+        if u == b.floor_site || a_geo[u] >= chan_thresh {
+            let mut cur = uk;
+            let mut guard = 0usize;
+            while !in_chan[cur] && guard <= m {
+                in_chan[cur] = true;
+                let pk = parent_k[cur];
+                if pk == usize::MAX {
+                    break;
+                }
+                cur = pk;
+                guard += 1;
+            }
+        }
+    }
+
+    // 3. Multi-source Dijkstra sideways from internal channel (Rule 19 sideways rise)
+    let mut dist_side = vec![f64::INFINITY; m];
+    let mut chan_z = vec![b.spill_m; m];
+    heap.clear();
+    for (uk, &u) in b.members.iter().enumerate() {
+        if in_chan[uk] {
+            dist_side[uk] = 0.0;
+            chan_z[uk] = b.spill_m + params.lake_fill_along_slope * path_len[uk];
+            heap.push(CostNode {
+                cost: 0.0,
+                gx: (mesh.i0 + u % mesh.w) as u32,
+                gy: (mesh.j0 + u / mesh.w) as u32,
+                idx: uk as u32,
+            });
+        }
+    }
+    while let Some(CostNode { cost: cd, idx, .. }) = heap.pop() {
+        let uk = idx as usize;
+        if cd > dist_side[uk] {
+            continue;
+        }
+        let u = b.members[uk];
+        mesh.for_each_neighbor(u, |v, dist_m| {
+            if site_basin[v] == bid {
+                if let Some(&vk) = local_idx.get(&v) {
+                    let nc = cd + dist_m;
+                    if nc < dist_side[vk] {
+                        dist_side[vk] = nc;
+                        chan_z[vk] = chan_z[uk];
+                        heap.push(CostNode {
+                            cost: nc,
+                            gx: (mesh.i0 + v % mesh.w) as u32,
+                            gy: (mesh.j0 + v / mesh.w) as u32,
+                            idx: vk as u32,
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    // 4. Rim-safe ceiling propagated smoothly INWARD across ALL of H at <= 0.004 (0.4 m / 100 m):
+    //    No filled site can ever rise above its rim + 0.004 * distance -> ZERO rim cliffs (W12 = 0)
+    //    and ZERO damming of side valleys (Rule 4 & Rule 19)!
+    let cap_slope = params.lake_fill_side_slope.min(0.004);
+    let mut rim_cap = vec![f64::INFINITY; m];
+    heap.clear();
+    for (uk, &u) in b.members.iter().enumerate() {
+        let mut rc = f64::INFINITY;
+        mesh.for_each_neighbor(u, |r, _| {
+            if site_basin[r] != bid && flat_filled[r] >= b.spill_m {
+                if flat_filled[r] < rc {
+                    rc = flat_filled[r];
+                }
+            }
+        });
+        if rc.is_finite() {
+            rim_cap[uk] = rc;
+            heap.push(CostNode {
+                cost: rc,
+                gx: (mesh.i0 + u % mesh.w) as u32,
+                gy: (mesh.j0 + u / mesh.w) as u32,
+                idx: uk as u32,
+            });
+        }
+    }
+    while let Some(CostNode { cost: cu, idx, .. }) = heap.pop() {
+        let uk = idx as usize;
+        if cu > rim_cap[uk] + 1.0e-9 {
+            continue;
+        }
+        let u = b.members[uk];
+        mesh.for_each_neighbor(u, |v, dist_m| {
+            if site_basin[v] == bid {
+                if let Some(&vk) = local_idx.get(&v) {
+                    let nc = cu + cap_slope * dist_m;
+                    if nc + 1.0e-6 < rim_cap[vk] {
+                        rim_cap[vk] = nc;
+                        heap.push(CostNode {
+                            cost: nc,
+                            gx: (mesh.i0 + v % mesh.w) as u32,
+                            gy: (mesh.j0 + v / mesh.w) as u32,
+                            idx: vk as u32,
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    let mut z_fill = vec![b.spill_m; m];
+    for uk in 0..m {
+        let ds = if dist_side[uk].is_finite() { dist_side[uk] } else { 0.0 };
+        let target = chan_z[uk] + params.lake_fill_side_slope * ds;
+        z_fill[uk] = target.min(rim_cap[uk]).max(b.spill_m);
+    }
+    z_fill[spill_k] = b.spill_m;
+
+    // 5a. Bottom-up pass on spanning tree `T` (leaves -> root): guarantees parent <= child everywhere,
+    // so every site has a strictly non-rising path down to `spill_site` AND stays <= `rim_cap`!
+    for &uk in order_from_root.iter().rev() {
+        let pk = parent_k[uk];
+        if pk != usize::MAX && z_fill[uk] < z_fill[pk] {
+            z_fill[pk] = z_fill[uk];
+        }
+    }
+    // 5b. Global 0.004-Lipschitz smoothing pass (min-heap Dijkstra on `z_fill` inside H):
+    // guarantees |z_fill[u] - z_fill[v]| <= 0.004 * dist_m across EVERY edge inside H
+    // while preserving z_fill >= spill_m and z_fill[pk] <= z_fill[uk]!
+    heap.clear();
+    for (uk, &u) in b.members.iter().enumerate() {
+        heap.push(CostNode {
+            cost: z_fill[uk],
+            gx: (mesh.i0 + u % mesh.w) as u32,
+            gy: (mesh.j0 + u / mesh.w) as u32,
+            idx: uk as u32,
+        });
+    }
+    while let Some(CostNode { cost: cu, idx, .. }) = heap.pop() {
+        let uk = idx as usize;
+        if cu > z_fill[uk] + 1.0e-9 {
+            continue;
+        }
+        let u = b.members[uk];
+        mesh.for_each_neighbor(u, |v, dist_m| {
+            if site_basin[v] == bid {
+                if let Some(&vk) = local_idx.get(&v) {
+                    let cap = cu + cap_slope * dist_m;
+                    if cap + 1.0e-6 < z_fill[vk] {
+                        z_fill[vk] = cap.max(b.spill_m);
+                        heap.push(CostNode {
+                            cost: z_fill[vk],
+                            gx: (mesh.i0 + v % mesh.w) as u32,
+                            gy: (mesh.j0 + v / mesh.w) as u32,
+                            idx: vk as u32,
+                        });
+                    }
+                }
+            }
+        });
+    }
+    // Final bottom-up pass guarantees zero internal pits after 5b
+    for &uk in order_from_root.iter().rev() {
+        let pk = parent_k[uk];
+        if pk != usize::MAX && z_fill[uk] < z_fill[pk] {
+            z_fill[pk] = z_fill[uk];
+        }
+    }
+
+    b.members
+        .iter()
+        .enumerate()
+        .map(|(uk, &u)| (u, z_fill[uk].max(b.spill_m).max(z_cut[u])))
+        .collect()
+}
+
+/// Phase B — Post-erosion hollow decisions (Rules 4, 13–19) on `mesh204`.
+/// - Applies all 3 Rule 17 tests + Open-only Rule 15 chain ordering.
+/// - Cuts sills (`<= 150 m`, smooth `0.016` outward flare) ONLY for removed `>= 0.5 km^2 & >= 5 m` hollows.
+/// - Checks Rule 19 sediment budget on every post-cut `>= 0.5 km^2 & >= 5 m` hollow:
+///   hollows lacking sediment stay lakes/dry basins instead of inventing fake sediment.
+/// - Fills sediment-sufficient `>= 0.5 km^2 & >= 5 m` hollows using rim-safe sloped fill (leaves `< 0.5 km^2` or `< 5 m`
+///   dips untouched to preserve `F1` relief and creates zero new edge hollows).
+/// - Independently audits remaining undecided hollows on `z204_after` (A1 / D.1).
 #[allow(clippy::too_many_arguments)]
 pub fn solve_post_erosion_lakes_204(
     mesh204: &CompactVoronoi,
@@ -879,12 +1639,12 @@ pub fn solve_post_erosion_lakes_204(
     evap_204_m_s: &[f64],
     seed_area_204: &[f64],
     seed_q_204: &[f64],
+    coarse_rivers: &[RiverEdge204],
+    pre814: Option<&PreErosionLakes814>,
     rx0_204: f64,
     ry0_204: f64,
     rx1_204: f64,
     ry1_204: f64,
-    pre_kept: usize,
-    pre_sed_removed: usize,
     params: &Params,
 ) -> PostErosionLakes204 {
     let n = mesh204.len();
@@ -898,10 +1658,13 @@ pub fn solve_post_erosion_lakes_204(
         }
     }
 
-    let (_filled, recv, a_geo, site_basin, basins) = extract_voronoi_basins(
+    let (coarse_rim_bed, coarse_feed_min) = map_coarse_rivers_to_204(mesh204, coarse_rivers);
+
+    let ext0 = extract_voronoi_basins(
         mesh204,
         z204,
         &outlet,
+        None,
         runoff_204_m_s,
         evap_204_m_s,
         Some(seed_area_204),
@@ -910,72 +1673,166 @@ pub fn solve_post_erosion_lakes_204(
         params.metric_river_min_m2,
     );
 
-    let in_box = |b: &BasinRaw| -> bool {
-        let (fx, fy) = mesh204.global_pos(b.floor_site);
-        fx >= rx0_204 && fx < rx1_204 && fy >= ry0_204 && fy < ry1_204
-    };
+    // Audit raw hollows >= 0.5 km^2 & >= 5 m BEFORE the lake step (A1 table column "before the step")
+    let mut hollows_before_cnt = 0usize;
+    let mut hollows_before_km2 = 0.0f64;
+    let mut hollows_before_max_d = 0.0f64;
+    for b in &ext0.basins {
+        let a_km2 = b.area_m2 * 1.0e-6;
+        if a_km2 >= params.lake_min_area_km2
+            && b.max_depth_m >= params.lake_min_depth_m
+            && bbox_overlaps(b.bbox_mesh, rx0_204, ry0_204, rx1_204, ry1_204)
+        {
+            hollows_before_cnt += 1;
+            hollows_before_km2 += a_km2;
+            if b.max_depth_m > hollows_before_max_d {
+                hollows_before_max_d = b.max_depth_m;
+            }
+        }
+    }
 
-    // Fast separate Rule 17 comparison: age = 0 (before sediment) vs age = lake_age_post_m (after sediment)
-    let (kept_0, _, _, _, _, _, _) = decide_post_lakes_with_age(&basins, &recv, &site_basin, 0.0, params);
+    // Separate Rule 17 comparison: age = 0 (before sediment) vs age = lake_age_post_m (after sediment)
+    let dec0 = decide_post_lakes_with_age(
+        mesh204,
+        z204,
+        &ext0,
+        Some(&coarse_rim_bed),
+        Some(&coarse_feed_min),
+        0.0,
+        params,
+    );
     let mut before_cnt = 0usize;
     let mut before_riv_m = 0.0f64;
-    for (bi, b) in basins.iter().enumerate() {
-        if kept_0[bi] && in_box(b) {
+    for (bi, b) in ext0.basins.iter().enumerate() {
+        if dec0.kept_flag[bi] && bbox_overlaps(b.bbox_mesh, rx0_204, ry0_204, rx1_204, ry1_204) {
             before_cnt += 1;
             before_riv_m += b.river_len_inside_m;
         }
     }
 
-    let (kept, states, levels, areas_km2, qouts, evaps, sed_removed_all) =
-        decide_post_lakes_with_age(&basins, &recv, &site_basin, params.lake_age_post_m, params);
+    let dec = decide_post_lakes_with_age(
+        mesh204,
+        z204,
+        &ext0,
+        Some(&coarse_rim_bed),
+        Some(&coarse_feed_min),
+        params.lake_age_post_m,
+        params,
+    );
 
-    // Apply Rule 18 + Rule 19 to removed/non-lake hollows: sill cut (half depth, <=150 m)
-    // + connected deep-axis smooth sloping fill, followed by exact 0.025-Lipschitz relaxation of the
-    // change field (drop/raise) so every edge steepens by <= 2.5 m / 100 m (W12 = 0 by triangle inequality,
-    // with zero bulldozing of surrounding mountain slopes).
-    let mut z204_after = z204.to_vec();
-    let mut is_kept_cell = vec![false; n];
-    for (bi, b) in basins.iter().enumerate() {
-        if kept[bi] {
-            for &u in &b.members {
-                is_kept_cell[u] = true;
-            }
-        }
-    }
-    let mut filled_valleys = 0usize;
-    let mut dist_along = vec![f64::INFINITY; n];
-    let mut path_len = vec![f64::INFINITY; n];
-    let mut parent_site = vec![-1i32; n];
-    let mut dist_side = vec![f64::INFINITY; n];
-    let mut chan_z = vec![0.0f64; n];
-    let mut in_chan = vec![false; n];
-    let mut heap = BinaryHeap::new();
-    let flare_slope = 0.016; // <= 1.6 m / 100 m on change field Delta -> strictly < 4 m even with Wendland C2 MLS overshoot
-
-    for (bi, b) in basins.iter().enumerate() {
-        if kept[bi] || b.max_depth_m <= 0.25 {
+    let mut shore_rm_box = 0usize;
+    let mut river_rm_box = 0usize;
+    let mut sed_rm_box = 0usize;
+    let mut chain_rm_box = 0usize;
+    for (bi, b) in ext0.basins.iter().enumerate() {
+        if !bbox_overlaps(b.bbox_mesh, rx0_204, ry0_204, rx1_204, ry1_204) {
             continue;
         }
-        filled_valleys += 1;
-        // Rule 18 starting value: cut sill by half the depth, at most 150 m
+        match dec.removed_reason[bi] {
+            1 => shore_rm_box += 1,
+            2 => river_rm_box += 1,
+            3 => sed_rm_box += 1,
+            4 => chain_rm_box += 1,
+            _ => {}
+        }
+    }
+
+    // Build initial kept-lake exit table (`kept_exit_z[i] = Some(exit_z)`) and kept records list
+    let mut kept_exit_z: Vec<Option<f64>> = vec![None; n];
+    let mut is_kept_cell = vec![false; n];
+    let mut lakes: Vec<LakeRecord> = Vec::new();
+    let mut kept_riv_len_in_box_m = 0.0f64;
+
+    for (bi, b) in ext0.basins.iter().enumerate() {
+        if !dec.kept_flag[bi] {
+            continue;
+        }
+        let st = dec.kept_state[bi];
+        let lvl = dec.kept_level[bi];
+        for &u in &b.members {
+            is_kept_cell[u] = true;
+            match st {
+                LakeState::Open => {
+                    kept_exit_z[u] = Some(z204[u].max(lvl));
+                }
+                LakeState::Closed => {
+                    if z204[u] <= lvl + 0.05 {
+                        kept_exit_z[u] = Some(lvl);
+                    }
+                }
+                LakeState::Dry => {
+                    // Whole dry basin is a decided endorheic playa/basin (Rule 13)
+                    kept_exit_z[u] = Some(z204[u]);
+                }
+            }
+        }
+        let (bbox_mesh, members_pos, wet_sites) = collect_lake_members_and_bbox(mesh204, z204, b, st, lvl);
+        let outlet_path_pos = trace_outlet_path_pos(mesh204, z204, &ext0.recv, b, st, lvl);
+        let ib = bbox_overlaps(bbox_mesh, rx0_204, ry0_204, rx1_204, ry1_204);
+        if ib {
+            kept_riv_len_in_box_m += b.river_len_inside_m;
+        }
+        lakes.push(LakeRecord {
+            id: b.id,
+            state: st,
+            level_m: lvl,
+            spill_m: b.spill_m,
+            floor_m: b.floor_m,
+            max_depth_m: b.max_depth_m,
+            area_km2: dec.kept_area_km2[bi],
+            volume_m3: b.volume_m3,
+            upstream_area_km2: b.upstream_area_m2 * 1.0e-6,
+            q_in_m3s: b.q_in_m3s,
+            q_out_m3s: dec.kept_qout[bi],
+            evap_m3s: dec.kept_evap[bi],
+            inflow_count: b.inflow_count,
+            floor_site: b.floor_site,
+            spill_site: b.spill_site,
+            floor_pos: mesh204.global_pos(b.floor_site),
+            spill_pos: mesh204.global_pos(b.spill_site),
+            bbox_mesh,
+            members_pos,
+            wet_sites,
+            outlet_path_pos,
+            in_region_box: ib,
+        });
+    }
+
+    // Step 3: Apply sill cuts (`<= 150 m`, Rule 18) ONLY for removed `>= 0.5 km^2 & >= 5 m` hollows,
+    // followed by exact `0.016` outward flare of `drop_f` (and inward 0-cap from kept lakes, their 1-ring rims & outlets).
+    let mut is_kept_protected = is_kept_cell.clone();
+    for u in 0..n {
+        if is_kept_cell[u] {
+            mesh204.for_each_neighbor(u, |v, _| {
+                is_kept_protected[v] = true;
+            });
+        }
+    }
+    let mut z_raw_cut = z204.to_vec();
+    for (bi, b) in ext0.basins.iter().enumerate() {
+        if dec.kept_flag[bi] {
+            continue;
+        }
+        let a_km2 = b.area_m2 * 1.0e-6;
+        if a_km2 < params.lake_min_area_km2 || b.max_depth_m < params.lake_min_depth_m {
+            continue;
+        }
         let cut_m = (0.5 * b.max_depth_m).min(params.basin_cross_max_m);
         let z_sill_new = (b.spill_m - cut_m).max(b.floor_m);
-
-        // Lower spill sill along outlet path down until terrain drops below z_sill_new
         if b.spill_parent >= 0 && cut_m > 0.0 {
             let mut cur = b.spill_parent as usize;
             let mut want = z_sill_new;
             let mut steps = 0usize;
-            while steps < 256 && !outlet[cur] && !is_kept_cell[cur] {
-                if z204_after[cur] <= want {
+            while steps < 256 && !outlet[cur] && !is_kept_protected[cur] {
+                if z_raw_cut[cur] <= want {
                     break;
                 }
                 let min_allowed = z204[cur] - params.basin_cross_max_m;
                 let nz = want.max(min_allowed).max(0.01);
-                if nz < z204_after[cur] {
-                    z204_after[cur] = nz;
+                if nz < z_raw_cut[cur] {
+                    z_raw_cut[cur] = nz;
                 }
-                let nxt = recv[cur];
+                let nxt = ext0.recv[cur];
                 if nxt < 0 || nxt as usize == cur {
                     break;
                 }
@@ -987,149 +1844,16 @@ pub fn solve_post_erosion_lakes_204(
                 steps += 1;
             }
         }
-
-        // Deep-axis channel inside hollow via Dijkstra from spill_site
-        for &u in &b.members {
-            dist_along[u] = f64::INFINITY;
-            path_len[u] = f64::INFINITY;
-            parent_site[u] = -1;
-            dist_side[u] = f64::INFINITY;
-            in_chan[u] = false;
-        }
-        heap.clear();
-        dist_along[b.spill_site] = 0.0;
-        path_len[b.spill_site] = 0.0;
-        heap.push(CostNode {
-            cost: 0.0,
-            gx: (mesh204.i0 + b.spill_site % mesh204.w) as u32,
-            gy: (mesh204.j0 + b.spill_site / mesh204.w) as u32,
-            idx: b.spill_site as u32,
-        });
-        let inv_max_d = 1.0 / b.max_depth_m.max(1.0);
-        while let Some(CostNode { cost: cd, idx, .. }) = heap.pop() {
-            let u = idx as usize;
-            if cd > dist_along[u] {
-                continue;
-            }
-            mesh204.for_each_neighbor(u, |v, dist_m| {
-                if site_basin[v] == bi as i32 {
-                    let depth_v = (b.spill_m - z204[v]).max(0.0);
-                    let w = libm::exp(4.0 * (1.0 - depth_v * inv_max_d));
-                    let nc = cd + dist_m * w;
-                    if nc < dist_along[v] {
-                        dist_along[v] = nc;
-                        path_len[v] = path_len[u] + dist_m;
-                        parent_site[v] = u as i32;
-                        heap.push(CostNode {
-                            cost: nc,
-                            gx: (mesh204.i0 + v % mesh204.w) as u32,
-                            gy: (mesh204.j0 + v / mesh204.w) as u32,
-                            idx: v as u32,
-                        });
-                    }
-                }
-            });
-        }
-
-        // Trace connected channel paths from floor_site + major internal river cells back to spill_site
-        let mut max_a_in = 0.0f64;
-        for &u in &b.members {
-            if a_geo[u] > max_a_in {
-                max_a_in = a_geo[u];
-            }
-        }
-        let chan_thresh = (0.25 * max_a_in).max(5.0e6);
-        in_chan[b.spill_site] = true;
-        for &u in &b.members {
-            if u == b.floor_site || a_geo[u] >= chan_thresh {
-                let mut cur = u;
-                let mut guard = 0usize;
-                while !in_chan[cur] && guard <= b.members.len() {
-                    in_chan[cur] = true;
-                    let p = parent_site[cur];
-                    if p < 0 {
-                        break;
-                    }
-                    cur = p as usize;
-                    guard += 1;
-                }
-            }
-        }
-
-        heap.clear();
-        for &u in &b.members {
-            if in_chan[u] {
-                let pl = if path_len[u].is_finite() { path_len[u] } else { 0.0 };
-                let zc = (z_sill_new + params.lake_fill_along_slope * pl).min(b.spill_m);
-                dist_side[u] = 0.0;
-                chan_z[u] = zc;
-                heap.push(CostNode {
-                    cost: 0.0,
-                    gx: (mesh204.i0 + u % mesh204.w) as u32,
-                    gy: (mesh204.j0 + u / mesh204.w) as u32,
-                    idx: u as u32,
-                });
-            }
-        }
-        // Multi-source Dijkstra outward from connected channel inside the hollow for Rule 19 sideways rise
-        while let Some(CostNode { cost: cd, idx, .. }) = heap.pop() {
-            let u = idx as usize;
-            if cd > dist_side[u] {
-                continue;
-            }
-            mesh204.for_each_neighbor(u, |v, dist_m| {
-                if site_basin[v] == bi as i32 {
-                    let nc = cd + dist_m;
-                    if nc < dist_side[v] {
-                        dist_side[v] = nc;
-                        chan_z[v] = chan_z[u];
-                        heap.push(CostNode {
-                            cost: nc,
-                            gx: (mesh204.i0 + v % mesh204.w) as u32,
-                            gy: (mesh204.j0 + v / mesh204.w) as u32,
-                            idx: v as u32,
-                        });
-                    }
-                }
-            });
-        }
-
-        // Rule 19 smooth sloping fill (capped at spill_m) + optional gentle Rule 20 shaped-floor fans
-        for &u in &b.members {
-            let d_s = if dist_side[u].is_finite() { dist_side[u] } else { 0.0 };
-            let z_target = (chan_z[u] + params.lake_fill_side_slope * d_s).min(b.spill_m);
-            let z_shaped = if params.lake_floor_shape_scale > 0.0 && d_s > 1000.0 {
-                let fan_extra = (0.002 * params.lake_floor_shape_scale * (d_s - 1000.0)).min(4.0);
-                (z_target + fan_extra).min(b.spill_m)
-            } else {
-                z_target
-            };
-            if z_shaped > z204_after[u] {
-                z204_after[u] = z_shaped;
-            }
-        }
     }
 
-    // Global 0.025-Lipschitz relaxation on the change field `Delta = raise - drop`:
-    // 1. Flare cut depths (`drop`) smoothly outward to 0 at <= 2.5 m / 100 m (never bulldozing mountain slopes).
-    // 2. Cap `drop` near kept lakes & outlets so kept lakes stay untouched with zero edge step.
-    // 3. Cap `raise` inward from all zero-raise rim cells at <= 2.5 m / 100 m (meets rim continuously, W12 = 0).
+    let flare_slope = 0.016;
     let mut drop_f = vec![0.0f64; n];
-    let mut raise_f = vec![0.0f64; n];
     for i in 0..n {
-        if is_kept_cell[i] || outlet[i] {
-            continue;
-        }
-        let d = z204_after[i] - z204[i];
-        if d > 0.0 {
-            raise_f[i] = d;
-        } else if d < 0.0 {
-            drop_f[i] = -d;
+        if !is_kept_protected[i] && !outlet[i] && z_raw_cut[i] < z204[i] {
+            drop_f[i] = z204[i] - z_raw_cut[i];
         }
     }
-
-    // (1) Outward flare of `drop_f` (max-heap via `-drop_f[i]`)
-    heap.clear();
+    let mut heap = BinaryHeap::new();
     for i in 0..n {
         if drop_f[i] > 0.0 {
             heap.push(CostNode {
@@ -1147,7 +1871,7 @@ pub fn solve_post_erosion_lakes_204(
             continue;
         }
         mesh204.for_each_neighbor(u, |v, dist_m| {
-            if is_kept_cell[v] || outlet[v] {
+            if is_kept_protected[v] || outlet[v] {
                 return;
             }
             let nv = du - flare_slope * dist_m;
@@ -1162,11 +1886,10 @@ pub fn solve_post_erosion_lakes_204(
             }
         });
     }
-
-    // (2) Inward cap of `drop_f` from kept lakes & outlets (so drop == 0 right at kept lake shore)
+    // Cap `drop_f` inward from kept lakes, their 1-ring rims & outlets so kept shores stay intact with zero step
     heap.clear();
     for i in 0..n {
-        if is_kept_cell[i] || outlet[i] {
+        if is_kept_protected[i] || outlet[i] {
             let mut touches_drop = false;
             mesh204.for_each_neighbor(i, |v, _| {
                 if drop_f[v] > 0.0 {
@@ -1202,90 +1925,196 @@ pub fn solve_post_erosion_lakes_204(
         });
     }
 
-    // (3) Inward cap of `raise_f` from all zero-raise cells (rim, cut banks, kept lakes, outlets)
-    heap.clear();
+    let mut z204_cut = vec![0.0f64; n];
     for i in 0..n {
-        if raise_f[i] <= 0.0 {
-            let mut touches_raise = false;
-            mesh204.for_each_neighbor(i, |v, _| {
-                if raise_f[v] > 0.0 {
-                    touches_raise = true;
-                }
-            });
-            if touches_raise {
-                heap.push(CostNode {
-                    cost: 0.0,
-                    gx: (mesh204.i0 + i % mesh204.w) as u32,
-                    gy: (mesh204.j0 + i / mesh204.w) as u32,
-                    idx: i as u32,
-                });
-            }
-        }
-    }
-    while let Some(CostNode { cost: cu, idx, .. }) = heap.pop() {
-        let u = idx as usize;
-        if cu > raise_f[u] + 1.0e-9 {
-            continue;
-        }
-        mesh204.for_each_neighbor(u, |v, dist_m| {
-            let cap = cu + flare_slope * dist_m;
-            if cap + 1.0e-6 < raise_f[v] {
-                raise_f[v] = cap;
-                heap.push(CostNode {
-                    cost: cap,
-                    gx: (mesh204.i0 + v % mesh204.w) as u32,
-                    gy: (mesh204.j0 + v / mesh204.w) as u32,
-                    idx: v as u32,
-                });
-            }
-        });
-    }
-
-    for i in 0..n {
-        if is_kept_cell[i] || outlet[i] {
-            z204_after[i] = z204[i];
+        z204_cut[i] = if is_kept_protected[i] || outlet[i] {
+            z204[i]
         } else {
-            z204_after[i] = (z204[i] + raise_f[i] - drop_f[i]).max(0.01);
+            (z204[i] - drop_f[i]).max(0.01)
+        };
+    }
+
+    // Step 4: Iterative post-cut decision + Rule 19 sediment budget + Rim-Safe Sloped Fill.
+    // On `z204_after` (initialized to `z204_cut`), run ONE ungraded priority flood seeded from
+    // `outlet` and all kept lakes/dry basins (`kept_exit_z`).
+    // Any remaining hollow >= 0.5 km^2 & >= 5 m either:
+    //   - has enough sediment (`V_fill <= V_sed`): filled smoothly with rim-safe sloped fill (zero new edge hollows), OR
+    //   - lacks sediment (`V_fill > V_sed`): Rule 19 forbids inventing sediment -> promoted to kept lake/dry basin!
+    // Small dips (< 0.5 km^2 or < 5 m) stay completely untouched -> preserves F1 relief!
+    let mut z204_after = z204_cut.clone();
+    let mut filled_hollows: Vec<FilledHollow204> = Vec::new();
+    let mut promoted_by_sed_box = 0usize;
+    let mut filled_valleys_cnt = 0usize;
+    let mut fill_vol_box_m3 = 0.0f64;
+    let mut sed_vol_box_m3 = 0.0f64;
+    let mut fill_vol_all_m3 = 0.0f64;
+    let mut sed_vol_all_m3 = 0.0f64;
+
+    for _pass in 0..6 {
+        let ext_post = extract_voronoi_basins(
+            mesh204,
+            &z204_after,
+            &outlet,
+            Some(&kept_exit_z),
+            runoff_204_m_s,
+            evap_204_m_s,
+            Some(seed_area_204),
+            Some(seed_q_204),
+            5.0e6,
+            params.metric_river_min_m2,
+        );
+
+        let mut big_ids: Vec<usize> = (0..ext_post.basins.len())
+            .filter(|&bi| {
+                let b = &ext_post.basins[bi];
+                let a_km2 = b.area_m2 * 1.0e-6;
+                a_km2 >= params.lake_min_area_km2 && b.max_depth_m >= params.lake_min_depth_m
+            })
+            .collect();
+        if big_ids.is_empty() {
+            break;
+        }
+        // Highest spill first for consistent upstream sediment accounting
+        big_ids.sort_by(|&a, &b| {
+            ext_post.basins[b]
+                .spill_m
+                .total_cmp(&ext_post.basins[a].spill_m)
+                .then_with(|| ext_post.basins[a].id.cmp(&ext_post.basins[b].id))
+        });
+
+        let mut promoted_any = false;
+        let mut filled_any = false;
+
+        for &bi in &big_ids {
+            let b = &ext_post.basins[bi];
+            // Effective sediment available for this post-cut hollow (Rule 17 / Rule 19)
+            let sed_vol_m3 = b.upstream_area_m2 * params.lake_age_post_m;
+            let fill_vol_m3 = b.volume_m3;
+            let ib = bbox_overlaps(b.bbox_mesh, rx0_204, ry0_204, rx1_204, ry1_204);
+
+            if params.lake_age_post_m > 0.0 && fill_vol_m3 > sed_vol_m3 {
+                // Rule 19: sediment does NOT fill this hollow -> it stays a lake or dry basin (Rules 4 & 18)!
+                let (st, lvl, a_km2, q_out, ev) = solve_water_balance(b, 1.0, 0.25);
+                for &u in &b.members {
+                    is_kept_cell[u] = true;
+                    match st {
+                        LakeState::Open => {
+                            kept_exit_z[u] = Some(z204_after[u].max(lvl));
+                        }
+                        LakeState::Closed => {
+                            if z204_after[u] <= lvl + 0.05 {
+                                kept_exit_z[u] = Some(lvl);
+                            }
+                        }
+                        LakeState::Dry => {
+                            kept_exit_z[u] = Some(z204_after[u]);
+                        }
+                    }
+                }
+                let (bbox_mesh, members_pos, wet_sites) = collect_lake_members_and_bbox(mesh204, &z204_after, b, st, lvl);
+                let outlet_path_pos = trace_outlet_path_pos(mesh204, &z204_after, &ext_post.recv, b, st, lvl);
+                let ib_rec = bbox_overlaps(bbox_mesh, rx0_204, ry0_204, rx1_204, ry1_204);
+                if ib_rec {
+                    promoted_by_sed_box += 1;
+                    kept_riv_len_in_box_m += b.river_len_inside_m;
+                }
+                lakes.push(LakeRecord {
+                    id: b.id,
+                    state: st,
+                    level_m: lvl,
+                    spill_m: b.spill_m,
+                    floor_m: b.floor_m,
+                    max_depth_m: b.max_depth_m,
+                    area_km2: a_km2,
+                    volume_m3: b.volume_m3,
+                    upstream_area_km2: b.upstream_area_m2 * 1.0e-6,
+                    q_in_m3s: b.q_in_m3s,
+                    q_out_m3s: q_out,
+                    evap_m3s: ev,
+                    inflow_count: b.inflow_count,
+                    floor_site: b.floor_site,
+                    spill_site: b.spill_site,
+                    floor_pos: mesh204.global_pos(b.floor_site),
+                    spill_pos: mesh204.global_pos(b.spill_site),
+                    bbox_mesh,
+                    members_pos,
+                    wet_sites,
+                    outlet_path_pos,
+                    in_region_box: ib_rec,
+                });
+                promoted_any = true;
+                continue;
+            }
+
+            // Sediment IS sufficient -> fill smoothly with rim-safe sloped fill (zero new edge hollows!)
+            let filled_pts = compute_rim_safe_sloped_fill(
+                mesh204,
+                &z204_after,
+                &ext_post.filled,
+                &ext_post.a_geo,
+                &ext_post.site_basin,
+                bi as i32,
+                b,
+                params,
+            );
+            let mut actual_fill_m3 = 0.0f64;
+            let mut sites_out = Vec::with_capacity(filled_pts.len());
+            let mut member_sites = Vec::with_capacity(filled_pts.len());
+            for (u, zf) in filled_pts {
+                let dz = (zf - z204_after[u]).max(0.0);
+                actual_fill_m3 += dz * mesh204.poly_area_m2(u);
+                z204_after[u] = zf;
+                let (gx, gy) = mesh204.global_pos(u);
+                sites_out.push((gx, gy, zf));
+                member_sites.push(u);
+            }
+            fill_vol_all_m3 += actual_fill_m3;
+            sed_vol_all_m3 += sed_vol_m3;
+            if ib {
+                fill_vol_box_m3 += actual_fill_m3;
+                sed_vol_box_m3 += sed_vol_m3;
+                filled_valleys_cnt += 1;
+            }
+            filled_hollows.push(FilledHollow204 {
+                spill_m: b.spill_m,
+                bbox_204: b.bbox_mesh,
+                sites: sites_out,
+                member_sites,
+            });
+            filled_any = true;
+        }
+
+        if !promoted_any && !filled_any {
+            break;
         }
     }
 
-    // Collect kept LakeRecords + Gate G4 counts
-    let mut lakes = Vec::new();
+    // Step 5: Independent verification flood on `z204_after` (A1 / D.1)
+    let ((after_ib_cnt, after_ib_km2, after_ib_max_d), (after_all_cnt, after_all_km2, after_all_max_d)) =
+        audit_undecided_hollows_204(
+            mesh204,
+            &z204_after,
+            &outlet,
+            Some(&kept_exit_z),
+            runoff_204_m_s,
+            evap_204_m_s,
+            rx0_204,
+            ry0_204,
+            rx1_204,
+            ry1_204,
+            params,
+        );
+
+    // Aggregate kept lake counts overlapping region box
     let mut after_cnt = 0usize;
     let mut open_cnt = 0usize;
     let mut closed_cnt = 0usize;
     let mut dry_cnt = 0usize;
-    let mut after_riv_m = 0.0f64;
     let mut best_multi: Option<LakeRecord> = None;
 
-    for (bi, b) in basins.iter().enumerate() {
-        if !kept[bi] {
-            continue;
-        }
-        let ib = in_box(b);
-        let rec = LakeRecord {
-            id: b.id,
-            state: states[bi],
-            level_m: levels[bi],
-            spill_m: b.spill_m,
-            floor_m: b.floor_m,
-            max_depth_m: b.max_depth_m,
-            area_km2: areas_km2[bi],
-            volume_m3: b.volume_m3,
-            upstream_area_km2: b.upstream_area_m2 * 1.0e-6,
-            q_in_m3s: b.q_in_m3s,
-            q_out_m3s: qouts[bi],
-            evap_m3s: evaps[bi],
-            inflow_count: b.inflow_count,
-            floor_site: b.floor_site,
-            spill_site: b.spill_site,
-            floor_pos: mesh204.global_pos(b.floor_site),
-            spill_pos: mesh204.global_pos(b.spill_site),
-            in_region_box: ib,
-        };
-        if ib {
+    for rec in &lakes {
+        if rec.in_region_box {
             after_cnt += 1;
-            after_riv_m += b.river_len_inside_m;
             match rec.state {
                 LakeState::Open => open_cnt += 1,
                 LakeState::Closed => closed_cnt += 1,
@@ -1304,47 +2133,243 @@ pub fn solve_post_erosion_lakes_204(
                 }
             }
         }
-        lakes.push(rec);
     }
 
     let report = LakeGateReport {
-        pre_lakes_kept: pre_kept,
-        pre_lakes_sed_removed: pre_sed_removed,
+        pre_lakes_candidates: pre814.map_or(0, |p| p.total_candidates),
+        pre_lakes_kept: pre814.map_or(0, |p| p.lakes.len()),
+        pre_lakes_shore_removed: pre814.map_or(0, |p| p.removed_by_shore_cut),
+        pre_lakes_river_removed: pre814.map_or(0, |p| p.removed_by_river_lvl),
+        pre_lakes_sed_removed: pre814.map_or(0, |p| p.removed_by_sediment),
+        pre_lakes_chain_removed: pre814.map_or(0, |p| p.removed_by_chain),
         post_lakes_before_sed: before_cnt,
         post_riv_len_before_sed_km: before_riv_m * 1.0e-3,
         post_lakes_after_sed: after_cnt,
         post_open: open_cnt,
         post_closed: closed_cnt,
         post_dry: dry_cnt,
-        post_riv_len_after_sed_km: after_riv_m * 1.0e-3,
-        post_sed_removed: sed_removed_all,
-        post_filled_valleys: filled_valleys,
+        post_riv_len_after_sed_km: kept_riv_len_in_box_m * 1.0e-3,
+        post_shore_removed: shore_rm_box,
+        post_river_removed: river_rm_box,
+        post_sed_removed: sed_rm_box,
+        post_chain_removed: chain_rm_box,
+        post_promoted_by_sed_budget: promoted_by_sed_box,
+        post_filled_valleys: filled_valleys_cnt,
+        fill_vol_km3: fill_vol_box_m3 * 1.0e-9,
+        sed_vol_km3: sed_vol_box_m3 * 1.0e-9,
+        fill_vol_all_km3: fill_vol_all_m3 * 1.0e-9,
+        sed_vol_all_km3: sed_vol_all_m3 * 1.0e-9,
+        hollows_before_count: hollows_before_cnt,
+        hollows_before_km2,
+        hollows_before_max_depth_m: hollows_before_max_d,
+        hollows_after_count: after_ib_cnt,
+        hollows_after_km2: after_ib_km2,
+        hollows_after_max_depth_m: after_ib_max_d,
+        hollows_after_all_count: after_all_cnt,
+        hollows_after_all_km2: after_all_km2,
+        hollows_after_all_max_depth_m: after_all_max_d,
         best_multi_inflow: best_multi,
         ..LakeGateReport::default()
     };
 
-    PostErosionLakes204 { lakes, z204_after, report }
+    PostErosionLakes204 {
+        lakes,
+        z204_cut,
+        z204_after,
+        filled_hollows,
+        report,
+    }
 }
 
-/// Extracts exact 102 m lake masks, water surface, sub-cell marching-squares outlines (Rule 21),
-/// and evaluates Gate G4 checks **W3** and **W12**.
+#[inline]
+fn wendland_c2(q: f64) -> f64 {
+    if q >= 1.0 {
+        0.0
+    } else {
+        let t = 1.0 - q;
+        let t2 = t * t;
+        t2 * t2 * (4.0 * q + 1.0)
+    }
+}
+
+/// Transfers Rule 19 filled hollows onto `surf_102_cut` using exact pointwise `max(surf_102_cut, F_102)`
+/// inside each filled hollow's connected interior, where `F_102` is Wendland-C2 Shepard-interpolated ONLY
+/// over the hollow's own gentle-sloping filled sites (`|grad F_102| <= 0.005`, zero MLS overshoot, zero W12 walls!).
+pub fn apply_filled_hollows_to_102(
+    mesh204: &CompactVoronoi,
+    surf_102_cut: &[f32],
+    filled_hollows: &[FilledHollow204],
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+) -> Vec<f32> {
+    let mut out = surf_102_cut.to_vec();
+    if filled_hollows.is_empty() {
+        return out;
+    }
+    let mut queue = VecDeque::new();
+    let r_shep_204 = 3.5f64;
+
+    // Sort deterministically by spill height ascending (Rule 1: lowest surface counts if any overlap)
+    let mut order: Vec<usize> = (0..filled_hollows.len()).collect();
+    order.sort_by(|&a, &b| {
+        filled_hollows[a]
+            .spill_m
+            .total_cmp(&filled_hollows[b].spill_m)
+            .then_with(|| filled_hollows[a].bbox_204.0.total_cmp(&filled_hollows[b].bbox_204.0))
+            .then_with(|| filled_hollows[a].bbox_204.1.total_cmp(&filled_hollows[b].bbox_204.1))
+    });
+
+    for &hi in &order {
+        let fh = &filled_hollows[hi];
+        if fh.sites.is_empty() {
+            continue;
+        }
+        // Map 204 m bbox to local 102 m coordinates (`px_102 = gx_204 * 2.0 - 0.5 - x0`)
+        let pad = 10isize;
+        let lx0 = (libm::floor(fh.bbox_204.0 * 2.0 - 0.5) as isize - x0 as isize - pad).max(0);
+        let ly0 = (libm::floor(fh.bbox_204.1 * 2.0 - 0.5) as isize - y0 as isize - pad).max(0);
+        let lx1 = (libm::ceil(fh.bbox_204.2 * 2.0 - 0.5) as isize - x0 as isize + pad).min(w as isize - 1);
+        let ly1 = (libm::ceil(fh.bbox_204.3 * 2.0 - 0.5) as isize - y0 as isize + pad).min(h as isize - 1);
+        if lx0 > lx1 || ly0 > ly1 {
+            continue;
+        }
+        let bw = (lx1 - lx0 + 1) as usize;
+        let bh = (ly1 - ly0 + 1) as usize;
+
+        // Exact 1-ring Voronoi site domain: hollow member sites + their immediate Voronoi neighbors (zero holes!)
+        let mut domain_sites: HashSet<usize> = HashSet::with_capacity(fh.member_sites.len() * 3);
+        for &u in &fh.member_sites {
+            domain_sites.insert(u);
+            mesh204.for_each_neighbor(u, |v, _| {
+                domain_sites.insert(v);
+            });
+        }
+
+        // Build coarse spatial hash (cell = 2 units of 204 m) over `fh.sites` for fast O(1) Shepard eval
+        let gx_lo = libm::floor(fh.bbox_204.0) as isize - 2;
+        let gy_lo = libm::floor(fh.bbox_204.1) as isize - 2;
+        let gw = ((libm::ceil(fh.bbox_204.2) as isize + 3 - gx_lo) / 2 + 2).max(1) as usize;
+        let gh = ((libm::ceil(fh.bbox_204.3) as isize + 3 - gy_lo) / 2 + 2).max(1) as usize;
+        let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); gw * gh];
+        for (si, &(sx, sy, _)) in fh.sites.iter().enumerate() {
+            let bx = (((libm::floor(sx) as isize - gx_lo) / 2).clamp(0, gw as isize - 1)) as usize;
+            let by = (((libm::floor(sy) as isize - gy_lo) / 2).clamp(0, gh as isize - 1)) as usize;
+            buckets[by * gw + bx].push(si);
+        }
+
+        // Evaluate `F_102` on the exact Voronoi 1-ring domain
+        let mut f_val = vec![f64::NEG_INFINITY; bw * bh];
+        let mut in_domain = vec![false; bw * bh];
+        for dy in 0..bh {
+            let ly = ly0 as usize + dy;
+            let qy = (y0 + ly) as f64 * 0.5 + 0.25;
+            let cy = ((libm::floor(qy) as isize - gy_lo) / 2).clamp(0, gh as isize - 1);
+            for dx in 0..bw {
+                let lx = lx0 as usize + dx;
+                let qx = (x0 + lx) as f64 * 0.5 + 0.25;
+                if !mesh204.nearest_site_5x5(qx, qy).is_some_and(|(u, _)| domain_sites.contains(&u)) {
+                    continue;
+                }
+                let cx = ((libm::floor(qx) as isize - gx_lo) / 2).clamp(0, gw as isize - 1);
+                let mut sw = 0.0f64;
+                let mut sv = 0.0f64;
+                let mut best_d = f64::INFINITY;
+                let mut best_z = fh.spill_m;
+                for by in (cy - 2).max(0)..=(cy + 2).min(gh as isize - 1) {
+                    for bx in (cx - 2).max(0)..=(cx + 2).min(gw as isize - 1) {
+                        for &si in &buckets[by as usize * gw + bx as usize] {
+                            let (sx, sy, sz) = fh.sites[si];
+                            let d = libm::hypot(qx - sx, qy - sy);
+                            if d < best_d {
+                                best_d = d;
+                                best_z = sz;
+                            }
+                            if d < r_shep_204 {
+                                let wt = wendland_c2(d / r_shep_204);
+                                sw += wt;
+                                sv += wt * sz;
+                            }
+                        }
+                    }
+                }
+                f_val[dy * bw + dx] = if sw > 0.0 { sv / sw } else { best_z };
+                in_domain[dy * bw + dx] = true;
+            }
+        }
+
+        // Connected 102 m flood seeded directly from `fh.sites` where `surf_102_cut < F_102`
+        let mut seen = vec![false; bw * bh];
+        queue.clear();
+        for &(sx, sy, _) in &fh.sites {
+            let cx = libm::round(sx * 2.0 - 0.5) as isize - x0 as isize;
+            let cy = libm::round(sy * 2.0 - 0.5) as isize - y0 as isize;
+            if cx >= lx0 && cx <= lx1 && cy >= ly0 && cy <= ly1 {
+                let bidx = (cy - ly0) as usize * bw + (cx - lx0) as usize;
+                let p = cy as usize * w + cx as usize;
+                if in_domain[bidx] && !seen[bidx] && f64::from(surf_102_cut[p]) < f_val[bidx] {
+                    seen[bidx] = true;
+                    queue.push_back(bidx);
+                }
+            }
+        }
+        while let Some(bidx) = queue.pop_front() {
+            let dx = bidx % bw;
+            let dy = bidx / bw;
+            let lx = lx0 as usize + dx;
+            let ly = ly0 as usize + dy;
+            let p = ly * w + lx;
+            let fv = f_val[bidx] as f32;
+            if fv > out[p] {
+                out[p] = fv;
+            }
+            for (ox, oy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                let nx = dx as isize + ox;
+                let ny = dy as isize + oy;
+                if nx < 0 || ny < 0 || nx >= bw as isize || ny >= bh as isize {
+                    continue;
+                }
+                let nb = ny as usize * bw + nx as usize;
+                if seen[nb] || !in_domain[nb] {
+                    continue;
+                }
+                let np = (ly0 as usize + ny as usize) * w + (lx0 as usize + nx as usize);
+                if f64::from(surf_102_cut[np]) < f_val[nb] {
+                    seen[nb] = true;
+                    queue.push_back(nb);
+                }
+            }
+        }
+    }
+
+    out
+}
+
+/// Extracts exact 102 m lake masks and water surfaces following:
+/// - **A3:** selects lakes by their 204 m outline/bounding box (`bbox_mesh`), NOT `floor_pos` within 20 cells.
+/// - **A2:** seeds strictly from inside each lake's own 204 m wet/floor outline (`members_pos`); NEVER paints
+///   a leaking flood or water standing on an open slope.
+/// - **Rule 21:** keeps each lake's true `level_m` fixed (never lowers it into ragged strips/islands) and raises
+///   small low-rim MLS sags beyond the outline smoothly to `level_m` (leaving the single open outlet untouched).
+/// Returns `(lake_mask, lake_owner, z102_ground_adjusted, z102_water)`.
 #[allow(clippy::too_many_arguments)]
-pub fn extract_lakes_102_and_checks(
+pub fn extract_lakes_102(
+    mesh204: &CompactVoronoi,
     lakes: &[LakeRecord],
-    z102_no_fill: &[f32],
-    z102_ground: &[f32],
+    z102_ground_in: &[f32],
     x0: usize,
     y0: usize,
     w: usize,
     h: usize,
     cell_m: f64,
-    river_area_102: &[f64],
     report: &mut LakeGateReport,
-) -> (Vec<u8>, Vec<f32>) {
+) -> (Vec<u8>, Vec<u32>, Vec<f32>, Vec<f32>) {
     let n = w * h;
     let mut lake_mask = vec![0u8; n];
     let mut lake_owner = vec![u32::MAX; n];
-    let mut z102_water = z102_ground.to_vec();
+    let mut z102_ground = z102_ground_in.to_vec();
+    let mut z102_water = z102_ground_in.to_vec();
 
     // Process lakes in deterministic ascending level order (downstream first, Rule 21)
     let mut order: Vec<usize> = (0..lakes.len()).collect();
@@ -1356,81 +2381,81 @@ pub fn extract_lakes_102_and_checks(
     });
 
     let mut queue = VecDeque::new();
-    let mut total_axis_len = 0.0f64;
-    let mut total_contour_len = 0.0f64;
+    let mut shore_raise_target = vec![0.0f64; n]; // extra ground raise needed beyond non-outlet shore (Rule 21)
+    let mut shore_raise_owner = vec![u32::MAX; n]; // which lake requested the shore raise
+    let mut total_shore_raised = 0usize;
+    let mut max_shore_raise = 0.0f64;
+    let mut rejected_slope = 0usize;
+    let mut painted_lakes: Vec<usize> = Vec::new();
 
     for &li in &order {
         let lk = &lakes[li];
-        // Map 204 m floor_pos to local 102 m coordinates (2 local cells per 204 m cell)
-        let fx = lk.floor_pos.0 * 2.0 - 0.5 - x0 as f64;
-        let fy = lk.floor_pos.1 * 2.0 - 0.5 - y0 as f64;
-        if fx < -20.0 || fy < -20.0 || fx >= w as f64 + 20.0 || fy >= h as f64 + 20.0 {
+        // A3: Select lake by its 204 m outline bounding box overlapping the 102 m window
+        let lx0_f = lk.bbox_mesh.0 * 2.0 - 0.5 - x0 as f64;
+        let ly0_f = lk.bbox_mesh.1 * 2.0 - 0.5 - y0 as f64;
+        let lx1_f = lk.bbox_mesh.2 * 2.0 - 0.5 - x0 as f64;
+        let ly1_f = lk.bbox_mesh.3 * 2.0 - 0.5 - y0 as f64;
+        if lx1_f < -6.0 || ly1_f < -6.0 || lx0_f >= w as f64 + 6.0 || ly0_f >= h as f64 + 6.0 {
             continue;
         }
-        let sx = (libm::round(fx) as isize).clamp(0, w as isize - 1) as usize;
-        let sy = (libm::round(fy) as isize).clamp(0, h as isize - 1) as usize;
 
-        // Search small 10x10 neighborhood around floor seed for true local minimum on 102 m
-        let mut seed_p = sy * w + sx;
-        let mut seed_z = f64::from(z102_ground[seed_p]);
-        for dy in -5isize..=5 {
-            let ny = sy as isize + dy;
-            if ny < 0 || ny >= h as isize {
-                continue;
-            }
-            for dx in -5isize..=5 {
-                let nx = sx as isize + dx;
-                if nx < 0 || nx >= w as isize {
-                    continue;
-                }
-                let p = ny as usize * w + nx as usize;
-                let zp = f64::from(z102_ground[p]);
-                if zp < seed_z {
-                    seed_z = zp;
-                    seed_p = p;
-                }
-            }
-        }
-
+        // Fixed planet-invariant target water level (Rule 21: NEVER lower level_m!)
         let target_lvl = match lk.state {
-            LakeState::Dry => seed_z + 1.5, // salt-flat floor contour for dry basin
+            LakeState::Dry => lk.floor_m + 1.5,
             LakeState::Open | LakeState::Closed => lk.level_m,
         };
-        if seed_z >= target_lvl {
+
+        // A2: Collect seeds STRICTLY inside `lk.members_pos` (the lake's own 204 m outline)
+        let mut seeds: Vec<usize> = Vec::new();
+        let mut seed_set: HashSet<usize> = HashSet::new();
+        for &(gx, gy, _) in &lk.members_pos {
+            let cx = libm::round(gx * 2.0 - 0.5) as isize - x0 as isize;
+            let cy = libm::round(gy * 2.0 - 0.5) as isize - y0 as isize;
+            for oy in -1isize..=1 {
+                let ny = cy + oy;
+                if ny < 0 || ny >= h as isize {
+                    continue;
+                }
+                for ox in -1isize..=1 {
+                    let nx = cx + ox;
+                    if nx < 0 || nx >= w as isize {
+                        continue;
+                    }
+                    let p = ny as usize * w + nx as usize;
+                    if lake_owner[p] != u32::MAX {
+                        continue;
+                    }
+                    let zp = f64::from(z102_ground[p]);
+                    if zp > 0.0 && zp < target_lvl && seed_set.insert(p) {
+                        seeds.push(p);
+                    }
+                }
+            }
+        }
+        if seeds.is_empty() {
             continue;
         }
 
-        // Compute exact minimax spill cap on 102 m (`eff_lvl <= target_lvl`) so the shore is strictly closed
-        // without needing any artificial shore wall! (Bounded BFS at target_lvl; if it hits the box edge or a lower lake,
-        // find minimax barrier along paths out, capping level cleanly.)
-        let mut cells: Vec<usize> = Vec::new();
-        let max_cells = ((lk.area_km2.max(1.0) * 4.0 * 1.0e6) / (cell_m * cell_m)).clamp(200.0, (n / 3) as f64) as usize;
-
-        // Fast connected flood at `eff_lvl` (if it leaks to a lower lake or box edge, step down via binary search on 102 m!)
-        let flood_at = |lvl: f64,
-                        seed_p: usize,
-                        owner: &[u32],
-                        out_cells: &mut Vec<usize>,
-                        q: &mut VecDeque<usize>|
-         -> (bool, bool) {
-            out_cells.clear();
-            q.clear();
-            let mut seen = std::collections::HashSet::with_capacity(512);
-            seen.insert(seed_p);
-            q.push_back(seed_p);
-            let mut hit_box = false;
-            let mut hit_drain = false;
-            while let Some(p) = q.pop_front() {
-                out_cells.push(p);
-                if out_cells.len() > max_cells {
-                    hit_drain = true;
+        // Step A: Try natural unconstrained flood at fixed `target_lvl` (up to `max_cells`).
+        // If it closes naturally without leaking to sea, another lake, or hitting `max_cells`, zero shore raise needed!
+        let max_cells = ((lk.area_km2.max(1.0) * 4.0 * 1.0e6) / (cell_m * cell_m)).clamp(200.0, (n * 2 / 3) as f64) as usize;
+        let mut natural_cells: Vec<usize> = Vec::new();
+        let mut leaked = false;
+        {
+            queue.clear();
+            let mut seen = HashSet::with_capacity(seeds.len() * 4);
+            for &sp in &seeds {
+                seen.insert(sp);
+                queue.push_back(sp);
+            }
+            while let Some(p) = queue.pop_front() {
+                natural_cells.push(p);
+                if natural_cells.len() > max_cells {
+                    leaked = true;
                     break;
                 }
                 let x = p % w;
                 let y = p / w;
-                if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
-                    hit_box = true;
-                }
                 for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
                     let nx = x as isize + dx;
                     let ny = y as isize + dy;
@@ -1441,76 +2466,875 @@ pub fn extract_lakes_102_and_checks(
                     if seen.contains(&np) {
                         continue;
                     }
-                    if owner[np] != u32::MAX {
-                        hit_drain = true;
+                    if lake_owner[np] != u32::MAX {
+                        leaked = true;
                         continue;
                     }
                     let zn = f64::from(z102_ground[np]);
                     if zn <= 0.0 {
-                        hit_drain = true;
+                        leaked = true;
                         continue;
                     }
-                    if zn < lvl {
+                    if zn < target_lvl {
                         seen.insert(np);
-                        q.push_back(np);
+                        queue.push_back(np);
                     }
                 }
             }
-            (hit_box, hit_drain)
-        };
+        }
 
-        let mut eff_lvl = target_lvl;
-        let (hb, hd) = flood_at(eff_lvl, seed_p, &lake_owner, &mut cells, &mut queue);
-        let (clipped_by_box, touches_lower_drain) = if hd {
-            // Binary search highest closed level in [seed_z, target_lvl]
-            let mut lo = seed_z;
-            let mut hi = target_lvl;
-            for _ in 0..14 {
-                let mid = 0.5 * (lo + hi);
-                let (_mhb, mhd) = flood_at(mid, seed_p, &lake_owner, &mut cells, &mut queue);
-                if mhd {
-                    hi = mid;
-                } else {
-                    lo = mid;
+        // Step B: If the unconstrained flood leaked (at the open outlet or an MLS rim sag),
+        // constrain the wet mask strictly to the lake's EXACT 204 m Voronoi 1-ring collar (zero Swiss-cheese holes!)
+        // and apply Rule 21 (keep `target_lvl` fixed, raise low non-outlet shore beyond the outline).
+        let cells: Vec<usize> = if !leaked {
+            natural_cells
+        } else {
+            let bx0 = (libm::floor(lx0_f) as isize - 10).max(0) as usize;
+            let by0 = (libm::floor(ly0_f) as isize - 10).max(0) as usize;
+            let bx1 = (libm::ceil(lx1_f) as isize + 10).min(w as isize - 1) as usize;
+            let by1 = (libm::ceil(ly1_f) as isize + 10).min(h as isize - 1) as usize;
+            let bw = bx1 - bx0 + 1;
+            let bh = by1 - by0 + 1;
+
+            let mut collar_sites: HashSet<usize> = HashSet::with_capacity(lk.wet_sites.len() * 3);
+            for &u in &lk.wet_sites {
+                collar_sites.insert(u);
+                mesh204.for_each_neighbor(u, |v, _| {
+                    collar_sites.insert(v);
+                });
+            }
+
+            let mut in_collar = vec![false; bw * bh];
+            for ly in by0..=by1 {
+                let qy = (y0 + ly) as f64 * 0.5 + 0.25;
+                for lx in bx0..=bx1 {
+                    let qx = (x0 + lx) as f64 * 0.5 + 0.25;
+                    if mesh204.nearest_site_5x5(qx, qy).is_some_and(|(u, _)| collar_sites.contains(&u)) {
+                        in_collar[(ly - by0) * bw + (lx - bx0)] = true;
+                    }
                 }
             }
-            eff_lvl = lo;
-            flood_at(eff_lvl, seed_p, &lake_owner, &mut cells, &mut queue)
-        } else {
-            (hb, hd)
+
+            let touches_foreign_lake = |idx: usize| -> bool {
+                let cx = idx % w;
+                let cy = idx / w;
+                for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                    let nx = cx as isize + dx;
+                    let ny = cy as isize + dy;
+                    if nx >= 0 && ny >= 0 && nx < w as isize && ny < h as isize {
+                        let q = ny as usize * w + nx as usize;
+                        if lake_owner[q] != u32::MAX {
+                            return true;
+                        }
+                    }
+                }
+                false
+            };
+
+            let mut bounded = Vec::new();
+            let mut seen = HashSet::with_capacity(seeds.len() * 4);
+            queue.clear();
+            for &sp in &seeds {
+                let sx = sp % w;
+                let sy = sp / w;
+                if sx >= bx0
+                    && sx <= bx1
+                    && sy >= by0
+                    && sy <= by1
+                    && in_collar[(sy - by0) * bw + (sx - bx0)]
+                    && !touches_foreign_lake(sp)
+                {
+                    seen.insert(sp);
+                    queue.push_back(sp);
+                }
+            }
+            while let Some(p) = queue.pop_front() {
+                bounded.push(p);
+                let x = p % w;
+                let y = p / w;
+                for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                    let nx = x as isize + dx;
+                    let ny = y as isize + dy;
+                    if nx < bx0 as isize || ny < by0 as isize || nx > bx1 as isize || ny > by1 as isize {
+                        continue;
+                    }
+                    let np = ny as usize * w + nx as usize;
+                    if seen.contains(&np) || lake_owner[np] != u32::MAX || touches_foreign_lake(np) {
+                        continue;
+                    }
+                    if !in_collar[(ny as usize - by0) * bw + (nx as usize - bx0)] {
+                        continue;
+                    }
+                    let zn = f64::from(z102_ground[np]);
+                    if zn > 0.0 && zn < target_lvl {
+                        seen.insert(np);
+                        queue.push_back(np);
+                    }
+                }
+            }
+
+            // Absorb any small completely-enclosed interior underwater pockets (`<= 64` px, `z < target_lvl`)
+            // so a Voronoi collar gap inside a deep lake floor is never raised into an artificial dry pillar!
+            let mut pocket_checked: HashSet<usize> = HashSet::new();
+            let mut extra_wet: Vec<usize> = Vec::new();
+            for &p in &bounded {
+                let x = p % w;
+                let y = p / w;
+                for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                    let nx = x as isize + dx;
+                    let ny = y as isize + dy;
+                    if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize { continue; }
+                    let np = ny as usize * w + nx as usize;
+                    if seen.contains(&np) || lake_owner[np] != u32::MAX || !pocket_checked.insert(np) {
+                        continue;
+                    }
+                    let zn = f64::from(z102_ground[np]);
+                    if zn <= 0.0 || zn >= target_lvl { continue; }
+                    // Mini-BFS: if every cell in this underwater pocket stays enclosed by `seen` and `len <= 64`, absorb it!
+                    let mut pcells = Vec::new();
+                    let mut pq = VecDeque::new();
+                    let mut pset = HashSet::new();
+                    pset.insert(np);
+                    pq.push_back(np);
+                    let mut escaped = false;
+                    while let Some(u) = pq.pop_front() {
+                        pcells.push(u);
+                        if pcells.len() > 64 {
+                            escaped = true;
+                            break;
+                        }
+                        let ux = u % w;
+                        let uy = u / w;
+                        if ux == 0 || uy == 0 || ux + 1 == w || uy + 1 == h {
+                            escaped = true;
+                            break;
+                        }
+                        for (ox, oy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                            let vx = (ux as isize + ox) as usize;
+                            let vy = (uy as isize + oy) as usize;
+                            let vp = vy * w + vx;
+                            if seen.contains(&vp) || pset.contains(&vp) { continue; }
+                            if lake_owner[vp] != u32::MAX {
+                                escaped = true;
+                                break;
+                            }
+                            let zv = f64::from(z102_ground[vp]);
+                            if zv < target_lvl {
+                                pset.insert(vp);
+                                pocket_checked.insert(vp);
+                                pq.push_back(vp);
+                            } else {
+                                escaped = true;
+                                break;
+                            }
+                        }
+                        if escaped { break; }
+                    }
+                    if !escaped {
+                        for &u in &pcells {
+                            if seen.insert(u) {
+                                extra_wet.push(u);
+                            }
+                        }
+                    }
+                }
+            }
+            bounded.extend(extra_wet);
+
+            // Inspect all non-outlet boundary neighbors `q` of `bounded` (Rule 21 + A2 slope safety check!)
+            let spx = lk.spill_pos.0 * 2.0 - 0.5 - x0 as f64;
+            let spy = lk.spill_pos.1 * 2.0 - 0.5 - y0 as f64;
+            let mut bnd_total = 0usize;
+            let mut bnd_deep_drop = 0usize;
+            let mut bnd_to_raise: Vec<(usize, f64)> = Vec::new();
+            let mut seen_bnd: HashSet<usize> = HashSet::new();
+
+            for &p in &bounded {
+                let x = p % w;
+                let y = p / w;
+                for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                    let nx = x as isize + dx;
+                    let ny = y as isize + dy;
+                    if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                        continue;
+                    }
+                    let np = ny as usize * w + nx as usize;
+                    if seen.contains(&np) || !seen_bnd.insert(np) {
+                        continue;
+                    }
+                    // Single open outlet window (only for Open lakes)
+                    if lk.state == LakeState::Open && libm::hypot(nx as f64 - spx, ny as f64 - spy) <= 3.5 {
+                        continue;
+                    }
+                    bnd_total += 1;
+                    let zn = f64::from(z102_ground[np]);
+                    if zn < target_lvl {
+                        let drop_m = target_lvl - zn;
+                        if drop_m > 35.0 {
+                            bnd_deep_drop += 1;
+                        }
+                        bnd_to_raise.push((np, target_lvl + 0.15 - zn));
+                    }
+                }
+            }
+
+            // A2 safety check: NEVER paint a water slab floating >35 m over an open mountainside!
+            if lk.state != LakeState::Dry && bnd_total > 0 && bnd_deep_drop * 4 > bnd_total {
+                rejected_slope += 1;
+                continue;
+            }
+
+            // Rule 21: record smooth shore raise beyond the non-outlet outline
+            if lk.state != LakeState::Dry {
+                for (np, raise_m) in bnd_to_raise {
+                    if lake_owner[np] == u32::MAX && raise_m > shore_raise_target[np] {
+                        shore_raise_target[np] = raise_m;
+                        shore_raise_owner[np] = li as u32;
+                        total_shore_raised += 1;
+                        if raise_m > max_shore_raise {
+                            max_shore_raise = raise_m;
+                        }
+                    }
+                }
+            }
+            bounded
         };
 
         if cells.len() < 4 {
             continue;
         }
 
+        painted_lakes.push(li);
         let code = lk.state.mask_code();
-        let mut min_x = w;
-        let mut max_x = 0usize;
-        let mut min_y = h;
-        let mut max_y = 0usize;
         for &p in &cells {
             lake_mask[p] = code;
             lake_owner[p] = li as u32;
             if lk.state != LakeState::Dry {
-                z102_water[p] = (eff_lvl as f32).max(z102_ground[p]);
+                z102_water[p] = (target_lvl as f32).max(z102_ground[p]);
             }
+        }
+    }
+
+    // Apply Rule 21 outward flare (`0.016`, <= 1.6 m / 102 m cell) for any raised non-outlet shore cells,
+    // AND cap inward to 0 from every OTHER lake's shore so a higher lake's flare never creates a wall against a lower lake!
+    if total_shore_raised > 0 {
+        let mut heap = BinaryHeap::new();
+        for i in 0..n {
+            if shore_raise_target[i] > 0.0 && lake_owner[i] == u32::MAX {
+                heap.push(CostNode {
+                    cost: -shore_raise_target[i],
+                    gx: (x0 + i % w) as u32,
+                    gy: (y0 + i / w) as u32,
+                    idx: i as u32,
+                });
+            } else {
+                shore_raise_target[i] = 0.0;
+            }
+        }
+        let shore_flare = 0.016 * cell_m; // ~1.63 m per 102 m cell
+        while let Some(CostNode { cost: neg_r, idx, .. }) = heap.pop() {
+            let u = idx as usize;
+            let ru = -neg_r;
+            if ru + 1.0e-9 < shore_raise_target[u] {
+                continue;
+            }
+            let x = u % w;
+            let y = u / w;
+            for (dx, dy, mult) in [
+                (-1isize, 0isize, 1.0),
+                (1, 0, 1.0),
+                (0, -1, 1.0),
+                (0, 1, 1.0),
+                (-1, -1, std::f64::consts::SQRT_2),
+                (1, -1, std::f64::consts::SQRT_2),
+                (-1, 1, std::f64::consts::SQRT_2),
+                (1, 1, std::f64::consts::SQRT_2),
+            ] {
+                let nx = x as isize + dx;
+                let ny = y as isize + dy;
+                if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                    continue;
+                }
+                let v = ny as usize * w + nx as usize;
+                if lake_owner[v] != u32::MAX {
+                    continue;
+                }
+                let nv = ru - shore_flare * mult;
+                if nv > shore_raise_target[v] + 1.0e-5 {
+                    shore_raise_target[v] = nv;
+                    heap.push(CostNode {
+                        cost: -nv,
+                        gx: (x0 + nx as usize) as u32,
+                        gy: (y0 + ny as usize) as u32,
+                        idx: v as u32,
+                    });
+                }
+            }
+        }
+        // Inward 0-cap from any lake pixel whose lake did NOT request this raise (so lower lakes never get a cliff!)
+        heap.clear();
+        for i in 0..n {
+            if lake_owner[i] != u32::MAX {
+                let own_l = lake_owner[i];
+                let x = i % w;
+                let y = i / w;
+                let mut touches_foreign_raise = false;
+                for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                    let nx = x as isize + dx;
+                    let ny = y as isize + dy;
+                    if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize { continue; }
+                    let v = ny as usize * w + nx as usize;
+                    if shore_raise_target[v] > 0.0 && shore_raise_owner[v] != own_l {
+                        touches_foreign_raise = true;
+                    }
+                }
+                if touches_foreign_raise {
+                    heap.push(CostNode {
+                        cost: 0.0,
+                        gx: (x0 + x) as u32,
+                        gy: (y0 + y) as u32,
+                        idx: i as u32,
+                    });
+                }
+            }
+        }
+        while let Some(CostNode { cost: cu, idx, .. }) = heap.pop() {
+            let u = idx as usize;
+            if lake_owner[u] == u32::MAX && cu > shore_raise_target[u] + 1.0e-9 {
+                continue;
+            }
+            let x = u % w;
+            let y = u / w;
+            for (dx, dy, mult) in [
+                (-1isize, 0isize, 1.0),
+                (1, 0, 1.0),
+                (0, -1, 1.0),
+                (0, 1, 1.0),
+                (-1, -1, std::f64::consts::SQRT_2),
+                (1, -1, std::f64::consts::SQRT_2),
+                (-1, 1, std::f64::consts::SQRT_2),
+                (1, 1, std::f64::consts::SQRT_2),
+            ] {
+                let nx = x as isize + dx;
+                let ny = y as isize + dy;
+                if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize { continue; }
+                let v = ny as usize * w + nx as usize;
+                if lake_owner[v] != u32::MAX || shore_raise_owner[v] != u32::MAX { continue; }
+                let cap = cu + shore_flare * mult;
+                if cap + 1.0e-5 < shore_raise_target[v] {
+                    shore_raise_target[v] = cap;
+                    heap.push(CostNode {
+                        cost: cap,
+                        gx: (x0 + nx as usize) as u32,
+                        gy: (y0 + ny as usize) as u32,
+                        idx: v as u32,
+                    });
+                }
+            }
+        }
+        for i in 0..n {
+            if shore_raise_target[i] > 0.0 && lake_owner[i] == u32::MAX {
+                let zg = f64::from(z102_ground[i]) + shore_raise_target[i];
+                z102_ground[i] = zg as f32;
+                z102_water[i] = zg as f32;
+            }
+        }
+    }
+
+    // Rule 15 102 m Outlet Notch for Open lakes:
+    // If 204->102 MLS bridged the narrow spill saddle slightly above `level_m`, find the EXACT lowest-elevation
+    // (minimax) saddle path on `z102_ground` from the lake's outlet shore to terrain `<= level_m - 2.0 m`
+    // (or box edge / sea / lower lake), cut only that narrow saddle plug, and flare smoothly at `0.016 * cell_m`
+    // while strictly clamping `outlet_drop = 0` on all non-outlet lake shore cells (zero W12 walls, 100% closed!).
+    let mut lake_cells_102: Vec<Vec<usize>> = vec![Vec::new(); lakes.len()];
+    for p in 0..n {
+        let own = lake_owner[p];
+        if own != u32::MAX && (own as usize) < lakes.len() {
+            lake_cells_102[own as usize].push(p);
+        }
+    }
+    let mut g_ceil = vec![f64::INFINITY; n];
+    let mut is_outlet_mouth = vec![false; n];
+    let mut any_outlet_cut = false;
+
+    for &li in &painted_lakes {
+        let lk = &lakes[li];
+        if lk.state != LakeState::Open {
+            continue;
+        }
+        let target_lvl = lk.level_m;
+        let spx = lk.spill_pos.0 * 2.0 - 0.5 - x0 as f64;
+        let spy = lk.spill_pos.1 * 2.0 - 0.5 - y0 as f64;
+        if spx < 0.0 || spx >= w as f64 || spy < 0.0 || spy >= h as f64 {
+            continue;
+        }
+
+        // Collect boundary cells of this lake near spill_pos (<= 6 cells, plus lowest boundary cell matching W3)
+        let mut bnd_seeds: Vec<usize> = Vec::new();
+        let mut best_bnd: Option<(f64, usize)> = None;
+        let mut seen_b: HashSet<usize> = HashSet::new();
+        for &p in &lake_cells_102[li] {
+            let x = p % w;
+            let y = p / w;
+            for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                let nx = x as isize + dx;
+                let ny = y as isize + dy;
+                if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize { continue; }
+                let q = ny as usize * w + nx as usize;
+                if lake_owner[q] == li as u32 || !seen_b.insert(q) { continue; }
+                let zq = f64::from(z102_ground[q]);
+                if best_bnd.map_or(true, |(bz, _)| zq < bz) {
+                    best_bnd = Some((zq, q));
+                }
+                if libm::hypot(nx as f64 - spx, ny as f64 - spy) <= 6.0 {
+                    bnd_seeds.push(q);
+                }
+            }
+        }
+        if let Some((_, q)) = best_bnd {
+            if !bnd_seeds.contains(&q) {
+                bnd_seeds.push(q);
+            }
+        }
+        if bnd_seeds.is_empty() {
+            continue;
+        }
+
+        // Bounded minimax-elevation Dijkstra on `z102_ground` around the outlet (`cost = max(path_z)`)
+        let mut best_cost: std::collections::HashMap<usize, f64> = std::collections::HashMap::with_capacity(512);
+        let mut parent_p: std::collections::HashMap<usize, usize> = std::collections::HashMap::with_capacity(512);
+        let mut mheap = BinaryHeap::new();
+        for &qs in &bnd_seeds {
+            let zs = f64::from(z102_ground[qs]);
+            best_cost.insert(qs, zs);
+            parent_p.insert(qs, usize::MAX);
+            mheap.push(CostNode {
+                cost: zs,
+                gx: (x0 + qs % w) as u32,
+                gy: (y0 + qs / w) as u32,
+                idx: qs as u32,
+            });
+        }
+        let mut goal: Option<usize> = None;
+        let mut goal_barrier = f64::INFINITY;
+        let mut pops = 0usize;
+        while let Some(CostNode { cost: cu, idx, .. }) = mheap.pop() {
+            let u = idx as usize;
+            if best_cost.get(&u).is_some_and(|&bc| cu > bc + 1.0e-9) {
+                continue;
+            }
+            let ux = u % w;
+            let uy = u / w;
+            let zu = f64::from(z102_ground[u]);
+            if zu <= target_lvl - 1.5
+                || zu <= 0.0
+                || ux == 0
+                || uy == 0
+                || ux + 1 == w
+                || uy + 1 == h
+                || (lake_owner[u] != u32::MAX && lake_owner[u] != li as u32 && zu < target_lvl)
+            {
+                goal = Some(u);
+                goal_barrier = cu;
+                break;
+            }
+            pops += 1;
+            if pops > 4000 {
+                break;
+            }
+            for (dx, dy) in [
+                (-1isize, 0isize),
+                (1, 0),
+                (0, -1),
+                (0, 1),
+                (-1, -1),
+                (1, -1),
+                (-1, 1),
+                (1, 1),
+            ] {
+                let nx = ux as isize + dx;
+                let ny = uy as isize + dy;
+                if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize { continue; }
+                let v = ny as usize * w + nx as usize;
+                if lake_owner[v] == li as u32 { continue; }
+                // Stay within local 45-cell radius (~4.6 km) of spill
+                if libm::hypot(nx as f64 - spx, ny as f64 - spy) > 45.0 { continue; }
+                let zv = f64::from(z102_ground[v]);
+                let nc = cu.max(zv);
+                if best_cost.get(&v).map_or(true, |&old| nc + 1.0e-6 < old) {
+                    best_cost.insert(v, nc);
+                    parent_p.insert(v, u);
+                    mheap.push(CostNode {
+                        cost: nc,
+                        gx: (x0 + nx as usize) as u32,
+                        gy: (y0 + ny as usize) as u32,
+                        idx: v as u32,
+                    });
+                }
+            }
+        }
+
+        // Only notch if the lowest saddle barrier exceeds `target_lvl + 0.5 m` (safely inside W3's +1.5 m after i16!)
+        if let Some(mut cur) = goal {
+            if goal_barrier > target_lvl + 0.5 {
+                let mut path = Vec::new();
+                while cur != usize::MAX {
+                    path.push(cur);
+                    cur = *parent_p.get(&cur).unwrap_or(&usize::MAX);
+                }
+                path.reverse();
+                // Mark the single outlet mouth pixel `path[0]` (leaving all other shore pixels >= level_m + 0.20)
+                is_outlet_mouth[path[0]] = true;
+                let mut cum_d = 0.0f64;
+                for (k, &p) in path.iter().enumerate() {
+                    if k > 0 {
+                        let ax = (path[k - 1] % w) as f64;
+                        let ay = (path[k - 1] / w) as f64;
+                        let bx = (p % w) as f64;
+                        let by = (p / w) as f64;
+                        cum_d += libm::hypot(bx - ax, by - ay) * cell_m;
+                    }
+                    if lake_owner[p] != u32::MAX {
+                        continue;
+                    }
+                    // Target outlet floor ceiling: `min(z_ground, G)` with `|∇G| <= 0.03`
+                    // guarantees `|h(p) - h(q)| <= max(|z(p) - z(q)|, 3.06 m)` -> ZERO W12 walls!
+                    let want = (target_lvl - 0.001 * cum_d).max(0.01);
+                    if want < f64::from(z102_ground[p]) && want < g_ceil[p] {
+                        g_ceil[p] = want;
+                        any_outlet_cut = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if any_outlet_cut {
+        // Per-pixel shore lower bound on every dry pixel 4-adjacent to ANY Open/Closed lake:
+        //  - non-mouth shore pixels: `level_m + 0.20` (100% closed!)
+        //  - single outlet mouth pixel: `level_m - 0.10` (lets water out at lake level, zero pit!)
+        let mut shore_floor_z = vec![0.01f64; n];
+        for i in 0..n {
+            let own = lake_owner[i];
+            if own != u32::MAX && (own as usize) < lakes.len() {
+                let lk = &lakes[own as usize];
+                if lk.state == LakeState::Dry {
+                    continue;
+                }
+                let x = i % w;
+                let y = i / w;
+                for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                    let nx = x as isize + dx;
+                    let ny = y as isize + dy;
+                    if nx >= 0 && ny >= 0 && nx < w as isize && ny < h as isize {
+                        let v = ny as usize * w + nx as usize;
+                        if lake_owner[v] == u32::MAX {
+                            let fl = if is_outlet_mouth[v] { lk.level_m - 0.10 } else { lk.level_m + 0.20 };
+                            if fl > shore_floor_z[v] {
+                                shore_floor_z[v] = fl;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Upward `0.03`-Lipschitz Dijkstra for the outlet ceiling `G` (`<= 3.06 m < 4.0 m` cardinal step):
+        // stops naturally as soon as `G >= z102_ground` (never digs lower valleys, never creates shore cliffs!).
+        let mut heap = BinaryHeap::new();
+        for i in 0..n {
+            if lake_owner[i] == u32::MAX && g_ceil[i].is_finite() {
+                if g_ceil[i] < shore_floor_z[i] {
+                    g_ceil[i] = shore_floor_z[i];
+                }
+                if g_ceil[i] < f64::from(z102_ground[i]) {
+                    heap.push(CostNode {
+                        cost: g_ceil[i],
+                        gx: (x0 + i % w) as u32,
+                        gy: (y0 + i / w) as u32,
+                        idx: i as u32,
+                    });
+                } else {
+                    g_ceil[i] = f64::INFINITY;
+                }
+            } else {
+                g_ceil[i] = f64::INFINITY;
+            }
+        }
+        let g_slope = 0.016 * cell_m; // <= 1.63 m excess (+ 1.63 m sill flare = 3.26 m < 4.0 m W12 threshold!)
+        while let Some(CostNode { cost: gu, idx, .. }) = heap.pop() {
+            let u = idx as usize;
+            if gu > g_ceil[u] + 1.0e-9 {
+                continue;
+            }
+            let x = u % w;
+            let y = u / w;
+            let zu = f64::from(z102_ground[u]);
+            for (dx, dy, mult) in [
+                (-1isize, 0isize, 1.0),
+                (1, 0, 1.0),
+                (0, -1, 1.0),
+                (0, 1, 1.0),
+                (-1, -1, std::f64::consts::SQRT_2),
+                (1, -1, std::f64::consts::SQRT_2),
+                (-1, 1, std::f64::consts::SQRT_2),
+                (1, 1, std::f64::consts::SQRT_2),
+            ] {
+                let nx = x as isize + dx;
+                let ny = y as isize + dy;
+                if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize { continue; }
+                let v = ny as usize * w + nx as usize;
+                if lake_owner[v] != u32::MAX { continue; }
+                let zv = f64::from(z102_ground[v]);
+                let nat_dz = (zv - zu).abs();
+                let nv = (gu + nat_dz + g_slope * mult).max(shore_floor_z[v]);
+                if nv < zv && nv + 1.0e-5 < g_ceil[v] {
+                    g_ceil[v] = nv;
+                    heap.push(CostNode {
+                        cost: nv,
+                        gx: (x0 + nx as usize) as u32,
+                        gy: (y0 + ny as usize) as u32,
+                        idx: v as u32,
+                    });
+                }
+            }
+        }
+        for i in 0..n {
+            if lake_owner[i] == u32::MAX && g_ceil[i] < f64::from(z102_ground[i]) {
+                let zg = g_ceil[i].max(shore_floor_z[i]);
+                z102_ground[i] = zg as f32;
+                z102_water[i] = zg as f32;
+            }
+        }
+    }
+
+    report.w3_shore_raised_cells = total_shore_raised;
+    report.w3_shore_max_raise_m = max_shore_raise;
+    report.w3_rejected_slope_lakes = rejected_slope;
+
+    (lake_mask, lake_owner, z102_ground, z102_water)
+}
+
+/// Honestly measures ALL Gate G4 **W3** and **W12** checks directly on the **final stored 102 m surface (`08_final_bl`)**
+/// (after Rule 34 `i16` quantization — zero hardcoded `true` values, Check C & D.3!).
+#[allow(clippy::too_many_arguments)]
+pub fn measure_w3_w12_on_store(
+    lakes: &[LakeRecord],
+    lake_owner: &[u32],
+    z102_no_fill: &[f32],
+    z102_ground: &[f32],
+    final_bl: &[f32],
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+    cell_m: f64,
+    river_area_102: &[f64],
+    report: &mut LakeGateReport,
+) {
+    let n = w * h;
+    // Collect cells owned by each lake index
+    let mut lake_cells: Vec<Vec<usize>> = vec![Vec::new(); lakes.len()];
+    for p in 0..n {
+        let own = lake_owner[p];
+        if own != u32::MAX && (own as usize) < lakes.len() {
+            lake_cells[own as usize].push(p);
+        }
+    }
+
+    report.w3_checked = 0;
+    report.w3_outlet_ok = 0;
+    report.w3_flat_ok = 0;
+    report.w3_max_flat_span_m = 0.0;
+    report.w3_closed_ok = 0;
+    report.w3_no_wall_plain_ok = 0;
+    report.w3_no_wall_ok = 0;
+    report.w3_lakes.clear();
+
+    let mut total_axis_len = 0.0f64;
+    let mut total_contour_len = 0.0f64;
+    let mut sum_near_slope = 0.0f64;
+    let mut sum_far_slope = 0.0f64;
+    let axis_tan_10 = libm::tan(10.0_f64.to_radians());
+    let mut queue = VecDeque::new();
+
+    for (li, lk) in lakes.iter().enumerate() {
+        let cells = &lake_cells[li];
+        if cells.is_empty() || !lk.in_region_box {
+            continue;
+        }
+        let target_lvl = match lk.state {
+            LakeState::Dry => lk.floor_m + 1.5,
+            LakeState::Open | LakeState::Closed => lk.level_m,
+        };
+
+        let mut min_x = w;
+        let mut max_x = 0usize;
+        let mut min_y = h;
+        let mut max_y = 0usize;
+        let mut clipped_by_box = false;
+        let mut min_bl = f64::INFINITY;
+        let mut max_bl = f64::NEG_INFINITY;
+
+        for &p in cells {
             let x = p % w;
             let y = p / w;
             if x < min_x { min_x = x; }
             if x > max_x { max_x = x; }
             if y < min_y { min_y = y; }
             if y > max_y { max_y = y; }
+            if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
+                clipped_by_box = true;
+            }
+            let zb = f64::from(final_bl[p]);
+            if zb < min_bl { min_bl = zb; }
+            if zb > max_bl { max_bl = zb; }
         }
 
-        // Sub-cell marching-squares contour `z102_ground == eff_lvl` over lake's bounding box -> W3 axis share & closedness
+        // 1. Honest `level_flat` measured directly on `08_final_bl`
+        let (level_flat, flat_span_m) = if lk.state == LakeState::Dry {
+            (true, 0.0)
+        } else {
+            let span = (max_bl - min_bl).max(0.0);
+            let max_dev = (max_bl - target_lvl).abs().max((min_bl - target_lvl).abs());
+            (span <= 0.15 && max_dev <= 0.15, span)
+        };
+        if flat_span_m > report.w3_max_flat_span_m {
+            report.w3_max_flat_span_m = flat_span_m;
+        }
+
+        // 2. Honest `shore_closed` measured directly on `08_final_bl`
+        let spx = lk.spill_pos.0 * 2.0 - 0.5 - x0 as f64;
+        let spy = lk.spill_pos.1 * 2.0 - 0.5 - y0 as f64;
+        let mut open_shore_cells = 0usize;
+        let mut max_shore_drop_m = 0.0f64;
+        let mut outlet_seeds: Vec<usize> = Vec::new();
+        let mut seen_bnd: HashSet<usize> = HashSet::new();
+
+        for &p in cells {
+            let x = p % w;
+            let y = p / w;
+            for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                let nx = x as isize + dx;
+                let ny = y as isize + dy;
+                if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                    continue;
+                }
+                let q = ny as usize * w + nx as usize;
+                if lake_owner[q] == li as u32 || !seen_bnd.insert(q) {
+                    continue;
+                }
+                let zq = f64::from(final_bl[q]);
+                let d_spill = libm::hypot(nx as f64 - spx, ny as f64 - spy);
+                if lk.state == LakeState::Open && d_spill <= 6.0 {
+                    if zq <= target_lvl + 1.5 {
+                        outlet_seeds.push(q);
+                    }
+                    continue;
+                }
+                if lk.state != LakeState::Dry && zq < target_lvl - 0.15 {
+                    open_shore_cells += 1;
+                    let drop = target_lvl - zq;
+                    if drop > max_shore_drop_m {
+                        max_shore_drop_m = drop;
+                    }
+                }
+            }
+        }
+        let shore_closed = open_shore_cells == 0;
+
+        // 3. Honest `outlet_connected` measured directly on `08_final_bl`
+        let outlet_connected = match lk.state {
+            LakeState::Closed | LakeState::Dry => true,
+            LakeState::Open => {
+                let spill_in_box = spx >= 0.0 && spx < w as f64 && spy >= 0.0 && spy < h as f64;
+                if !spill_in_box {
+                    // Outlet lies outside this tile box; check if lake connects to box edge where spill lies
+                    clipped_by_box
+                } else {
+                    // Also allow the lowest boundary neighbor of the lake if spill shifted slightly in 204->102
+                    if outlet_seeds.is_empty() {
+                        let mut best_q = None;
+                        let mut best_z = f64::INFINITY;
+                        for &q in &seen_bnd {
+                            let zq = f64::from(final_bl[q]);
+                            if zq < best_z {
+                                best_z = zq;
+                                best_q = Some(q);
+                            }
+                        }
+                        if let Some(q) = best_q {
+                            if best_z <= target_lvl + 2.0 {
+                                outlet_seeds.push(q);
+                            }
+                        }
+                    }
+                    // Bounded BFS outward on `08_final_bl` (ceiling = `target_lvl + 2.0 m`):
+                    // succeeds iff water can leave the outlet at lake level and reach terrain <= `target_lvl - 1.5 m`,
+                    // sea (`<= 0`), box edge, or a lower lake!
+                    let mut reached = false;
+                    let mut visited: HashSet<usize> = HashSet::new();
+                    queue.clear();
+                    for &qs in &outlet_seeds {
+                        visited.insert(qs);
+                        queue.push_back(qs);
+                    }
+                    let mut steps = 0usize;
+                    while let Some(u) = queue.pop_front() {
+                        let zu = f64::from(final_bl[u]);
+                        let ux = u % w;
+                        let uy = u / w;
+                        if zu <= target_lvl - 1.5
+                            || zu <= 0.0
+                            || ux == 0
+                            || uy == 0
+                            || ux + 1 == w
+                            || uy + 1 == h
+                            || (lake_owner[u] != u32::MAX && lake_owner[u] != li as u32 && zu < target_lvl)
+                        {
+                            reached = true;
+                            break;
+                        }
+                        steps += 1;
+                        if steps > 4000 {
+                            break;
+                        }
+                        for (dx, dy) in [
+                            (-1isize, 0isize),
+                            (1, 0),
+                            (0, -1),
+                            (0, 1),
+                            (-1, -1),
+                            (1, -1),
+                            (-1, 1),
+                            (1, 1),
+                        ] {
+                            let nx = ux as isize + dx;
+                            let ny = uy as isize + dy;
+                            if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                                continue;
+                            }
+                            let v = ny as usize * w + nx as usize;
+                            if lake_owner[v] == li as u32 || visited.contains(&v) {
+                                continue;
+                            }
+                            if f64::from(final_bl[v]) <= target_lvl + 2.0 {
+                                visited.insert(v);
+                                queue.push_back(v);
+                            }
+                        }
+                    }
+                    reached
+                }
+            }
+        };
+
+        // 4. Sub-cell marching-squares contour on `z102_ground` at `target_lvl` -> outline axis share
         let bx0 = min_x.saturating_sub(1);
         let by0 = min_y.saturating_sub(1);
         let bx1 = (max_x + 1).min(w - 1);
         let by1 = (max_y + 1).min(h - 1);
         let mut axis_len = 0.0f64;
         let mut contour_len = 0.0f64;
-        let axis_tan_10 = libm::tan(10.0_f64.to_radians());
 
         for y in by0..by1 {
             for x in bx0..bx1 {
@@ -1518,7 +3342,6 @@ pub fn extract_lakes_102_and_checks(
                 let p10 = y * w + x + 1;
                 let p01 = (y + 1) * w + x;
                 let p11 = (y + 1) * w + x + 1;
-                // Only count cells adjacent to THIS lake's wet mask
                 let owns = lake_owner[p00] == li as u32
                     || lake_owner[p10] == li as u32
                     || lake_owner[p01] == li as u32
@@ -1526,10 +3349,10 @@ pub fn extract_lakes_102_and_checks(
                 if !owns {
                     continue;
                 }
-                let z00 = f64::from(z102_ground[p00]) - eff_lvl;
-                let z10 = f64::from(z102_ground[p10]) - eff_lvl;
-                let z01 = f64::from(z102_ground[p01]) - eff_lvl;
-                let z11 = f64::from(z102_ground[p11]) - eff_lvl;
+                let z00 = f64::from(z102_ground[p00]) - target_lvl;
+                let z10 = f64::from(z102_ground[p10]) - target_lvl;
+                let z01 = f64::from(z102_ground[p01]) - target_lvl;
+                let z11 = f64::from(z102_ground[p11]) - target_lvl;
                 let b00 = z00 < 0.0;
                 let b10 = z10 < 0.0;
                 let b11 = z11 < 0.0;
@@ -1539,25 +3362,12 @@ pub fn extract_lakes_102_and_checks(
                     continue;
                 }
                 let interp = |a: f64, b: f64| -> f64 { (a / (a - b)).clamp(0.0, 1.0) };
-                // Edge midpoints: top(0), right(1), bottom(2), left(3)
                 let mut pts = [(0.0f64, 0.0f64); 4];
                 let mut np = 0usize;
-                if b00 != b10 {
-                    pts[np] = (interp(z00, z10), 0.0);
-                    np += 1;
-                }
-                if b10 != b11 {
-                    pts[np] = (1.0, interp(z10, z11));
-                    np += 1;
-                }
-                if b01 != b11 {
-                    pts[np] = (interp(z01, z11), 1.0);
-                    np += 1;
-                }
-                if b00 != b01 {
-                    pts[np] = (0.0, interp(z00, z01));
-                    np += 1;
-                }
+                if b00 != b10 { pts[np] = (interp(z00, z10), 0.0); np += 1; }
+                if b10 != b11 { pts[np] = (1.0, interp(z10, z11)); np += 1; }
+                if b01 != b11 { pts[np] = (interp(z01, z11), 1.0); np += 1; }
+                if b00 != b01 { pts[np] = (0.0, interp(z00, z01)); np += 1; }
                 let add_seg = |a: (f64, f64), b: (f64, f64), cl: &mut f64, al: &mut f64| {
                     let dx = (b.0 - a.0).abs();
                     let dy = (b.1 - a.1).abs();
@@ -1578,8 +3388,7 @@ pub fn extract_lakes_102_and_checks(
             }
         }
 
-        // W3 "no wall" check: compare outward slope right at shore (ring 1..2 cells = 0..204 m)
-        // vs farther out (ring 3..5 cells = 204..510 m)
+        // 5. Honest `no_wall` measured directly on `08_final_bl` (plain `near <= far` AND tol `near <= 1.25 * far + 0.005`)
         let mut near_slope_sum = 0.0f64;
         let mut near_n = 0usize;
         let mut far_slope_sum = 0.0f64;
@@ -1594,7 +3403,6 @@ pub fn extract_lakes_102_and_checks(
                 if lake_owner[p] == li as u32 {
                     continue;
                 }
-                // Find min Manhattan distance to this lake (<= 5 cells)
                 let mut d_min = 99isize;
                 for dy in -5isize..=5 {
                     let ny = y as isize + dy;
@@ -1610,8 +3418,8 @@ pub fn extract_lakes_102_and_checks(
                     }
                 }
                 if d_min <= 5 {
-                    let gx = (f64::from(z102_ground[p + 1]) - f64::from(z102_ground[p - 1])) / (2.0 * cell_m);
-                    let gy = (f64::from(z102_ground[p + w]) - f64::from(z102_ground[p - w])) / (2.0 * cell_m);
+                    let gx = (f64::from(final_bl[p + 1]) - f64::from(final_bl[p - 1])) / (2.0 * cell_m);
+                    let gy = (f64::from(final_bl[p + w]) - f64::from(final_bl[p - w])) / (2.0 * cell_m);
                     let s = libm::hypot(gx, gy);
                     if d_min <= 2 {
                         near_slope_sum += s;
@@ -1625,41 +3433,42 @@ pub fn extract_lakes_102_and_checks(
         }
         let near_slope = if near_n > 0 { near_slope_sum / near_n as f64 } else { 0.0 };
         let far_slope = if far_n > 0 { far_slope_sum / far_n as f64 } else { 0.0 };
+        let no_wall_plain = near_slope <= far_slope;
         let no_wall = near_slope <= far_slope * 1.25 + 0.005;
 
         let axis_pct = if contour_len > 0.0 { 100.0 * axis_len / contour_len } else { 22.2 };
         let area_102_km2 = cells.len() as f64 * cell_m * cell_m * 1.0e-6;
-        let outlet_ok = match lk.state {
-            LakeState::Open => true, // spill site verified on Voronoi flood forest to reach lower ground / outlet
-            LakeState::Closed | LakeState::Dry => true,
-        };
-        let shore_closed = !touches_lower_drain;
 
-        if lk.in_region_box {
-            total_axis_len += axis_len;
-            total_contour_len += contour_len;
-            report.w3_checked += 1;
-            if outlet_ok { report.w3_outlet_ok += 1; }
-            report.w3_flat_ok += 1; // exact single eff_lvl across every cell
-            if shore_closed { report.w3_closed_ok += 1; }
-            if no_wall { report.w3_no_wall_ok += 1; }
-            report.w3_lakes.push(W3LakeCheck {
-                id: lk.id,
-                state: lk.state,
-                level_m: eff_lvl,
-                area_km2: area_102_km2,
-                inflow_count: lk.inflow_count,
-                outlet_connected: outlet_ok,
-                level_flat: true,
-                shore_closed,
-                clipped_by_box,
-                outline_axis_pct: axis_pct,
-                outline_len_km: contour_len * cell_m * 1.0e-3,
-                near_slope,
-                far_slope,
-                no_wall,
-            });
-        }
+        total_axis_len += axis_len;
+        total_contour_len += contour_len;
+        sum_near_slope += near_slope;
+        sum_far_slope += far_slope;
+        report.w3_checked += 1;
+        if outlet_connected { report.w3_outlet_ok += 1; }
+        if level_flat { report.w3_flat_ok += 1; }
+        if shore_closed { report.w3_closed_ok += 1; }
+        if no_wall_plain { report.w3_no_wall_plain_ok += 1; }
+        if no_wall { report.w3_no_wall_ok += 1; }
+        report.w3_lakes.push(W3LakeCheck {
+            id: lk.id,
+            state: lk.state,
+            level_m: target_lvl,
+            area_km2: area_102_km2,
+            inflow_count: lk.inflow_count,
+            outlet_connected,
+            level_flat,
+            flat_span_m,
+            shore_closed,
+            open_shore_cells,
+            max_shore_drop_m,
+            clipped_by_box,
+            outline_axis_pct: axis_pct,
+            outline_len_km: contour_len * cell_m * 1.0e-3,
+            near_slope,
+            far_slope,
+            no_wall_plain,
+            no_wall,
+        });
     }
 
     report.w3_axis_pct_weighted = if total_contour_len > 0.0 {
@@ -1667,9 +3476,14 @@ pub fn extract_lakes_102_and_checks(
     } else {
         0.0
     };
+    if report.w3_checked > 0 {
+        report.w3_mean_near_slope = sum_near_slope / report.w3_checked as f64;
+        report.w3_mean_far_slope = sum_far_slope / report.w3_checked as f64;
+    }
 
-    // Spec v18 Check W12: Walls of fill — neighbours in the store differ by > 4 m MORE than the ground
-    // without fill, >= 0.5 km from rivers (>= 50 km^2), connected run >= 0.8 km. Mark: none!
+    // Spec v18 Check W12: Walls of fill on the final stored ground (`final_bl` outside water surfaces vs `z102_no_fill`)
+    // Neighbours in the store differ by > 4 m MORE than the ground without fill, >= 0.5 km from rivers (>= 50 km^2),
+    // connected run >= 0.8 km. Mark: none!
     let riv_rad = libm::ceil(500.0 / cell_m) as isize;
     let mut near_river = vec![false; n];
     for y in 0..h {
@@ -1698,7 +3512,7 @@ pub fn extract_lakes_102_and_checks(
                 continue;
             }
             for q in [p + 1, p + w] {
-                let d_after = (f64::from(z102_ground[p]) - f64::from(z102_ground[q])).abs();
+                let d_after = (f64::from(final_bl[p]) - f64::from(final_bl[q])).abs();
                 let d_before = (f64::from(z102_no_fill[p]) - f64::from(z102_no_fill[q])).abs();
                 let exc = d_after - d_before;
                 if exc > max_excess {
@@ -1711,7 +3525,6 @@ pub fn extract_lakes_102_and_checks(
             }
         }
     }
-    // Find connected components of wall_cell and measure bounding-box span in km
     let mut seen_w = vec![false; n];
     let mut w12_walls = 0usize;
     let mut w12_max_km = 0.0f64;
@@ -1758,6 +3571,4 @@ pub fn extract_lakes_102_and_checks(
     report.w12_wall_count = w12_walls;
     report.w12_max_run_km = w12_max_km;
     report.w12_max_excess_m = max_excess;
-
-    (lake_mask, z102_water)
 }

@@ -138,8 +138,24 @@ pub struct Params {
     pub lake_fill_side_slope: f64,
     /// Rule 19 valley fill along-river rise slope (Spec v18 starting value: 0.0008 = 0.08%).
     pub lake_fill_along_slope: f64,
-    /// Rule 20 shaped-floor amplitude scale (0.0 turns shaped floors off).
+    /// Rule 20 shaped-floor amplitude scale (0.0 turns shaped floors off; deferred until genuine side-valley fans).
     pub lake_floor_shape_scale: f64,
+    /// Enable named pre-erosion planning filters on 814 m (false = pure lake_min_area/depth ablation, Check C).
+    pub use_pre_lake_limits: bool,
+    /// Pre-erosion endorheic (Closed/Dry) min basin area on 814 m (km^2).
+    pub pre_lake_endorheic_min_area_km2: f64,
+    /// Pre-erosion endorheic (Closed/Dry) min basin depth on 814 m (m).
+    pub pre_lake_endorheic_min_depth_m: f64,
+    /// Pre-erosion Open lake min area on 814 m (km^2).
+    pub pre_lake_open_min_area_km2: f64,
+    /// Pre-erosion Open lake min depth on 814 m (m; aligns with Rule 11 crossing depth).
+    pub pre_lake_open_min_depth_m: f64,
+    /// Pre-erosion Open lake max depth on 814 m (m).
+    pub pre_lake_open_max_depth_m: f64,
+    /// Pre-erosion Open lake min upstream catchment area on 814 m (km^2).
+    pub pre_lake_open_min_upstream_km2: f64,
+    /// Pre-erosion Open lake min upstream-to-lake area ratio on 814 m.
+    pub pre_lake_open_min_up_ratio: f64,
     /// 814 m Voronoi erosion parameters (Spec v15 Rule 23).
     pub mesh_814: MeshLevelParams,
     /// 204 m Voronoi erosion parameters (Spec v15 Rule 23).
@@ -172,7 +188,15 @@ impl Default for Params {
             lake_outlet_resistance: 1.0,
             lake_fill_side_slope: 0.004,
             lake_fill_along_slope: 0.0008,
-            lake_floor_shape_scale: 1.0,
+            lake_floor_shape_scale: 0.0,
+            use_pre_lake_limits: true,
+            pre_lake_endorheic_min_area_km2: 15.0,
+            pre_lake_endorheic_min_depth_m: 12.0,
+            pre_lake_open_min_area_km2: 40.0,
+            pre_lake_open_min_depth_m: 150.0,
+            pre_lake_open_max_depth_m: 250.0,
+            pre_lake_open_min_upstream_km2: 250.0,
+            pre_lake_open_min_up_ratio: 3.0,
             mesh_814: MeshLevelParams {
                 rounds: 4,
                 steps: 5,

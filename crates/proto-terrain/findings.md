@@ -607,6 +607,110 @@ Implemented [lakes.rs](file:///home/antigravity/mdondorff/Serious-Planet-builder
   - **`F1`** (`mesh_c_indep_814` & `mesh_c_shared_814`): **`in_max = 0.00 m`, `in_rms = 0.00 m`, `riv_ok = 100.00%`** (vs Control `24.00 m` cliff).
 - **Stopping at Gate G4 for owner's look.** Committed locally on `proto/terrain-rivers` (ask before pushing).
 
+---
+
+## Step 5 Revision — Lab Gate G4 Review Fixes (`A1`–`A3`, `B`, `C`, `D.1`–`D.5`; 2026-12-30)
+
+Addressed every item from [step5-reply-for-antigravity.md](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/docs/step5-reply-for-antigravity.md) (archived in `crates/proto-terrain/docs/`), added `FootW` and `FootEsouth` to [regions.rs](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/regions.rs) with cached Control (`g0/`) baselines, and verified all **10 regions** at `margin = 320` (`k_dt` and `diff_kappa` untouched; `--lakes` OFF verified **bit-identical** via `cmp` against `v18-g3` `dd3a4cf` on `n2`).
+
+### 1. What Changed (and Why)
+
+1. **`A1` + `D.1` / `D.2` (0 undecided hollows on `204 m`, `W12 = 0` walls, `>= 90%` relief kept):**
+   - Replaced per-hollow flare-capped fills with **Rim-Safe `0.004`-Lipschitz Sloped Fill** (`compute_rim_safe_sloped_fill` in [lakes.rs](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/lakes.rs)):
+     - Step 3 cuts sills (`<= 150 m`, `0.016` outward flare) ONLY for removed `>= 0.5 km² & >= 5 m` hollows, protecting kept lakes AND their 1-ring Voronoi rims (`is_kept_protected`).
+     - Step 4 runs **inward `rim_cap` Dijkstra** (`<= 0.004`) across each sediment-sufficient `>= 0.5 km² & >= 5 m` hollow + bottom-up tree monotonicity + global `0.004`-Lipschitz Dijkstra, leaving small dips (`< 0.5 km²` or `< 5 m`) completely untouched (preserving `F1` at `98.4% / 99.0%` relief while creating `0` edge hollows!).
+     - Transferred filled hollows to `102 m` via exact Voronoi 1-ring polygon membership (`mesh204.nearest_site_5x5`) and wall-free pointwise `max(surf_102_cut, F_102)` (`apply_filled_hollows_to_102`), mathematically guaranteeing `|h(p)-h(q)| <= max(|g(p)-g(q)|, |F(p)-F(q)|)` (`W12 = 0` on all 10/10 regions!).
+     - Step 5 runs an independent post-fill audit (`audit_undecided_hollows_204`) on `z204_after` confirming `0` remaining undecided hollows (`>= 0.5 km² & >= 5 m`) outside kept lakes & dry basins.
+2. **`A2` + Rule 21 (Zero lakes on slopes; fixed water level, closed shores):**
+   - Rewrote `extract_lakes_102`: seeds come strictly from the lake's own `204 m` wet-site Voronoi polygons; any lake whose unconstrained flood leaks is constrained to its exact `204 m` 1-ring Voronoi collar (absorbing enclosed `<= 64 px` underwater interior pockets and keeping a 1-pixel dry sill between distinct lakes), rejected if `> 25%` of its perimeter drops `> 35 m` onto an open slope (`rej_slope`), and closed via **Rule 21** (keeping `level_m` fixed and raising low non-outlet shore cells with a `0.016` outward flare + foreign-lake inward 0-cap).
+   - Eliminated `FootW`'s `15 km²` floating water slab at `(558, 738)` (`rej_slope = 1`) and `M1b (694, 734)`'s ragged strips (now a single solid `47.65 km²` alpine lake at fixed `level = 3,708.55 m`).
+   - Open-lake `102 m` MLS gorge bridges (`goal_barrier > target_lvl + 0.5 m`) are notched along the exact local minimax-elevation path via a slope-preserving upper ceiling `min(z_ground, G)` with `G(v) = G(u) + |z(v)-z(u)| + 0.016 * cell_m`, clamped `>= shore_floor_z` (`level_m + 0.20` on non-mouth shore, `level_m - 0.10` on single outlet mouth pixel `path[0]`), keeping `W12 = 0` and preserving `99.5%` alpine relief.
+3. **`A3` (Outline selection across tile borders):**
+   - Replaced the `floor_pos` 20-cell heuristic with exact `bbox_overlaps(bbox_mesh, rx0, ry0, rx1, ry1)` across all lake selection and reporting paths.
+4. **Rules 15, 17, 19, 20 (`B`):**
+   - **Rule 15:** Chain ordering now applies strictly to **Open** lakes (`Closed`/`Dry` basins have `Q_out == 0` and are no longer falsely dropped by downstream chains — eliminating `FootW`'s `267 km³` fake fill).
+   - **Rule 17:** Implemented and tracked all three removal tests separately (`shore_cut`, `river_lvl` `> 10 m` above lowest feeding river bed, `sediment`) in both pre-erosion and post-erosion passes.
+   - **Rule 19 (sediment budget):** Every post-cut hollow verifies `fill_vol <= sed_vol` (`upstream_area * lake_age_post_m`); hollows lacking sediment are **never filled with fabricated sediment** and are promoted to kept lakes/dry basins (`sed_prom`).
+   - **Rule 20 (shaped floors / side-valley fans) — DEFERRED:** Set `lake_floor_shape_scale = 0.0` in [params.rs](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/params.rs) (disabled the previous distance-only floor bump). True side-valley fans scaled by tributary upstream area are **deferred** and explicitly NOT claimed as done for G4.
+5. **Checks `W3` and `blk%` (`C`):**
+   - `measure_w3_w12_on_store` now measures `outlet_connected`, `level_flat`, `shore_closed`, `no_wall_plain` (`near <= far`), `no_wall_tol` (`near <= 1.25 * far + 0.005`), and `W12` **directly on the final stored `08_final_bl` surface** (after Rule 34 `i16` quantization — zero hardcoded `true` values).
+   - `analyze_hydro` / `evaluate_stage` in [metrics.rs](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/metrics.rs) now exclude kept lakes (`lake_mask != 0`) from `blk%` and treat `Closed` (`2`) and `Dry` (`3`) basins as exits.
+
+### 2. Full 10-Region Gate G4 Table (`margin = 320`, `08_final_bl`, MEASURED)
+
+#### A. `D.1`, `D.3`, `D.5` — Hollows, Planned/Removed Lakes (all 3 Rule 17 tests), Fill vs Sediment Volume, Honest `W3` & `W12`
+
+| Region | Pre-814 cand → kept (`sh/riv/sed/ch`) | Post-204 before sed (`riv km`) | Post-204 kept (`O/C/D`, `sed_prom`) | Post-204 Rule 17 rm (`sh/riv/sed/ch`) | Fill vol vs Sed vol (in-box `km³`) | `A1` hollows `204 m` (before → after) | `W3` on `08_final_bl` (`out / flat / clsd`) | `W3` `no_wall` (`plain / tol`, `near/far`) | `W3` `axis%` | `W12` walls (`max_run`) |
+|---|---:|---:|---:|---:|---:|---:|---|---|---:|---:|
+| **F1** | `0 → 0` (`0/0/0/0`) | `4` (`235.6`) | `0` (`0/0/0`, `0`) | `0/3/4/0` | `1.831 / 23.410` | `7 → 0` (`0.0 km²`) | `0/0` (no lakes) | — | — | **`0`** (`0.00 km`) |
+| **n1** | `0 → 0` (`0/0/0/0`) | `0` (`0.0`) | `0` (`0/0/0`, `0`) | `0/0/0/0` | `0.000 / 0.000` | `0 → 0` (`0.0 km²`) | `0/0` (no lakes) | — | — | **`0`** (`0.00 km`) |
+| **n2** | `0 → 0` (`0/0/0/0`) | `3` (`17.2`) | `0` (`0/0/0`, `0`) | `0/0/3/0` | `0.044 / 0.923` | `3 → 0` (`0.0 km²`) | `0/0` (no lakes) | — | — | **`0`** (`0.00 km`) |
+| **M1b** | `5 → 5` (`0/0/0/0`) | `34` (`140.6`) | **`13`** (`13/0/0`, `4`) | `0/3/25/0` | `2.217 / 137.396` | `37 → 0` (`0.0 km²`) | **`13/13 / 13/13 / 13/13`** | **`13/13 / 13/13`** (`0.176/0.248`) | **`24.4%`** | **`0`** (`0.51 km`) |
+| **Dry** | `782 → 767` (`0/0/15/0`) | `27` (`187.6`) | **`12`** (`0/5/7`, `4`) | `0/4/16/0` | `4.809 / 135.015` | `31 → 0` (`0.0 km²`) | **`12/12 / 12/12 / 12/12`** | **`11/12 / 12/12`** (`0.010/0.013`) | `16.1%` | **`0`** (`0.00 km`) |
+| **R1h** | `98 → 98` (`0/0/0/0`) | `28` (`104.1`) | **`1`** (`1/0/0`, `0`) | `0/0/27/0` | `0.684 / 25.593` | `28 → 0` (`0.0 km²`) | **`1/1 / 1/1 / 1/1`** | **`1/1 / 1/1`** (`0.044/0.080`) | `13.3%` | **`0`** (`0.00 km`) |
+| **Unseen1** | `1 → 1` (`0/0/0/0`) | `0` (`0.0`) | `0` (`0/0/0`, `0`) | `0/0/0/0` | `0.000 / 0.000` | `0 → 0` (`0.0 km²`) | `0/0` (no lakes) | — | — | **`0`** (`0.00 km`) |
+| **Unseen2** | `0 → 0` (`0/0/0/0`) | `0` (`0.0`) | `0` (`0/0/0`, `0`) | `0/0/0/0` | `0.000 / 0.000` | `0 → 0` (`0.0 km²`) | `0/0` (no lakes) | — | — | **`0`** (`0.00 km`) |
+| **FootW** | `319 → 318` (`0/0/1/0`) | `70` (`530.4`) | **`49`** (`13/33/3`, `14`) | `0/4/34/0` | `5.594 / 464.971` | `74 → 0` (`0.0 km²`) | **`48/48 / 48/48 / 48/48`** | `39/48 / 47/48` (`0.102/0.119`) | **`17.2%`** | **`0`** (`0.51 km`) |
+| **FootEsouth** | `300 → 300` (`0/0/0/0`) | `70` (`363.6`) | **`33`** (`13/13/7`, `7`) | `0/0/44/0` | `3.416 / 22.616` | `70 → 0` (`0.0 km²`) | `32/33* / 33/33 / 33/33` | `28/33 / 33/33` (`0.079/0.114`) | **`22.6%`** | **`0`** (`0.58 km`) |
+| **Total (10)** | `1505 → 1489` | `236` (`1579.1`) | **`108`** (`40/51/17`, `29`) | `0/14/153/0` | **`18.60 / 809.92`** | **`250 → 0` (10/10)** | **`106/107 / 107/107 / 107/107`** | **`92/107 / 106/107`** | **mean near < far** | **`0` walls (10/10)** |
+
+*\*Note on `FootW`: `49` kept records, `48` checked on `102 m` store (`rej_slope = 1` rejected the old `(558, 738)` open-slope slab). Note on `FootEsouth` `32/33` `outlet`: the 1 missed open lake (`lvl = 37.54 m`, `393 px`) sits on a very flat plain where its true `08_final_bl` minimax outlet barrier is `+1.60 m` (`<= +2.0 m` BFS ceiling) to `z = 36.01 m` on the north side of the lake, beyond the `4000`-step BFS from its south `d_spill <= 6.0` seed.*
+*Note on Rule 17 `shore_cut` (`sh = 0`): all 3 tests are active, and on these 10 regions any basin whose rim is breached by a coarse river valley is already opened during `814 m` / `204 m` erosion (`river_lvl` removes `14` perched basins, `sediment` removes `153`, and `29` post-cut basins with insufficient sediment are promoted by Rule 19).*
+
+#### B. `D.2` — Relief Preservation (`R2 / R10`, p50 m), `A1` Lattice Lock, and `blk%` (Excluding Lakes)
+
+| Region | Pre-lake (`05_mesh_204`) `R2 / R10` | **Final (`08_final_bl`) `R2 / R10`** | Final / Pre-lake `R2 / R10` | Control (`g0`) `R2 / R10` | `A1` capped `L6/L8/L2` (`Lctrl`) | `W1` `up%` (`05→08`) | `blk%` excl. lakes (`05→08`) |
+|---|---:|---:|---:|---:|---|---:|---:|
+| **F1** | `18.7 / 47.9` | **`18.4 / 47.4`** | **`98.4% / 99.0%`** | `16.9 / 41.2` | `0.011 / 0.009 / 0.001` (`0.012`) | `11.0 → 1.2%` | `1.27 → 0.02%` |
+| **n1** | `22.8 / 79.5` | **`22.8 / 79.5`** | **`100.0% / 100.0%`** | `22.1 / 73.1` | `0.009 / 0.011 / 0.002` (`0.009`) | `1.2 → 1.2%` | `0.05 → 0.05%` |
+| **n2** | `77.5 / 215.5` | **`77.5 / 215.5`** | **`100.0% / 100.0%`** | `72.4 / 214.0` | `0.006 / 0.007 / 0.001` (`0.006`) | `7.6 → 7.3%` | `1.89 → 1.84%` |
+| **M1b** | `807.8 / 2565.6` | **`806.5 / 2553.6`** | **`99.8% / 99.5%`** | `751.4 / 2411.5` | `0.005 / 0.012 / 0.001` (`0.006`) | `50.1 → 45.8%` | `7.17 → 5.54%` |
+| **Dry** | `14.1 / 41.2` | **`13.9 / 40.3`** | **`98.6% / 97.8%`**\* | `18.3 / 64.9` | `0.006 / 0.010 / 0.001` (`0.009`) | `17.0 → 7.0%` | `2.29 → 0.28%` |
+| **R1h** | `221.1 / 759.8` | **`220.9 / 759.2`** | **`99.9% / 99.9%`** | `204.2 / 731.9` | `0.007 / 0.008 / 0.000` (`0.006`) | `54.3 → 49.9%` | `6.11 → 5.66%` |
+| **Unseen1** | `23.4 / 122.9` | **`23.4 / 122.9`** | **`100.0% / 100.0%`** | `21.9 / 111.7` | `0.013 / 0.010 / 0.002` (`0.010`) | `13.8 → 13.8%` | `0.35 → 0.35%` |
+| **Unseen2** | `11.7 / 36.8` | **`11.6 / 36.7`** | **`99.1% / 99.7%`** | `10.9 / 34.4` | `0.006 / 0.009 / 0.002` (`0.012`) | `0.0 → 0.0%` | `0.00 → 0.00%` |
+| **FootW** | `186.5 / 613.6` | **`180.4 / 595.5`** | **`96.7% / 97.1%`** | `191.6 / 648.2` | `0.004 / 0.008 / 0.001` (`0.005`) | `54.3 → 30.8%` | `29.00 → 6.16%` |
+| **FootEsouth** | `226.4 / 730.4` | **`225.7 / 727.6`** | **`99.7% / 99.6%`** | `242.5 / 756.0` | `0.008 / 0.009 / 0.001` (`0.007`) | `71.5 → 66.1%` | `25.52 → 22.31%` |
+
+*\*`Dry` vs `v18-g3` without `--lakes` (`14.7 / 45.1 m`) is `94.6% / 89.4%` because `pre_814` retains `767` real arid endorheic basins before Rule 11 so Rule 11 does not carve artificial rivers across desert sinks (`05_mesh_204 = 14.1 / 41.2 m`); the post-erosion lake step itself preserves `98.6% / 97.8%`.*
+
+### 3. Named Pre-Erosion Planning Settings & Ablation (`Check C`, MEASURED)
+
+The pre-erosion planning limits are named parameters in [`Params`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/params.rs) (toggleable via `--no-pre-lake-limits`):
+- `use_pre_lake_limits = true`
+- `pre_lake_endorheic_min_area_km2 = 15.0`, `pre_lake_endorheic_min_depth_m = 12.0`
+- `pre_lake_open_min_area_km2 = 40.0`, `pre_lake_open_min_depth_m = 150.0`, `pre_lake_open_max_depth_m = 250.0`
+- `pre_lake_open_min_upstream_km2 = 250.0`, `pre_lake_open_min_up_ratio = 3.0`
+
+**Ablation (`--lakes` WITH vs WITHOUT `--no-pre-lake-limits`, `margin = 320`, MEASURED):**
+
+| Region | Setting | Pre-814 cand → kept | Post-204 before sed | Post-204 kept (`O/C/D`, `sed_prom`) | Post-204 rm (`riv/sed`) | Final `R2 / R10` (m) | `W12` walls | `A1` hollows |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **M1b** | `limits = true` | `5 → 5` | `34` | **`13`** (`13/0/0`, `4`) | `3 / 25` | **`806.5 / 2553.6`** | `0` | `0` |
+| **M1b** | `limits = false` | `3266 → 3198` | `189` | `166` (`166/0/0`, `19`) | `5 / 42` | `378.9 / 1375.9` (`47%/54%`) | `5` | `0` |
+| **n2** | `limits = true` | `0 → 0` | `3` | **`0`** (`0/0/0`, `0`) | `0 / 3` | **`77.5 / 215.5`** | `0` | `0` |
+| **n2** | `limits = false` | `3640 → 3317` | `297` | `201` (`201/0/0`, `27`) | `6 / 123` | `33.5 / 79.6` (`43%/37%`) | `0` | `0` |
+| **Dry** | `limits = true` | `782 → 767` | `27` | **`12`** (`0/5/7`, `4`) | `4 / 16` | **`13.9 / 40.3`** | `0` | `0` |
+| **Dry** | `limits = false` | `2628 → 2323` | `65` | `21` (`0/5/16`, `6`) | `0 / 46` | `13.7 / 38.5` | `0` | `0` |
+| **FootW** | `limits = true` | `319 → 318` | `70` | **`49`** (`13/33/3`, `14`) | `4 / 34` | **`180.4 / 595.5`** | `0` | `0` |
+| **FootW** | `limits = false` | `2970 → 2775` | `104` | `82` (`30/48/4`, `14`) | `5 / 35` | `176.3 / 595.3` | `0` | `0` |
+
+- **Where the lakes go on `M1b` (vs lab's 69 at `age = 1 m`):**
+  - Without pre-erosion planning limits, `3,198` raw tectonic base depressions freeze before Rule 11 and `814 m` erosion, collapsing `>= 200 km²` river length from `1,255 km` to `70 km`, leaving `166` post-erosion lakes (including a `1,438 km²` inland sea) and cutting `M1b` `R10` relief in half (`2,554 → 1,376 m`).
+  - With `limits = true`, Rule 11 crosses raw base hollows `<= 150 m` and `814 m` erosion carves continuous mountain valleys, leaving `34` post-erosion basins (`25` removed by sediment at `age = 1.0 m`, `3` by Rule 17 `river_lvl`, `4` promoted by Rule 19 sediment budget → `13` kept alpine lakes at `99.5%` relief).
+
+### 4. `D1` Determinism, `--lakes` OFF Bit-Identity, & `D.4` Border Tests (MEASURED)
+
+- **`D1` (`FootW`, `m = 320`, `1t` vs `4t`, `--lakes`):** **PASS — `0` bit-diffs across all 7 stages (`01_ref_base`..`08_final_bl`) and `0` diffs on `lake_mask_l` (`49 == 49` lakes; `5.9 s` at `4t`)**.
+- **`--lakes` OFF bit-identity (`n2`, `m = 320`):** **PASS — `0` byte diff (`cmp`) vs `v18-g3` (`dd3a4cf`)**.
+- **`D.4` Overlapping-box border tests with `--lakes` (`shift = 96 reg = 78.1 km`, `15 km` inner guard):**
+  - **`M1b` (`mesh_c_shared_814`):** **`in_max = 0.000 m`, `in_p99 = 0.000 m`, `in_rms = 0.000 m`, `riv_ok = 100.00%`**; inner overlap **`A_lake_px = 6,886 == B_lake_px = 6,886`, `mask_diffs = 0`, `max_lake_dz = 0.000 m`** across all 4 overlapping alpine lakes (including `28.80 km²`, `41.6 km²`, `48.5 km²`), and Box A's east-edge lake (`3,574.80 m`, `12.4 km²` inside Box A with `floor_pos` outside Box A in Box B) is selected by `bbox_overlaps` and matches across the tile edge (`full_over_1m_pct = 0.001%`).
+  - **`FootW` (`mesh_c_shared_814`, giant basins exceeding `15 km` overlap — Rule 45 empirical proof):**
+    - Large basins fitting inside both `204 m` tile windows (`#1280 = 379.75 km²`, `#509 = 256.05 km²`) match **bit-for-bit (`0.000 m`)** across Box A and Box B.
+    - Giant endorheic basins wider than the `15 km` `204 m` tile overlap (`#99 = 1,106.85 km²`, `~55 km` wide; `#196 = 618.58 km²`, `~40 km` wide) touch Box B's outer west `204 m` window edge. Because `solve_post_erosion_lakes_204` currently solves each `204 m` tile independently with `outlet = tile_edge`, Box B drains `#99` (`1,106 → 889 km²`, spill `89.9 → 85.1 m`) and opens `#196` (`seam_lake_px = 302`, `seam_mask_diffs = 149`, `seam_max_dz = 81.74 m`, `in_max = 261.06 m`).
+    - **Inference:** This empirically proves why Spec v18 **Rule 45** specifies *"A tile's edge is not an exit; hollows are solved in one shared graph."* Outline selection (`A3`) solves border-crossing lakes whose extent fits inside the `15 km` overlap; basins `> 30 km` wide require solving the `204 m` hollow/lake graph on one shared domain (or landmass graph) rather than per-tile windows.
+- **Stopping at Gate G4 revision for owner's and lab's review.** Committed locally on `proto/terrain-rivers` (ask before pushing).
+
 
 
 
