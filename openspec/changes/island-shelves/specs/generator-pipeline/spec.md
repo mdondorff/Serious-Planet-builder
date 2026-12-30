@@ -1,0 +1,89 @@
+## MODIFIED Requirements
+### Requirement: GEN-118 Shelf profile
+The default class source SHALL give the ocean floor a continental shelf: from the coast of the field the floor falls linearly to the shelf break over a width that blends smoothly between a passive and an active value by the margin activity at that coast, then down the continental slope to the abyssal depth. The distance to the coast and the margin activity SHALL be read from the coast lattice (GEN-136); the floor SHALL fade in from the coast and keep a minimum of water. Land SHALL be unchanged. Every depth, width and ramp SHALL be a validated field of `ShelfProfile` with the Earth preset below as default (ADR 0108); both versions change.
+
+Verify: A
+Status: active
+Source: owner 2026-11-05 (planner inbox #83), SPIKE-102, ADR 0107, ADR 0108, planner inbox #84
+
+Detail:
+- Two sea floors (`SeaFloor`); a product uses `SEA_FLOOR`, today `Lattice`. Changing it raises `CLASS_SOURCE_VERSION` and `GLOBAL_VERSION`.
+- `Lattice`: the statement above.
+- `Points`: every coast point (GEN-136) carries its own profile, and the floor is the shallowest of them at the direction. No distance is stored on a lattice.
+- `Points`, width: with `s` twice the share of land around the point (weight `(1 - (r / 150 km)^2)^2`; 1 at a long straight coast, near 0 at a small island), the shelf width is the margin's width times `sqrt(min(s, 1)) (1 + 0.4 max(s - 1, 0))`, at least 0.5 km, and the slope width the preset's times `0.35 + 0.65 sqrt(min(s, 1))`.
+- `Points`, variation: the distance `x` km to a point counts as `x / f`, `f = sqrt(0.0038 x^(3/4) / depth)` held to 0.5 to 1.6, `depth` the sea's depth in the continent value: ground that nearly surfaces widens a shelf, deep ground narrows it.
+- `Points`, shoals: the floor does not lie under the abyssal depth times `smoothstep(0, 0.04, depth)`. This replaces the coast ramp; the minimum of water stays.
+
+The Earth preset of `ShelfProfile`:
+
+| Parameter | Earth default | Kind |
+|---|---|---|
+| break depth, abyssal depth | 130 m, 4,500 m | Earth state |
+| active width, slope width | 30 km, 90 km | Earth state |
+| passive width | 80 km | calibration (Earth's mean shelf width, about 80 km; tuned so that the share of the ocean under 200 m is of Earth's order on a coast longer than Earth's) |
+| active within (distance), active convergence | 150 to 450 km, 0.05 to 0.35 | calibration |
+| coast lattice cells, coast ramp (land depth) | 512, 0.01 | calibration |
+| minimum water, its ramp | 5 m, 0.01 | calibration |
+
+#### Scenario: Profile
+- **WHEN** the profile is read at 0 km, at the shelf width, at the foot of the slope and beyond, and along a walk of quarter-km steps
+- **THEN** the floor is 0 at the coast, minus the break depth at the shelf width, minus the abyssal depth at the foot of the slope and beyond, never rises seaward, and has no step over 20 m in a quarter km
+
+#### Scenario: Margin type
+- **WHEN** the active weight is 0, 1 and between, far from any margin, and at a non-converging margin
+- **THEN** the width is the passive value at 0 and the active value at 1 with a smooth blend and no switch, and a coast far from a margin or at a non-converging one is passive
+
+#### Scenario: The field
+- **WHEN** the field is sampled over the sphere
+- **THEN** land is bit-identical to the field before the shelf (pinned points), the sea is between the abyssal depth and 0, the share of the ocean shallower than 200 m is of Earth's order, the abyss is reached, and at every coast of the field the floor meets the land within 5 m
+
+#### Scenario: Parameters
+- **WHEN** a parameter set has a non-positive or non-finite depth or width, a break not above the abyssal plain, a ramp with equal or reversed edges, or cells that are not a power of two
+- **THEN** construction refuses it
+
+#### Scenario: The preview
+- **WHEN** `generate --shelf-preview DIR [--seed N | --world F] [--km N]` is run, and combined with another generate command or with `--world` and `--seed`
+- **THEN** it writes the bathymetry map, a passive and an active coast region at 2 km and 10 km and `shelf.txt` (the shelf share of the ocean, and by margin type the distance from the coast of the field to the shelf break p10, p50 and p90 and to the foot of the slope p50, against Earth's), and refuses the combinations, naming them
+
+#### Scenario: Island size
+- **WHEN** the floor of `Points` is read off the beach of a lone round island of 4, 10, 30 and 400 km radius
+- **THEN** the shelf break lies farther out by a factor above 1.5 from each size to the next, under 10 km at 4 km, under 25 km at 10 km, and between 60 and 110 km at 400 km
+
+#### Scenario: The switch
+- **WHEN** a source with `Points` is compared with the default source over the sphere
+- **THEN** the default is `Lattice`, land is bit-identical, the sea is between the abyssal depth and 0, the share of the ocean shallower than 200 m is of Earth's order, the floor has no jump, and it meets the land within 5 m at a coast
+
+### Requirement: GEN-136 Coast distance lattice
+The class source SHALL read the distance to the coast of its own field from a lattice over the cube faces: per point the signed distance to the nearest sea-level crossing of the continent value (sea positive, land negative, at most a cap of the widest shelf plus the slope) and the margin activity at that crossing. The crossings SHALL be found on the lattice's cell edges, the nearest by a bounded search; the read SHALL be bilinear and continuous across face edges. The lattice SHALL be built on the first read and its bytes SHALL not depend on the thread count. The distance SHALL not read the field's gradient.
+
+Verify: A
+Status: active
+Source: planner inbox #84, #89, GEN-118, ADR 0107, ADR 0108
+
+Detail:
+- With `SeaFloor::Points` (GEN-118, switched off) the coast is a set of points instead: a cell of the lattice with a corner within 0.06 of sea level in the continent value, or with land and sea among its corners, is sampled 8 times finer, and every sign change on an edge between two samples is a coast point.
+- An index over the lattice's cells lists the points that can decide the floor in a cell. It SHALL drop only points that never decide: the floor has the bits of a read over every point.
+
+#### Scenario: Exactness
+- **WHEN** the field is a circular island and the lattice is read at points within the cap
+- **THEN** the distance equals the arc to the island's edge within a quarter of a cell
+
+#### Scenario: Sign, cap and no coast
+- **WHEN** a point lies on land, in the sea, beyond the cap, or the world has no coast
+- **THEN** the distance is negative, positive, the cap, or the cap with activity 0
+
+#### Scenario: Continuity and threads
+- **WHEN** the lattice is read at two directions 6 m apart across the sphere, and built on 1 and 5 threads
+- **THEN** the read changes by under 0.01 and the bits are the same
+
+#### Scenario: Parameters
+- **WHEN** the cell count is not a power of two
+- **THEN** construction refuses it
+
+#### Scenario: Small islands
+- **WHEN** an island of 4 km radius lies between the nodes of the lattice, and when a field nearly surfaces without a coast point
+- **THEN** the floor of `Points` leaves the beach without a step over 60 m in 100 m and is shelf 2 km out, and without a point it meets sea level at depth 0 and leaves it gently
+
+#### Scenario: The index of the points
+- **WHEN** the floor of `Points` is read over islands of unlike size close together, through the index and over every point, and built on 1 and 5 threads
+- **THEN** the bits are the same

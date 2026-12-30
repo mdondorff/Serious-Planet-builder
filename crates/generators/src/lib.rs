@@ -16,6 +16,7 @@ pub mod classes;
 pub mod climate;
 pub mod coarsehorizon;
 pub mod coast;
+pub mod coast_points;
 pub mod compact;
 pub mod continents;
 pub mod coupled;

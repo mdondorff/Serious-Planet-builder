@@ -6,6 +6,7 @@
 //! lattice's geometry and is the one interface consumers read (ADR 0089 decision 1).
 
 use crate::coast::CoastLattice;
+use crate::coast_points::CoastPoints;
 use crate::global::{
     fbm, hill_octave_signals, hill_octaves_with, ridge_at, terrain, Terrain, MAX_ELEVATION_M, MIN_ELEVATION_M, SEA_LEVEL_C,
 };
@@ -64,6 +65,16 @@ pub const BELT_FOOT: f64 = match MONSOON_LAND {
     MonsoonLand::Lattice => 0.0,
     MonsoonLand::Heat => BELT_FOOT_ROUNDED,
 };
+/// How the ocean floor finds its coast (GEN-118, GEN-136).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeaFloor {
+    /// The distance to the coast on a lattice of about 20 km, one shelf width per margin type.
+    Lattice,
+    /// The coast points themselves: a shelf as wide as the land around it carries ([`crate::coast_points`]).
+    Points,
+}
+/// The sea floor of the default source. [`SeaFloor::Points`] lands switched off (ADR 0118 point 2); a change of this constant raises [`CLASS_SOURCE_VERSION`] and `GLOBAL_VERSION`.
+pub const SEA_FLOOR: SeaFloor = SeaFloor::Lattice;
 /// The plateau field's uplift in metres (GEN-096).
 const PLATEAU_UPLIFT_M: f64 = 600.0;
 /// The base elevation of the land far from the coast and the land depth over which it is reached (GEN-096).
@@ -190,13 +201,34 @@ pub struct ClassPoint {
     pub weights: [f64; CLASS_COUNT],
 }
 
-/// How many coast lattices a process keeps (a lattice of the default size is about 8 MB): the worlds a viewer or a test opens in turn.
+/// How many coasts of a kind a process keeps (a lattice of the default size is about 8 MB, the points of one world about 80 MB): the worlds a viewer or a test opens in turn.
 const COAST_MEMO_CAP: usize = 4;
 
-/// The key is everything the lattice depends on: the seed (the plates and the field follow from it), the radius and the whole shelf profile; a new input of the lattice must join it.
-type CoastMemo = Vec<(String, std::sync::Arc<CoastLattice>)>;
+/// The key is everything the value depends on: the seed (the plates and the field follow from it), the radius and the whole shelf profile; a new input must join it.
+type CoastMemo<T> = std::sync::OnceLock<std::sync::Mutex<Vec<(String, std::sync::Arc<T>)>>>;
 
-static COAST_MEMO: std::sync::OnceLock<std::sync::Mutex<CoastMemo>> = std::sync::OnceLock::new();
+static COAST_MEMO: CoastMemo<CoastLattice> = std::sync::OnceLock::new();
+static POINTS_MEMO: CoastMemo<CoastPoints> = std::sync::OnceLock::new();
+
+/// The value of `key` in `memo`, built by `build` when no source of the process has it.
+fn shared<T>(memo: &CoastMemo<T>, key: String, build: impl FnOnce() -> T) -> std::sync::Arc<T> {
+    let memo = memo.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    let hit = |memo: &Vec<(String, std::sync::Arc<T>)>| memo.iter().find(|(k, _)| *k == key).map(|(_, l)| l.clone());
+    if let Some(value) = hit(&memo.lock().unwrap_or_else(|e| e.into_inner())) {
+        return value;
+    }
+    // Built outside the lock: two worlds build side by side, and a duplicate build of one world gives the same bytes.
+    let value = std::sync::Arc::new(build());
+    let mut memo = memo.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(first) = hit(&memo) {
+        return first;
+    }
+    if memo.len() == COAST_MEMO_CAP {
+        memo.remove(0);
+    }
+    memo.push((key, value.clone()));
+    value
+}
 
 /// `max(t, 0)` with the corner at 0 rounded by a parabola from `-foot` to `foot`: the slope starts at 0, and `t` from `foot` on keeps its bits. A `foot` of 0 is the corner itself.
 pub fn footed(t: f64, foot: f64) -> f64 {
@@ -225,6 +257,10 @@ pub struct ClassSource {
     coast_threads: usize,
     /// The rounding of the belts' foot (GEN-094): [`BELT_FOOT`] by default.
     belt_foot: f64,
+    /// How the ocean floor finds its coast: [`SEA_FLOOR`] by default.
+    sea_floor: SeaFloor,
+    /// The coast points of [`SeaFloor::Points`], built on the first read of a sea point.
+    points: std::sync::OnceLock<std::sync::Arc<CoastPoints>>,
 }
 
 impl ClassSource {
@@ -247,6 +283,8 @@ impl ClassSource {
                 coast: std::sync::OnceLock::new(),
                 coast_threads: 0,
                 belt_foot: BELT_FOOT,
+                sea_floor: SEA_FLOOR,
+                points: std::sync::OnceLock::new(),
             };
             let score =
                 points.iter().zip(&land).filter(|(_, &l)| l).map(|(&d, _)| source.convergent_margin_near(d)).sum::<f64>() / land_count;
@@ -263,6 +301,13 @@ impl ClassSource {
     pub fn with_shelf(mut self, shelf: ShelfProfile) -> ClassSource {
         self.shelf = ShelfProfile::new(shelf);
         self.coast = std::sync::OnceLock::new();
+        self.points = std::sync::OnceLock::new();
+        self
+    }
+
+    /// The source with another way to find the coast of the ocean floor.
+    pub fn with_sea_floor(mut self, kind: SeaFloor) -> ClassSource {
+        self.sea_floor = kind;
         self
     }
 
@@ -291,31 +336,38 @@ impl ClassSource {
     /// The distance to the coast of the field (GEN-136): the lattice of signed distances to the nearest sea-level crossing of the continent value, with the margin activity at that crossing, built on
     /// the first read on the machine's threads (the bytes do not depend on the count) within the widest shelf plus the slope.
     fn coast_lattice(&self) -> &CoastLattice {
-        self.coast.get_or_init(|| {
-            // The lattice is a pure function of the seed, the radius and the shelf profile (the plates follow from the seed): a process that opens the same world again shares it.
-            let key = format!("{}|{:x}|{:?}", self.seed, self.radius_m.to_bits(), self.shelf);
-            let memo = COAST_MEMO.get_or_init(|| std::sync::Mutex::new(Vec::new()));
-            let hit = |memo: &CoastMemo| memo.iter().find(|(k, _)| *k == key).map(|(_, l)| l.clone());
-            if let Some(lattice) = hit(&memo.lock().unwrap_or_else(|e| e.into_inner())) {
-                return lattice;
-            }
-            // Built outside the lock: two worlds build side by side, and a duplicate build of one world gives the same bytes.
-            let lattice = std::sync::Arc::new(self.build_coast_lattice());
-            let mut memo = memo.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(shared) = hit(&memo) {
-                return shared;
-            }
-            if memo.len() == COAST_MEMO_CAP {
-                memo.remove(0);
-            }
-            memo.push((key, lattice.clone()));
-            lattice
+        self.coast.get_or_init(|| shared(&COAST_MEMO, self.coast_key(), || self.build_coast_lattice()))
+    }
+
+    /// The coast points of the field ([`SeaFloor::Points`]), built on the first read and shared like the lattice.
+    pub fn coast_points(&self) -> &CoastPoints {
+        self.points.get_or_init(|| {
+            shared(&POINTS_MEMO, self.coast_key(), || {
+                CoastPoints::build(
+                    &|d| crate::global::continent_land_depth(self.seed, d),
+                    &|d| self.margin_activity(d),
+                    self.shelf,
+                    self.radius_m / 1000.0,
+                    self.build_threads(),
+                )
+            })
         })
     }
 
+    /// What the lattice and the points of the coast are a pure function of (the plates follow from the seed): a process that opens the same world again shares them.
+    fn coast_key(&self) -> String {
+        format!("{}|{:x}|{:?}", self.seed, self.radius_m.to_bits(), self.shelf)
+    }
+
+    fn build_threads(&self) -> usize {
+        if self.coast_threads > 0 {
+            self.coast_threads
+        } else {
+            std::thread::available_parallelism().map_or(1, |n| n.get()).min(16)
+        }
+    }
+
     fn build_coast_lattice(&self) -> CoastLattice {
-        let threads =
-            if self.coast_threads > 0 { self.coast_threads } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(16) };
         let cap_km = self.shelf.passive_width_km.max(self.shelf.active_width_km) + self.shelf.slope_width_km;
         CoastLattice::build(
             &|d| crate::global::continent_land_depth(self.seed, d),
@@ -323,7 +375,7 @@ impl ClassSource {
             self.shelf.coast_lattice_cells,
             cap_km,
             self.radius_m / 1000.0,
-            threads,
+            self.build_threads(),
         )
     }
 
@@ -337,8 +389,12 @@ impl ClassSource {
     /// The distance to the coast is read from the coast lattice ([`coast_lattice`](Self::coast_lattice)), with the margin type of the coast it hangs from, so that the shelf follows the field's own
     /// coast, islands included. The floor fades in from 0 at the field's coast over `ShelfProfile::coast_ramp` of sea depth (the lattice's coast is within a cell of the field's), and keeps at least
     /// `min_sea_m` of water beyond `min_sea_ramp` of sea depth. Beyond the cap the distance is the cap, where the profile is the abyssal depth.
+    /// With [`SeaFloor::Points`] the floor comes from the coast points, and only the least water is kept.
     fn ocean_floor_m(&self, d: Vec3, land_depth: f64) -> f64 {
         let sea = -land_depth;
+        if self.sea_floor == SeaFloor::Points {
+            return self.coast_points().floor_m(d, sea).min(-self.shelf.min_sea_m * smoothstep(0.0, self.shelf.min_sea_ramp, sea));
+        }
         let (signed_km, activity) = self.coast_lattice().read(d);
         let profile = self.shelf.floor_m(signed_km.max(0.0), self.shelf.width_km(activity));
         (profile * smoothstep(0.0, self.shelf.coast_ramp, sea)).min(-self.shelf.min_sea_m * smoothstep(0.0, self.shelf.min_sea_ramp, sea))
