@@ -161,6 +161,8 @@ pub struct Params {
     pub pre_lake_open_min_upstream_km2: f64,
     /// Pre-erosion Open lake min upstream-to-lake area ratio on 814 m.
     pub pre_lake_open_min_up_ratio: f64,
+    /// Rule 21 maximum allowed shore raise on 102 m store (m); higher raises are reported instead of building a dam (B2).
+    pub lake_max_shore_raise_m: f64,
     /// Rule 29 smooth courses: number of synchronous [1/4, 1/2, 1/4] passes (Spec v18: 6).
     pub smooth_course_passes: usize,
     /// Rule 29 smooth courses: ground-shift fade sigma in 814 m cells (Spec v18: 2.5).
@@ -208,6 +210,7 @@ impl Default for Params {
             pre_lake_open_max_depth_m: 250.0,
             pre_lake_open_min_upstream_km2: 250.0,
             pre_lake_open_min_up_ratio: 3.0,
+            lake_max_shore_raise_m: 15.0,
             smooth_course_passes: 6,
             smooth_course_sigma_cells: 2.5,
             smooth_course_c0: 0.3,

@@ -1703,6 +1703,7 @@ pub fn solve_post_erosion_lakes_204(
     // Build initial kept-lake exit table (`kept_exit_z[i] = Some(exit_z)`) and kept records list
     let mut kept_exit_z: Vec<Option<f64>> = vec![None; n];
     let mut is_kept_cell = vec![false; n];
+    let mut site_kept_lake: Vec<i32> = vec![-1; n];
     let mut lakes: Vec<LakeRecord> = Vec::new();
     let mut kept_riv_len_in_box_m = 0.0f64;
 
@@ -1710,6 +1711,7 @@ pub fn solve_post_erosion_lakes_204(
         if !dec.kept_flag[bi] {
             continue;
         }
+        let li = lakes.len();
         let st = dec.kept_state[bi];
         let lvl = dec.kept_level[bi];
         for &u in &b.members {
@@ -1717,15 +1719,20 @@ pub fn solve_post_erosion_lakes_204(
             match st {
                 LakeState::Open => {
                     kept_exit_z[u] = Some(z204[u].max(lvl));
+                    if z204[u] <= lvl + 0.05 {
+                        site_kept_lake[u] = li as i32;
+                    }
                 }
                 LakeState::Closed => {
                     if z204[u] <= lvl + 0.05 {
                         kept_exit_z[u] = Some(lvl);
+                        site_kept_lake[u] = li as i32;
                     }
                 }
                 LakeState::Dry => {
                     // Whole dry basin is a decided endorheic playa/basin (Rule 13)
                     kept_exit_z[u] = Some(z204[u]);
+                    site_kept_lake[u] = li as i32;
                 }
             }
         }
@@ -1758,6 +1765,56 @@ pub fn solve_post_erosion_lakes_204(
             in_region_box: ib,
         });
     }
+
+    // B1 helper: any ground below a kept Closed lake's level that is connected to it IS lake.
+    // Absorbing connected underwater cells before Step 3 ensures sill cuts and fills leave them alone.
+    let absorb_closed_underwater = |z_curr: &[f64],
+                                    lakes: &mut [LakeRecord],
+                                    site_kept_lake: &mut [i32],
+                                    is_kept_cell: &mut [bool],
+                                    kept_exit_z: &mut [Option<f64>]| {
+        let mut q = VecDeque::new();
+        for li in 0..lakes.len() {
+            if lakes[li].state != LakeState::Closed {
+                continue;
+            }
+            let lvl = lakes[li].level_m;
+            q.clear();
+            for &u in &lakes[li].wet_sites {
+                site_kept_lake[u] = li as i32;
+                q.push_back(u);
+            }
+            let mut added = Vec::new();
+            while let Some(u) = q.pop_front() {
+                mesh204.for_each_neighbor(u, |v, _| {
+                    if outlet[v] || site_kept_lake[v] >= 0 {
+                        return;
+                    }
+                    if z_curr[v] <= lvl + 0.05 {
+                        site_kept_lake[v] = li as i32;
+                        is_kept_cell[v] = true;
+                        kept_exit_z[v] = Some(lvl);
+                        added.push(v);
+                        q.push_back(v);
+                    }
+                });
+            }
+            if !added.is_empty() {
+                let lk = &mut lakes[li];
+                for v in added {
+                    let (gx, gy) = mesh204.global_pos(v);
+                    lk.wet_sites.push(v);
+                    lk.members_pos.push((gx, gy, z_curr[v]));
+                    lk.bbox_mesh.0 = lk.bbox_mesh.0.min(gx);
+                    lk.bbox_mesh.1 = lk.bbox_mesh.1.min(gy);
+                    lk.bbox_mesh.2 = lk.bbox_mesh.2.max(gx);
+                    lk.bbox_mesh.3 = lk.bbox_mesh.3.max(gy);
+                }
+                lk.in_region_box = bbox_overlaps(lk.bbox_mesh, rx0_204, ry0_204, rx1_204, ry1_204);
+            }
+        }
+    };
+    absorb_closed_underwater(z204, &mut lakes, &mut site_kept_lake, &mut is_kept_cell, &mut kept_exit_z);
 
     // Step 3: Apply sill cuts (`<= 150 m`, Rule 18) ONLY for removed `>= 0.5 km^2 & >= 5 m` hollows,
     // followed by exact `0.016` outward flare of `drop_f` (and inward 0-cap from kept lakes, their 1-ring rims & outlets).
@@ -1898,10 +1955,8 @@ pub fn solve_post_erosion_lakes_204(
     // Step 4: Iterative post-cut decision + Rule 19 sediment budget + Rim-Safe Sloped Fill.
     // On `z204_after` (initialized to `z204_cut`), run ONE ungraded priority flood seeded from
     // `outlet` and all kept lakes/dry basins (`kept_exit_z`).
-    // Any remaining hollow >= 0.5 km^2 & >= 5 m either:
-    //   - has enough sediment (`V_fill <= V_sed`): filled smoothly with rim-safe sloped fill (zero new edge hollows), OR
-    //   - lacks sediment (`V_fill > V_sed`): Rule 19 forbids inventing sediment -> promoted to kept lake/dry basin!
-    // Small dips (< 0.5 km^2 or < 5 m) stay completely untouched -> preserves F1 relief!
+    // B1 rule: ground below a kept lake's level that is connected to it is lake — absorb it into
+    // that lake BEFORE filling so we never fill underwater pockets up to water level as flat islands.
     let mut z204_after = z204_cut.clone();
     let mut filled_hollows: Vec<FilledHollow204> = Vec::new();
     let mut promoted_by_sed_box = 0usize;
@@ -1911,7 +1966,10 @@ pub fn solve_post_erosion_lakes_204(
     let mut fill_vol_all_m3 = 0.0f64;
     let mut sed_vol_all_m3 = 0.0f64;
 
-    for _pass in 0..6 {
+    for _pass in 0..8 {
+        // First absorb any connected underwater sites into kept Closed lakes
+        absorb_closed_underwater(&z204_after, &mut lakes, &mut site_kept_lake, &mut is_kept_cell, &mut kept_exit_z);
+
         let ext_post = extract_voronoi_basins(
             mesh204,
             &z204_after,
@@ -1925,8 +1983,78 @@ pub fn solve_post_erosion_lakes_204(
             params.metric_river_min_m2,
         );
 
+        // B1: Before filling ANY hollow, check if it directly connects below water level to an
+        // existing kept non-Dry lake (Open or Closed). If so, absorb its underwater sites into
+        // that lake instead of treating it as a separate hollow to fill up to water level!
+        let mut absorbed_any = false;
+        let mut hollow_absorbed = vec![false; ext_post.basins.len()];
+        for (bi, b) in ext_post.basins.iter().enumerate() {
+            let mut host_lake: Option<usize> = None;
+            if b.spill_parent >= 0 {
+                let sp_own = site_kept_lake[b.spill_parent as usize];
+                if sp_own >= 0 {
+                    let li = sp_own as usize;
+                    if lakes[li].state != LakeState::Dry && b.spill_m <= lakes[li].level_m + 0.5 {
+                        host_lake = Some(li);
+                    }
+                }
+            }
+            if host_lake.is_none() {
+                // Also check direct neighbor contact with a kept non-Dry lake at/above spill_m
+                'nb: for &u in &b.members {
+                    if z204_after[u] > b.spill_m + 0.05 {
+                        continue;
+                    }
+                    let mut found: Option<usize> = None;
+                    mesh204.for_each_neighbor(u, |v, _| {
+                        let own = site_kept_lake[v];
+                        if own >= 0 {
+                            let li = own as usize;
+                            if lakes[li].state != LakeState::Dry && b.spill_m <= lakes[li].level_m + 0.5 {
+                                found = Some(li);
+                            }
+                        }
+                    });
+                    if found.is_some() {
+                        host_lake = found;
+                        break 'nb;
+                    }
+                }
+            }
+            if let Some(li) = host_lake {
+                let lvl = lakes[li].level_m;
+                let mut added_any = false;
+                for &u in &b.members {
+                    if !outlet[u] && site_kept_lake[u] < 0 && z204_after[u] <= lvl + 0.05 {
+                        site_kept_lake[u] = li as i32;
+                        is_kept_cell[u] = true;
+                        kept_exit_z[u] = Some(lvl);
+                        let (gx, gy) = mesh204.global_pos(u);
+                        lakes[li].wet_sites.push(u);
+                        lakes[li].members_pos.push((gx, gy, z204_after[u]));
+                        lakes[li].bbox_mesh.0 = lakes[li].bbox_mesh.0.min(gx);
+                        lakes[li].bbox_mesh.1 = lakes[li].bbox_mesh.1.min(gy);
+                        lakes[li].bbox_mesh.2 = lakes[li].bbox_mesh.2.max(gx);
+                        lakes[li].bbox_mesh.3 = lakes[li].bbox_mesh.3.max(gy);
+                        added_any = true;
+                    }
+                }
+                if added_any {
+                    lakes[li].in_region_box = bbox_overlaps(lakes[li].bbox_mesh, rx0_204, ry0_204, rx1_204, ry1_204);
+                    hollow_absorbed[bi] = true;
+                    absorbed_any = true;
+                }
+            }
+        }
+        if absorbed_any {
+            continue;
+        }
+
         let mut big_ids: Vec<usize> = (0..ext_post.basins.len())
             .filter(|&bi| {
+                if hollow_absorbed[bi] {
+                    return false;
+                }
                 let b = &ext_post.basins[bi];
                 let a_km2 = b.area_m2 * 1.0e-6;
                 a_km2 >= params.lake_min_area_km2 && b.max_depth_m >= params.lake_min_depth_m
@@ -1955,20 +2083,26 @@ pub fn solve_post_erosion_lakes_204(
 
             if params.lake_age_post_m > 0.0 && fill_vol_m3 > sed_vol_m3 {
                 // Rule 19: sediment does NOT fill this hollow -> it stays a lake or dry basin (Rules 4 & 18)!
+                let li = lakes.len();
                 let (st, lvl, a_km2, q_out, ev) = solve_water_balance(b, 1.0, 0.25);
                 for &u in &b.members {
                     is_kept_cell[u] = true;
                     match st {
                         LakeState::Open => {
                             kept_exit_z[u] = Some(z204_after[u].max(lvl));
+                            if z204_after[u] <= lvl + 0.05 {
+                                site_kept_lake[u] = li as i32;
+                            }
                         }
                         LakeState::Closed => {
                             if z204_after[u] <= lvl + 0.05 {
                                 kept_exit_z[u] = Some(lvl);
+                                site_kept_lake[u] = li as i32;
                             }
                         }
                         LakeState::Dry => {
                             kept_exit_z[u] = Some(z204_after[u]);
+                            site_kept_lake[u] = li as i32;
                         }
                     }
                 }
@@ -2322,6 +2456,7 @@ pub fn extract_lakes_102(
     w: usize,
     h: usize,
     cell_m: f64,
+    max_shore_raise_m: f64,
     report: &mut LakeGateReport,
 ) -> (Vec<u8>, Vec<u32>, Vec<f32>, Vec<f32>) {
     let n = w * h;
@@ -2329,6 +2464,50 @@ pub fn extract_lakes_102(
     let mut lake_owner = vec![u32::MAX; n];
     let mut z102_ground = z102_ground_in.to_vec();
     let mut z102_water = z102_ground_in.to_vec();
+
+    // B2: Distinguish true ocean (`z <= 0` outside kept lake basins, connected to box edge)
+    // from deep inland lake floors that dip below 0 m (e.g. FootEsouth (220,14) at -1.9 m).
+    let mut any_lake_wet_204: HashSet<usize> = HashSet::new();
+    for lk in lakes {
+        if lk.state != LakeState::Dry {
+            for &u in &lk.wet_sites {
+                any_lake_wet_204.insert(u);
+            }
+        }
+    }
+    let mut is_ocean_102 = vec![false; n];
+    {
+        let mut oq = VecDeque::new();
+        for p in 0..n {
+            let x = p % w;
+            let y = p / w;
+            if (x == 0 || y == 0 || x + 1 == w || y + 1 == h) && f64::from(z102_ground[p]) <= 0.0 {
+                let qx = (x0 + x) as f64 * 0.5 + 0.25;
+                let qy = (y0 + y) as f64 * 0.5 + 0.25;
+                let in_lake = mesh204.nearest_site_5x5(qx, qy).is_some_and(|(u, _)| any_lake_wet_204.contains(&u));
+                if !in_lake {
+                    is_ocean_102[p] = true;
+                    oq.push_back(p);
+                }
+            }
+        }
+        while let Some(p) = oq.pop_front() {
+            let x = p % w;
+            let y = p / w;
+            for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                let nx = x as isize + dx;
+                let ny = y as isize + dy;
+                if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                    continue;
+                }
+                let np = ny as usize * w + nx as usize;
+                if !is_ocean_102[np] && f64::from(z102_ground[np]) <= 0.0 {
+                    is_ocean_102[np] = true;
+                    oq.push_back(np);
+                }
+            }
+        }
+    }
 
     // Process lakes in deterministic ascending level order (downstream first, Rule 21)
     let mut order: Vec<usize> = (0..lakes.len()).collect();
@@ -2380,11 +2559,11 @@ pub fn extract_lakes_102(
                         continue;
                     }
                     let p = ny as usize * w + nx as usize;
-                    if lake_owner[p] != u32::MAX {
+                    if lake_owner[p] != u32::MAX || is_ocean_102[p] {
                         continue;
                     }
                     let zp = f64::from(z102_ground[p]);
-                    if zp > 0.0 && zp < target_lvl && seed_set.insert(p) {
+                    if zp < target_lvl && seed_set.insert(p) {
                         seeds.push(p);
                     }
                 }
@@ -2424,15 +2603,11 @@ pub fn extract_lakes_102(
                     if seen.contains(&np) {
                         continue;
                     }
-                    if lake_owner[np] != u32::MAX {
+                    if lake_owner[np] != u32::MAX || is_ocean_102[np] {
                         leaked = true;
                         continue;
                     }
                     let zn = f64::from(z102_ground[np]);
-                    if zn <= 0.0 {
-                        leaked = true;
-                        continue;
-                    }
                     if zn < target_lvl {
                         seen.insert(np);
                         queue.push_back(np);
@@ -2501,6 +2676,7 @@ pub fn extract_lakes_102(
                     && sy <= by1
                     && in_collar[(sy - by0) * bw + (sx - bx0)]
                     && !touches_foreign_lake(sp)
+                    && !is_ocean_102[sp]
                 {
                     seen.insert(sp);
                     queue.push_back(sp);
@@ -2517,22 +2693,23 @@ pub fn extract_lakes_102(
                         continue;
                     }
                     let np = ny as usize * w + nx as usize;
-                    if seen.contains(&np) || lake_owner[np] != u32::MAX || touches_foreign_lake(np) {
+                    if seen.contains(&np) || lake_owner[np] != u32::MAX || touches_foreign_lake(np) || is_ocean_102[np] {
                         continue;
                     }
                     if !in_collar[(ny as usize - by0) * bw + (nx as usize - bx0)] {
                         continue;
                     }
                     let zn = f64::from(z102_ground[np]);
-                    if zn > 0.0 && zn < target_lvl {
+                    if zn < target_lvl {
                         seen.insert(np);
                         queue.push_back(np);
                     }
                 }
             }
 
-            // Absorb any small completely-enclosed interior underwater pockets (`<= 64` px, `z < target_lvl`)
-            // so a Voronoi collar gap inside a deep lake floor is never raised into an artificial dry pillar!
+            // B1/B2: Absorb any completely-enclosed interior underwater pocket (`z < target_lvl`) bounded by
+            // `seen` and high dry ground (`z >= target_lvl`), so a Voronoi collar gap inside a deep lake floor
+            // is never left dry and raised into an artificial pillar!
             let mut pocket_checked: HashSet<usize> = HashSet::new();
             let mut extra_wet: Vec<usize> = Vec::new();
             for &p in &bounded {
@@ -2543,12 +2720,13 @@ pub fn extract_lakes_102(
                     let ny = y as isize + dy;
                     if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize { continue; }
                     let np = ny as usize * w + nx as usize;
-                    if seen.contains(&np) || lake_owner[np] != u32::MAX || !pocket_checked.insert(np) {
+                    if seen.contains(&np) || lake_owner[np] != u32::MAX || is_ocean_102[np] || !pocket_checked.insert(np) {
                         continue;
                     }
                     let zn = f64::from(z102_ground[np]);
-                    if zn <= 0.0 || zn >= target_lvl { continue; }
-                    // Mini-BFS: if every cell in this underwater pocket stays enclosed by `seen` and `len <= 64`, absorb it!
+                    if zn >= target_lvl { continue; }
+                    // Mini-BFS over underwater cells (`zv < target_lvl`): dry land (`zv >= target_lvl`) is a valid rim!
+                    // Only hitting box edge, ocean, another lake, or >4096 px means the pocket escaped outside the lake.
                     let mut pcells = Vec::new();
                     let mut pq = VecDeque::new();
                     let mut pset = HashSet::new();
@@ -2557,7 +2735,7 @@ pub fn extract_lakes_102(
                     let mut escaped = false;
                     while let Some(u) = pq.pop_front() {
                         pcells.push(u);
-                        if pcells.len() > 64 {
+                        if pcells.len() > 4096 {
                             escaped = true;
                             break;
                         }
@@ -2572,7 +2750,7 @@ pub fn extract_lakes_102(
                             let vy = (uy as isize + oy) as usize;
                             let vp = vy * w + vx;
                             if seen.contains(&vp) || pset.contains(&vp) { continue; }
-                            if lake_owner[vp] != u32::MAX {
+                            if lake_owner[vp] != u32::MAX || is_ocean_102[vp] {
                                 escaped = true;
                                 break;
                             }
@@ -2581,9 +2759,6 @@ pub fn extract_lakes_102(
                                 pset.insert(vp);
                                 pocket_checked.insert(vp);
                                 pq.push_back(vp);
-                            } else {
-                                escaped = true;
-                                break;
                             }
                         }
                         if escaped { break; }
@@ -2599,7 +2774,7 @@ pub fn extract_lakes_102(
             }
             bounded.extend(extra_wet);
 
-            // Inspect all non-outlet boundary neighbors `q` of `bounded` (Rule 21 + A2 slope safety check!)
+            // Inspect all non-outlet boundary neighbors `q` of `bounded` (Rule 21 + A2/B2 dam safety check!)
             let spx = lk.spill_pos.0 * 2.0 - 0.5 - x0 as f64;
             let spy = lk.spill_pos.1 * 2.0 - 0.5 - y0 as f64;
             let mut bnd_total = 0usize;
@@ -2636,16 +2811,40 @@ pub fn extract_lakes_102(
                 }
             }
 
-            // A2 safety check: NEVER paint a water slab floating >35 m over an open mountainside!
+            // A2/B2 safety check: NEVER paint a water slab floating >35 m over an open mountainside; report position!
+            let flx = lk.floor_pos.0 * 2.0 - 0.5 - x0 as f64;
+            let fly = lk.floor_pos.1 * 2.0 - 0.5 - y0 as f64;
             if lk.state != LakeState::Dry && bnd_total > 0 && bnd_deep_drop * 4 > bnd_total {
+                println!(
+                    "  [B2 REJ_SLOPE] lake id={} state={:?} lvl={:.1}m area={:.2}km2 pos=({:.0},{:.0}) deep_bnd={}/{} (kept on mesh, no water on store)",
+                    lk.id, lk.state, target_lvl, lk.area_km2, flx, fly, bnd_deep_drop, bnd_total
+                );
                 rejected_slope += 1;
                 continue;
             }
 
-            // Rule 21: record smooth shore raise beyond the non-outlet outline
+            // Rule 21 / B2: raise only low spots (`<= max_shore_raise_m`); report any high dam instead of building it!
             if lk.state != LakeState::Dry {
+                let mut high_dam_cnt = 0usize;
+                let mut high_dam_max = 0.0f64;
+                let mut high_dam_xy = (0usize, 0usize);
+                for &(np, raise_m) in &bnd_to_raise {
+                    if lake_owner[np] == u32::MAX && raise_m > max_shore_raise_m {
+                        high_dam_cnt += 1;
+                        if raise_m > high_dam_max {
+                            high_dam_max = raise_m;
+                            high_dam_xy = (np % w, np / w);
+                        }
+                    }
+                }
+                if high_dam_cnt > 0 {
+                    println!(
+                        "  [B2 HIGH_DAM] lake id={} state={:?} lvl={:.1}m area={:.2}km2 floor=({:.0},{:.0}) max_needed={:.1}m at ({},{}) cells_over_{:.0}m={} (dam NOT built)",
+                        lk.id, lk.state, target_lvl, lk.area_km2, flx, fly, high_dam_max, high_dam_xy.0, high_dam_xy.1, max_shore_raise_m, high_dam_cnt
+                    );
+                }
                 for (np, raise_m) in bnd_to_raise {
-                    if lake_owner[np] == u32::MAX && raise_m > shore_raise_target[np] {
+                    if lake_owner[np] == u32::MAX && raise_m <= max_shore_raise_m && raise_m > shore_raise_target[np] {
                         shore_raise_target[np] = raise_m;
                         shore_raise_owner[np] = li as u32;
                         total_shore_raised += 1;

@@ -1207,16 +1207,37 @@ pub fn solve_coarse_814(
     })
 }
 
-/// Evaluates the 204 m Approach C box (plus `margin_204_cells` overlap) on top of a given `Coarse814Result`,
-/// then transfers smoothly to `102 m` (NO K7!) and stores `B3` (`L = quantise(z - B_611m)`).
-pub fn run_fine_204_from_coarse(
+/// Per-tile 204 m ground erosion result (Spec v18 Rule 45: tiles compute ground independently with 15 km overlap).
+pub struct Tile204Ground {
+    pub region: RegionDef,
+    pub x0: usize,
+    pub y0: usize,
+    pub w: usize,
+    pub h: usize,
+    pub cell_m: f64,
+    pub rx0_204: f64,
+    pub ry0_204: f64,
+    pub rx1_204: f64,
+    pub ry1_204: f64,
+    pub base_102: Vec<f32>,
+    pub stored_base_l: Vec<f32>,
+    pub surf_102: Vec<f32>,
+    pub mesh204: CompactVoronoi,
+    pub base204: Vec<f32>,
+    pub z204: Vec<f64>,
+    pub stages: Vec<StageSurface>,
+    pub t_chain: Instant,
+}
+
+/// Evaluates Stages 1–5 (per-tile 204 m ground pass with `margin_204_cells` overlap) on top of `coarse`.
+pub fn solve_tile_204_ground(
     def: &WorldDefinition,
     inputs: &BakeInputs,
     region: RegionDef,
     coarse: &Coarse814Result,
     params: &Params,
     cache_dir: &Path,
-) -> Result<RunOutput, String> {
+) -> Result<Tile204Ground, String> {
     let layout = RegionLayout::PRODUCTION;
     let threads = params.threads.max(1);
     let entry = RegionEntry {
@@ -1752,7 +1773,11 @@ pub fn run_fine_204_from_coarse(
     for y in 0..h_204 {
         for x in 0..w_204 {
             let i = y * w_204 + x;
-            if x == 0 || y == 0 || x + 1 == w_204 || y + 1 == h_204 || z204[i] <= 0.0 || fixed_bed[i].is_some() {
+            let in_pre_lake = pre_lakes_204.as_ref().is_some_and(|pl| pl.is_any_lake_cell[i]);
+            if (!in_pre_lake && (x == 0 || y == 0 || x + 1 == w_204 || y + 1 == h_204))
+                || z204[i] <= 0.0
+                || fixed_bed[i].is_some()
+            {
                 outlet204[i] = true;
             }
         }
@@ -1816,94 +1841,247 @@ pub fn run_fine_204_from_coarse(
         elapsed_s: t5_s,
     });
 
-    // Stage 6 (Step 5 — Lakes, Spec v18 Rules 4, 13–22): post-erosion hollow decisions,
-    // Rule 19 smooth valley fills, Rule 21 102 m lake outlines, and Gate G4 checks (W3, W12).
-    let (surf_102_final, lake_mask_l, lake_count, lake_report) = if params.switches.lakes {
-        let t6 = Instant::now();
-        let mut runoff_204_m_s = vec![0.0f64; n204];
-        let mut evap_204_m_s = vec![0.0f64; n204];
-        let evap_scale = params.lake_evap_scale;
-        let mesh204_ref2 = &mesh204;
-        std::thread::scope(|s| {
-            for (ci, (rc, ec)) in runoff_204_m_s
-                .chunks_mut(rows_t * w_204)
-                .zip(evap_204_m_s.chunks_mut(rows_t * w_204))
-                .enumerate()
-            {
-                s.spawn(move || {
-                    let start = ci * rows_t * w_204;
-                    for local in 0..rc.len() {
-                        let d = mesh204_ref2.site_dir(start + local);
-                        let (r, e) = crate::lakes::site_climate_rates(inputs, d, evap_scale);
-                        rc[local] = r;
-                        ec[local] = e;
-                    }
-                });
-            }
-        });
+    Ok(Tile204Ground {
+        region,
+        x0,
+        y0,
+        w,
+        h,
+        cell_m,
+        rx0_204,
+        ry0_204,
+        rx1_204,
+        ry1_204,
+        base_102,
+        stored_base_l,
+        surf_102,
+        mesh204,
+        base204,
+        z204,
+        stages,
+        t_chain,
+    })
+}
 
-        // Seed 204 m box-edge inflows from coarse 814 m catchments entering across the 204 m window edge
-        let mut seed_area_204 = vec![0.0f64; n204];
-        let mut seed_q_204 = vec![0.0f64; n204];
-        let in_x0 = (i0_204 + 1) as f64;
-        let in_y0 = (j0_204 + 1) as f64;
-        let in_x1 = (i0_204 + w_204 - 1) as f64;
-        let in_y1 = (j0_204 + h_204 - 1) as f64;
-        let inside_204 = |x: f64, y: f64| x >= in_x0 && x < in_x1 && y >= in_y0 && y < in_y1;
-        for u in 0..coarse.mesh.len() {
-            let r = coarse.recv_814[u];
-            if r < 0 || coarse.geo_area_814[u] <= 0.0 {
-                continue;
-            }
-            let (ux8, uy8) = coarse.mesh.global_pos(u);
-            let (vx8, vy8) = coarse.mesh.global_pos(r as usize);
-            let ux = ux8 * FINE204_PER_814 as f64;
-            let uy = uy8 * FINE204_PER_814 as f64;
-            let vx = vx8 * FINE204_PER_814 as f64;
-            let vy = vy8 * FINE204_PER_814 as f64;
-            if !inside_204(ux, uy) && inside_204(vx, vy) {
-                if let Some((idx, _)) = mesh204.nearest_site_5x5(vx, vy) {
-                    seed_area_204[idx] += coarse.geo_area_814[u];
-                    seed_q_204[idx] += coarse.q_m3s_814[u];
+/// Rule 45 (B3): Stitches independently solved per-tile 204 m ground passes into ONE shared
+/// 204 m Voronoi union graph so tile edges are never hollow exits and giant basins solve once.
+pub fn build_shared_union_204(
+    tiles: &[&Tile204Ground],
+    seed: u64,
+    face: u8,
+    threads: usize,
+) -> (CompactVoronoi, Vec<f32>, Vec<f64>) {
+    let layout = RegionLayout::PRODUCTION;
+    let face_204 = layout.regional * FINE204_PER_814;
+    let dx_204 = tiles[0].cell_m * LOCAL_PER_204 as f64;
+    let i0_u = tiles.iter().map(|t| t.mesh204.i0).min().unwrap();
+    let j0_u = tiles.iter().map(|t| t.mesh204.j0).min().unwrap();
+    let i1_u = tiles.iter().map(|t| t.mesh204.i0 + t.mesh204.w).max().unwrap();
+    let j1_u = tiles.iter().map(|t| t.mesh204.j0 + t.mesh204.h).max().unwrap();
+    let w_u = i1_u - i0_u;
+    let h_u = j1_u - j0_u;
+
+    let mesh_u = CompactVoronoi::build(seed, face, LEVEL_TAG_204, face_204, dx_204, i0_u, j0_u, w_u, h_u, threads);
+    let n_u = mesh_u.len();
+    let mut base_u = vec![0.0f32; n_u];
+    let mut z_u = vec![0.0f64; n_u];
+    let mut overlap_cnt = 0usize;
+    let mut overlap_max_dz = 0.0f64;
+
+    for gy in 0..h_u {
+        let gj = j0_u + gy;
+        for gx in 0..w_u {
+            let gi = i0_u + gx;
+            let u = gy * w_u + gx;
+            let mut best_margin: isize = -1;
+            let mut best_b = 0.0f32;
+            let mut best_z = 0.0f64;
+            let mut first_inner_z: Option<f64> = None;
+            for tile in tiles {
+                let m = &tile.mesh204;
+                if gi >= m.i0 && gi < m.i0 + m.w && gj >= m.j0 && gj < m.j0 + m.h {
+                    let lx = gi - m.i0;
+                    let ly = gj - m.j0;
+                    let idx = ly * m.w + lx;
+                    let edge_d = lx.min(m.w - 1 - lx).min(ly).min(m.h - 1 - ly) as isize;
+                    if edge_d >= 74 {
+                        if let Some(prev_z) = first_inner_z {
+                            overlap_cnt += 1;
+                            let dz = libm::fabs(tile.z204[idx] - prev_z);
+                            if dz > overlap_max_dz {
+                                overlap_max_dz = dz;
+                            }
+                        } else {
+                            first_inner_z = Some(tile.z204[idx]);
+                        }
+                    }
+                    if edge_d > best_margin {
+                        best_margin = edge_d;
+                        best_b = tile.base204[idx];
+                        best_z = tile.z204[idx];
+                    }
                 }
             }
+            base_u[u] = best_b;
+            z_u[u] = best_z;
         }
+    }
+    println!(
+        "  [Rule 45 SHARED 204m GRAPH] union={}x{} ({} tiles), inner-15km pre-lake z204 overlap: {} sites, max|dz|={:.4}m",
+        w_u,
+        h_u,
+        tiles.len(),
+        overlap_cnt,
+        overlap_max_dz
+    );
+    (mesh_u, base_u, z_u)
+}
 
-        let post = crate::lakes::solve_post_erosion_lakes_204(
-            &mesh204,
-            &z204,
-            &runoff_204_m_s,
-            &evap_204_m_s,
-            &seed_area_204,
-            &seed_q_204,
-            &coarse.rivers_50km2,
-            coarse.pre_lakes.as_ref(),
-            rx0_204,
-            ry0_204,
-            rx1_204,
-            ry1_204,
-            params,
-        );
+/// Rule 45 (B3): Solves post-erosion hollows & lakes ONCE on the shared 204 m Voronoi graph.
+#[allow(clippy::too_many_arguments)]
+pub fn solve_shared_204_lakes(
+    inputs: &BakeInputs,
+    coarse: &Coarse814Result,
+    mesh_u: &CompactVoronoi,
+    z_u: &[f64],
+    rx0_204: f64,
+    ry0_204: f64,
+    rx1_204: f64,
+    ry1_204: f64,
+    params: &Params,
+) -> (crate::lakes::PostErosionLakes204, f64) {
+    let t6 = Instant::now();
+    let n204 = mesh_u.len();
+    let w_204 = mesh_u.w;
+    let h_204 = mesh_u.h;
+    let i0_204 = mesh_u.i0;
+    let j0_204 = mesh_u.j0;
+    let threads = params.threads.max(1);
+    let rows_t = h_204.div_ceil(threads).max(1);
 
-        // Smooth 204m -> 102m MLS of sill-cut ground (0.016 outward flare -> zero W12 walls),
-        // followed by wall-free pointwise max(surf_102_cut, F_102) inside Rule 19 filled hollows!
+    let mut runoff_204_m_s = vec![0.0f64; n204];
+    let mut evap_204_m_s = vec![0.0f64; n204];
+    let evap_scale = params.lake_evap_scale;
+    std::thread::scope(|s| {
+        for (ci, (rc, ec)) in runoff_204_m_s
+            .chunks_mut(rows_t * w_204)
+            .zip(evap_204_m_s.chunks_mut(rows_t * w_204))
+            .enumerate()
+        {
+            s.spawn(move || {
+                let start = ci * rows_t * w_204;
+                for local in 0..rc.len() {
+                    let d = mesh_u.site_dir(start + local);
+                    let (r, e) = crate::lakes::site_climate_rates(inputs, d, evap_scale);
+                    rc[local] = r;
+                    ec[local] = e;
+                }
+            });
+        }
+    });
+
+    // Seed 204 m outer-edge inflows from coarse 814 m catchments entering across the shared 204 m window edge
+    let mut seed_area_204 = vec![0.0f64; n204];
+    let mut seed_q_204 = vec![0.0f64; n204];
+    let in_x0 = (i0_204 + 1) as f64;
+    let in_y0 = (j0_204 + 1) as f64;
+    let in_x1 = (i0_204 + w_204 - 1) as f64;
+    let in_y1 = (j0_204 + h_204 - 1) as f64;
+    let inside_204 = |x: f64, y: f64| x >= in_x0 && x < in_x1 && y >= in_y0 && y < in_y1;
+    for u in 0..coarse.mesh.len() {
+        let r = coarse.recv_814[u];
+        if r < 0 || coarse.geo_area_814[u] <= 0.0 {
+            continue;
+        }
+        let (ux8, uy8) = coarse.mesh.global_pos(u);
+        let (vx8, vy8) = coarse.mesh.global_pos(r as usize);
+        let ux = ux8 * FINE204_PER_814 as f64;
+        let uy = uy8 * FINE204_PER_814 as f64;
+        let vx = vx8 * FINE204_PER_814 as f64;
+        let vy = vy8 * FINE204_PER_814 as f64;
+        if !inside_204(ux, uy) && inside_204(vx, vy) {
+            if let Some((idx, _)) = mesh_u.nearest_site_5x5(vx, vy) {
+                seed_area_204[idx] += coarse.geo_area_814[u];
+                seed_q_204[idx] += coarse.q_m3s_814[u];
+            }
+        }
+    }
+
+    let post = crate::lakes::solve_post_erosion_lakes_204(
+        mesh_u,
+        z_u,
+        &runoff_204_m_s,
+        &evap_204_m_s,
+        &seed_area_204,
+        &seed_q_204,
+        &coarse.rivers_50km2,
+        coarse.pre_lakes.as_ref(),
+        rx0_204,
+        ry0_204,
+        rx1_204,
+        ry1_204,
+        params,
+    );
+    (post, t6.elapsed().as_secs_f64())
+}
+
+/// Finishes Stage 6 (102 m lake extraction) & Stage 8 (Rule 34 storage) for one tile from a shared 204 m solve.
+pub fn finish_tile_102_from_204(
+    mut tile: Tile204Ground,
+    mesh_shared: &CompactVoronoi,
+    base_shared: &[f32],
+    z_shared: &[f64],
+    post_opt: Option<(&crate::lakes::PostErosionLakes204, f64)>,
+    params: &Params,
+) -> RunOutput {
+    let threads = params.threads.max(1);
+    let r204 = params.mls_r_204_to_102;
+    let (x0, y0, w, h, cell_m) = (tile.x0, tile.y0, tile.w, tile.h, tile.cell_m);
+
+    // Pre-lake 102 m reference on the same shared 204 m domain (bit-identical to `tile.surf_102` for single-tile runs)
+    let surf_102_pre_lake = if mesh_shared.len() == tile.mesh204.len()
+        && mesh_shared.i0 == tile.mesh204.i0
+        && mesh_shared.j0 == tile.mesh204.j0
+    {
+        tile.surf_102.clone()
+    } else {
+        let delta_pre: Vec<f32> = z_shared
+            .iter()
+            .zip(base_shared)
+            .map(|(&z, &b)| (z - f64::from(b)) as f32)
+            .collect();
+        let mut s = vec![0.0f32; w * h];
+        let base_102_ref = &tile.base_102;
+        par_fill_f32(&mut s, w, threads, &|p| {
+            let lx = x0 + p % w;
+            let ly = y0 + p / w;
+            let qx = (lx as f64 + 0.5) / LOCAL_PER_204 as f64;
+            let qy = (ly as f64 + 0.5) / LOCAL_PER_204 as f64;
+            f64::from(base_102_ref[p]) + mesh_shared.eval_mls(&delta_pre, qx, qy, r204)
+        });
+        s
+    };
+
+    let (surf_102_final, lake_mask_l, lake_count, lake_report) = if let Some((post, t_post_s)) = post_opt {
+        let t6 = Instant::now();
         let delta204_cut: Vec<f32> = post
             .z204_cut
             .iter()
-            .zip(&base204)
+            .zip(base_shared)
             .map(|(&z, &b)| (z - f64::from(b)) as f32)
             .collect();
         let mut surf_102_cut = vec![0.0f32; w * h];
+        let base_102_ref = &tile.base_102;
         par_fill_f32(&mut surf_102_cut, w, threads, &|p| {
             let lx = x0 + p % w;
             let ly = y0 + p / w;
             let qx = (lx as f64 + 0.5) / LOCAL_PER_204 as f64;
             let qy = (ly as f64 + 0.5) / LOCAL_PER_204 as f64;
-            f64::from(base_102[p]) + mesh204.eval_mls(&delta204_cut, qx, qy, r204)
+            f64::from(base_102_ref[p]) + mesh_shared.eval_mls(&delta204_cut, qx, qy, r204)
         });
 
         let surf_102_ground_raw = crate::lakes::apply_filled_hollows_to_102(
-            &mesh204,
+            mesh_shared,
             &surf_102_cut,
             &post.filled_hollows,
             x0,
@@ -1912,9 +2090,9 @@ pub fn run_fine_204_from_coarse(
             h,
         );
 
-        let mut report = post.report;
+        let mut report = post.report.clone();
         let (mask_102, owner_102, surf_102_ground_adj, surf_102_water) = crate::lakes::extract_lakes_102(
-            &mesh204,
+            mesh_shared,
             &post.lakes,
             &surf_102_ground_raw,
             x0,
@@ -1922,11 +2100,12 @@ pub fn run_fine_204_from_coarse(
             w,
             h,
             cell_m,
+            params.lake_max_shore_raise_m,
             &mut report,
         );
-        let t6_s = t6.elapsed().as_secs_f64();
+        let t6_s = t_post_s + t6.elapsed().as_secs_f64();
 
-        stages.push(StageSurface {
+        tile.stages.push(StageSurface {
             id: "06_lakes".into(),
             title: "6 LAKES (102M)".into(),
             z: surf_102_water.clone(),
@@ -1937,18 +2116,15 @@ pub fn run_fine_204_from_coarse(
             surf_102_water,
             mask_102,
             n_lakes,
-            Some((post.lakes, post.z204_after, owner_102, surf_102_ground_adj, report, t6_s)),
+            Some((owner_102, surf_102_ground_adj, report, t6_s)),
         )
     } else {
-        (surf_102.clone(), vec![0u8; w * h], 0usize, None)
+        (surf_102_pre_lake.clone(), vec![0u8; w * h], 0usize, None)
     };
 
     // Stage 8: Spec v16 Rule 34 storage (`L = surf_102_final - B_611m`), per-tile i16 range-adaptive step
-    // aligned to global 768x768 K7 tiles (`2 B/sample + 8 B/tile = 2.000014 B/cell`).
-    // Avoids the fixed 0.25 m step whose rounding error locked to the 611 m base on flat plains,
-    // and never overflows i16 on alpine mountains (where fixed 1/32 m overflows at +/-1024 m).
-    let l_vs_stored: Vec<f32> = surf_102_final.iter().zip(&stored_base_l).map(|(&z, &b)| z - b).collect();
-    let tile_px = 768usize; // production K7 tile width in 102 m cells (96 reg * 8)
+    let l_vs_stored: Vec<f32> = surf_102_final.iter().zip(&tile.stored_base_l).map(|(&z, &b)| z - b).collect();
+    let tile_px = 768usize;
     let tx0 = x0 / tile_px;
     let tx1 = (x0 + w - 1) / tile_px;
     let ty0 = y0 / tile_px;
@@ -1999,7 +2175,7 @@ pub fn run_fine_204_from_coarse(
     }
     println!(
         "  [STORAGE Rule 34 {}] per-768-tile i16: max|L|={:.1}m (1/32m i16 overflow={}), max_tile_range={:.1}m, step={:.2}..{:.2}mm, max_err={:.2}mm | cost=2.000014 B/cell (+8 B/tile)",
-        region.name,
+        tile.region.name,
         max_abs_l,
         max_abs_l > 1023.96875,
         max_tile_range,
@@ -2007,10 +2183,9 @@ pub fn run_fine_204_from_coarse(
         max_step_m * 1000.0,
         max_quant_err_m * 1000.0,
     );
-    let final_bl: Vec<f32> = stored_base_l.iter().zip(&stored_l).map(|(&b, &l)| b + l).collect();
+    let final_bl: Vec<f32> = tile.stored_base_l.iter().zip(&stored_l).map(|(&b, &l)| b + l).collect();
 
-    // Honestly evaluate W3 & W12 (outlet on 204 m mesh for G4 + store preview; flat/closed/no_wall/W12 on `08_final_bl`)!
-    let lake_report = if let Some((lakes_post, z204_after, owner_102, surf_102_ground_adj, mut rep, t6_s)) = lake_report {
+    let lake_report = if let (Some((post, _)), Some((owner_102, surf_102_ground_adj, mut rep, t6_s))) = (post_opt, lake_report) {
         let final_bl_f64: Vec<f64> = final_bl.iter().map(|&v| f64::from(v)).collect();
         let (hydro_bl, _, _, _, _, _, _, _) = crate::metrics::analyze_hydro(
             &final_bl_f64,
@@ -2021,11 +2196,11 @@ pub fn run_fine_204_from_coarse(
             Some(&lake_mask_l),
         );
         crate::lakes::measure_w3_w12_on_store(
-            &mesh204,
-            &z204_after,
-            &lakes_post,
+            mesh_shared,
+            &post.z204_after,
+            &post.lakes,
             &owner_102,
-            &surf_102,
+            &surf_102_pre_lake,
             &surf_102_ground_adj,
             &final_bl,
             x0,
@@ -2038,7 +2213,7 @@ pub fn run_fine_204_from_coarse(
         );
         println!(
             "  [G4 LAKES {}] pre_814: cand={} kept={} rm(sh={} riv={} sed={} ch={}) | post_204 BEFORE sed: lakes={} riv={:.1}km | AFTER (age={:.1}m): lakes={} (open={} closed={} dry={}) rm(sh={} riv={} sed={} ch={}) sed_prom={} filled={} | vol(fill={:.3}km3 vs sed={:.3}km3; all {:.3}/{:.3}km3) ({:.2}s)",
-            region.name,
+            tile.region.name,
             rep.pre_lakes_candidates,
             rep.pre_lakes_kept,
             rep.pre_lakes_shore_removed,
@@ -2066,7 +2241,7 @@ pub fn run_fine_204_from_coarse(
         );
         println!(
             "  [A1 HOLLOWS 204m {}] before: {} ({:.1}km2, max={:.1}m) -> after: {} ({:.1}km2, max={:.1}m) [all-window after: {} ({:.1}km2, max={:.1}m)]",
-            region.name,
+            tile.region.name,
             rep.hollows_before_count,
             rep.hollows_before_km2,
             rep.hollows_before_max_depth_m,
@@ -2079,7 +2254,7 @@ pub fn run_fine_204_from_coarse(
         );
         println!(
             "  [W3/W12 STORE {}] W3 checked={} outlet_204m={}/{} (store={}/{}) flat={}/{} (max_span={:.3}m) closed={}/{} no_wall(plain={}/{}, tol={}/{}, near={:.4}/far={:.4}) axis={:.1}% | shore_raise={}px(max={:.1}m) rej_slope={} | W12 walls={} max_run={:.2}km max_exc={:.1}m",
-            region.name,
+            tile.region.name,
             rep.w3_checked,
             rep.w3_outlet_ok, rep.w3_checked,
             rep.w3_outlet_store_ok, rep.w3_checked,
@@ -2100,7 +2275,7 @@ pub fn run_fine_204_from_coarse(
         if let Some(lk) = &rep.best_multi_inflow {
             println!(
                 "  [G4 BEST MULTI-INFLOW {}] state={} A={:.2}km2 depth={:.1}m lvl={:.1}m inflows={} Q_in={:.2} Q_out={:.2}m3/s",
-                region.name, lk.state.tag(), lk.area_km2, lk.max_depth_m, lk.level_m, lk.inflow_count, lk.q_in_m3s, lk.q_out_m3s
+                tile.region.name, lk.state.tag(), lk.area_km2, lk.max_depth_m, lk.level_m, lk.inflow_count, lk.q_in_m3s, lk.q_out_m3s
             );
         }
         Some(rep)
@@ -2108,28 +2283,67 @@ pub fn run_fine_204_from_coarse(
         None
     };
 
-    stages.push(StageSurface {
+    tile.stages.push(StageSurface {
         id: "08_final_bl".into(),
         title: "8 FINAL B+L (APP C)".into(),
         z: final_bl,
         elapsed_s: 0.0,
     });
 
-    Ok(RunOutput {
+    RunOutput {
         label: params.switches.label(),
-        region,
+        region: tile.region,
         margin: params.margin,
         x0,
         y0,
         w,
         h,
         cell_m,
-        stages,
+        stages: tile.stages,
         lake_mask_l,
         lake_count,
         lake_report,
-        total_s: t_chain.elapsed().as_secs_f64(),
-    })
+        total_s: tile.t_chain.elapsed().as_secs_f64(),
+    }
+}
+
+/// Evaluates the 204 m Approach C box (plus `margin_204_cells` overlap) on top of a given `Coarse814Result`,
+/// then transfers smoothly to `102 m` (NO K7!) and stores `B3` (`L = quantise(z - B_611m)`).
+pub fn run_fine_204_from_coarse(
+    def: &WorldDefinition,
+    inputs: &BakeInputs,
+    region: RegionDef,
+    coarse: &Coarse814Result,
+    params: &Params,
+    cache_dir: &Path,
+) -> Result<RunOutput, String> {
+    let tile = solve_tile_204_ground(def, inputs, region, coarse, params, cache_dir)?;
+    let post = if params.switches.lakes {
+        Some(solve_shared_204_lakes(
+            inputs,
+            coarse,
+            &tile.mesh204,
+            &tile.z204,
+            tile.rx0_204,
+            tile.ry0_204,
+            tile.rx1_204,
+            tile.ry1_204,
+            params,
+        ))
+    } else {
+        None
+    };
+    let mesh_clone = tile.mesh204.clone();
+    let base_clone = tile.base204.clone();
+    let z_clone = tile.z204.clone();
+    Ok(finish_tile_102_from_204(
+        tile,
+        &mesh_clone,
+        &base_clone,
+        &z_clone,
+        post.as_ref().map(|(p, t)| (p, *t)),
+        params,
+    ))
 }
 
 /// Convenience wrapper baking one region through Approach C (814 m + 204 m, no K7).
@@ -2396,15 +2610,31 @@ pub fn run_border_test(
     all_stats.push(si);
     visuals.push(vi);
 
-    // 3. Mesh Approach C (ONE shared 814 m landmass/window + independent 204 m boxes with +13.1 km overlap & fixed >=50 km^2 sinks!)
-    println!("  [G2 3/3] Mesh Approach C SHARED 814m landmass-domain + independent 204m boxes...");
+    // 3. Mesh Approach C (Spec v18 Rule 45 / B3: ONE shared 814 m landmass + independent per-tile 204 m ground
+    //    with 15 km overlap + ONE shared 204 m hollow/lake graph across tiles + independent per-tile 102 m extraction)
+    println!("  [G2 3/3] Mesh Approach C Rule 45 SHARED 814m + independent 204m ground + SHARED 204m hollow/lake graph...");
     let ri0 = box_a.i0 - params.margin;
     let rj0 = box_a.j0 - params.margin;
     let rw = box_b.i1 + params.margin - ri0 + 1;
     let rh = box_a.j1 + params.margin - rj0 + 1;
     let shared_coarse = solve_coarse_814(inputs, region.seed, region.face, ri0, rj0, rw, rh, &mp, cache_dir)?;
-    let ma_sh = run_fine_204_from_coarse(def, inputs, box_a, &shared_coarse, &mp, cache_dir)?;
-    let mb_sh = run_fine_204_from_coarse(def, inputs, box_b, &shared_coarse, &mp, cache_dir)?;
+    let (ma_sh, mb_sh) = if mp.switches.lakes {
+        let ta = solve_tile_204_ground(def, inputs, box_a, &shared_coarse, &mp, cache_dir)?;
+        let tb = solve_tile_204_ground(def, inputs, box_b, &shared_coarse, &mp, cache_dir)?;
+        let (mesh_u, base_u, z_u) = build_shared_union_204(&[&ta, &tb], region.seed, region.face, mp.threads.max(1));
+        let rx0_u = ta.rx0_204.min(tb.rx0_204);
+        let ry0_u = ta.ry0_204.min(tb.ry0_204);
+        let rx1_u = ta.rx1_204.max(tb.rx1_204);
+        let ry1_u = ta.ry1_204.max(tb.ry1_204);
+        let (post_u, t_post_s) = solve_shared_204_lakes(inputs, &shared_coarse, &mesh_u, &z_u, rx0_u, ry0_u, rx1_u, ry1_u, &mp);
+        let ra = finish_tile_102_from_204(ta, &mesh_u, &base_u, &z_u, Some((&post_u, t_post_s)), &mp);
+        let rb = finish_tile_102_from_204(tb, &mesh_u, &base_u, &z_u, Some((&post_u, t_post_s)), &mp);
+        (ra, rb)
+    } else {
+        let ra = run_fine_204_from_coarse(def, inputs, box_a, &shared_coarse, &mp, cache_dir)?;
+        let rb = run_fine_204_from_coarse(def, inputs, box_b, &shared_coarse, &mp, cache_dir)?;
+        (ra, rb)
+    };
     let (ss, vs) = measure_overlap(
         &ma_sh.stage("08_final_bl").expect("final").z,
         &mb_sh.stage("08_final_bl").expect("final").z,
