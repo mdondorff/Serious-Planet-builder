@@ -4,8 +4,8 @@
 use planet_core::cube::TangentWarp;
 use planet_core::{Face, TileId};
 use planet_generators::climate::{
-    analytic_climate, climate_tile, climate_version_word, f16_from_f32, f16_to_f32, ClimateTexture, SeaLevelLattice, CLIMATE_BYTES,
-    CLIMATE_CELLS, CLIMATE_EDGE, CLIMATE_TEXELS,
+    analytic_climate, climate_tile, climate_tile_direct_with, climate_version_word, f16_from_f32, f16_to_f32, ClimateTexture, FarRain,
+    SeaLevelLattice, CLIMATE_BYTES, CLIMATE_CELLS, CLIMATE_EDGE, CLIMATE_TEXELS, FAR_RAIN, RAIN_MEAN_MAX_LEVEL,
 };
 use planet_generators::compact::compact_tile_field;
 use planet_generators::global::{bake, read_tile_sample, GridSource};
@@ -447,5 +447,135 @@ fn the_temperature_at_a_height_is_the_sea_level_temperature_less_the_lapse() {
         let h = next() * 13_000.0 - 4_000.0;
         let t0 = temperature_c(seed, d, 0.0);
         assert!((temperature_c(seed, d, h) - (t0 - lapse_c(h))).abs() < 1e-9, "seed {seed} at {h} m");
+    }
+}
+
+/// Rain on a lattice of 512 cells a face, as fine as the orographic climate's: 200 mm, and 3,000 mm on the crest of a range 50 km wide along a great circle that crosses the lattice lines at an angle.
+struct Range;
+
+impl Range {
+    const NORMAL: planet_core::Vec3 = planet_core::Vec3 { x: -0.36, y: 0.48, z: 0.8 };
+
+    fn rain(d: planet_core::Vec3) -> f64 {
+        let km = R / 1000.0 * libm::fabs(libm::asin(d.dot(Self::NORMAL)));
+        200.0 + 2800.0 * (1.0 - km / 25.0).max(0.0)
+    }
+
+    /// Points on the crest, away from the poles of the great circle's frame.
+    fn crest() -> impl Iterator<Item = planet_core::Vec3> {
+        let u = Self::NORMAL.cross(planet_core::Vec3::new(1.0, 0.0, 0.0)).normalized();
+        let v = Self::NORMAL.cross(u);
+        (0..4000).map(move |k| {
+            let a = core::f64::consts::TAU * f64::from(k) / 4000.0;
+            (u * libm::cos(a) + v * libm::sin(a)).normalized()
+        })
+    }
+}
+
+impl planet_generators::global::LatticeSource for Range {
+    fn res(&self) -> u32 {
+        512
+    }
+    fn at(&self, face: Face, i: u32, j: u32) -> Result<planet_generators::global::GlobalSample, planet_generators::global::ReadError> {
+        let c = |k: u32| f64::from(2 * k) / 512.0 - 1.0;
+        let d = planet_core::cube::face_to_direction(&TangentWarp, face, c(i), c(j));
+        Ok(planet_generators::global::GlobalSample {
+            continent: 1.0,
+            elevation_m: 0.0,
+            temperature_c: 10.0,
+            precipitation_mm: Self::rain(d) as f32,
+        })
+    }
+}
+
+/// The rain a fragment at `d` shows when a tile of `level` draws it.
+fn drawn_rain(level: u8, far_rain: FarRain, tiles: &mut std::collections::HashMap<u64, ClimateTexture>, d: planet_core::Vec3) -> f64 {
+    let t = TileId::from_direction(&TangentWarp, d, level);
+    let c = tiles.entry(t.raw()).or_insert_with(|| climate_tile_direct_with(&Range, t, far_rain).unwrap());
+    let (_, s, v) = planet_core::cube::direction_to_face(&TangentWarp, d);
+    let (s0, s1, t0, t1) = t.bounds();
+    f64::from(c.sample(((s - s0) / (s1 - s0)) as f32, ((v - t0) / (t1 - t0)) as f32).1)
+}
+
+// spec: GEN-021
+#[test]
+fn the_mean_rain_of_a_far_tile_draws_a_narrow_range_as_a_line_and_changes_less_with_the_level() {
+    // For each level the spread of the rain along the crest over its mean above the plain (a line has none, dots have much), and the mean change to the next level.
+    let along = |far_rain: FarRain, level: u8| -> (f64, f64) {
+        let (mut here, mut next) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+        let (mut v, mut change) = (Vec::new(), 0.0);
+        for d in Range::crest() {
+            let a = drawn_rain(level, far_rain, &mut here, d);
+            change += libm::fabs(a - drawn_rain(level + 1, far_rain, &mut next, d));
+            v.push(a - 200.0);
+        }
+        let n = v.len() as f64;
+        let mean = v.iter().sum::<f64>() / n;
+        let var = v.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / n;
+        (libm::sqrt(var) / mean, change / n)
+    };
+    for level in [3u8, 4] {
+        let (point, mean) = (along(FarRain::Point, level), along(FarRain::Mean, level));
+        assert!(point.0 > 0.6, "level {level}: the case shows the dots of point samples: a spread of {:.2}", point.0);
+        assert!(mean.0 < 0.5 * point.0, "level {level}: the spread along the crest is {:.2} with the mean, {:.2} with points", mean.0, point.0);
+        assert!(mean.1 < point.1, "level {level}: the change to the next level is {:.0} mm with the mean, {:.0} mm with points", mean.1, point.1);
+    }
+}
+
+// spec: GEN-021
+#[test]
+fn the_mean_rain_changes_the_far_levels_alone_and_never_the_temperature_and_is_off() {
+    let rain = |c: &ClimateTexture| c.precipitation;
+    for level in 2..=8u8 {
+        let mut moved = 0;
+        for d in Range::crest().step_by(400) {
+            let t = TileId::from_direction(&TangentWarp, d, level);
+            let (p, m) =
+                (climate_tile_direct_with(&Range, t, FarRain::Point).unwrap(), climate_tile_direct_with(&Range, t, FarRain::Mean).unwrap());
+            assert_eq!(p.temperature, m.temperature, "{t:?}");
+            moved += usize::from(rain(&p) != rain(&m));
+        }
+        assert_eq!(moved > 0, level <= RAIN_MEAN_MAX_LEVEL, "level {level}: {moved} tiles moved");
+    }
+    // A texel at the finest level of the mean is two cells of the rain's lattice wide, one at the next: there a point sample misses nothing.
+    let texels = |level: u8| u64::from(CLIMATE_CELLS) << level;
+    let cells = planet_generators::orography::OROGRAPHY_CELLS as u64;
+    assert!(texels(RAIN_MEAN_MAX_LEVEL) < cells && texels(RAIN_MEAN_MAX_LEVEL + 1) == cells);
+    assert_eq!(FAR_RAIN, FarRain::Point, "off until the owner's look; switching it on raises CLIMATE_VERSION");
+}
+
+// spec: GEN-021
+#[test]
+fn tiles_of_one_level_share_the_mean_rain_of_their_border_texels_also_across_a_face_edge() {
+    use std::collections::HashMap;
+    for level in [3u8, 5] {
+        // The tiles round the crest where it crosses face edges, and their neighbours: every texel by the bits of its direction.
+        let mut seen: HashMap<[u64; 3], (TileId, u16)> = HashMap::new();
+        let mut tiles = std::collections::BTreeSet::new();
+        let mut last = None;
+        for d in Range::crest() {
+            let t = TileId::from_direction(&TangentWarp, d, level);
+            if last.is_some_and(|l: TileId| l.face() != t.face()) {
+                tiles.insert(t);
+                tiles.extend(t.neighbors8());
+            }
+            last = Some(t);
+        }
+        let (mut shared, mut across) = (0, 0);
+        for t in tiles {
+            let c = climate_tile_direct_with(&Range, t, FarRain::Mean).unwrap();
+            for b in 0..CLIMATE_EDGE {
+                for a in 0..CLIMATE_EDGE {
+                    let d = t.sample_direction(&TangentWarp, CLIMATE_CELLS, a as u32, b as u32);
+                    let value = c.precipitation[b * CLIMATE_EDGE + a];
+                    if let Some((o, v)) = seen.insert([d.x.to_bits(), d.y.to_bits(), d.z.to_bits()], (t, value)) {
+                        assert_eq!(v, value, "{o:?} and {t:?} at texel ({a}, {b})");
+                        shared += 1;
+                        across += usize::from(o.face() != t.face());
+                    }
+                }
+            }
+        }
+        assert!(shared > 100 && across > 20, "level {level}: {shared} shared texels, {across} across a face edge");
     }
 }

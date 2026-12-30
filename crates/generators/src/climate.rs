@@ -21,11 +21,12 @@
 //! 2,048 mm), the declared quantisation of the field (GEN-021).
 
 use crate::global::{
-    gather_cells, lapse_c, read_tile_sample, sample, temperature_c, GlobalSample, LatticeSource, ReadError, GLOBAL_VERSION, READER_VERSION,
+    gather_cells, lapse_c, read_direction, read_tile_sample, sample, temperature_c, GlobalSample, LatticeSource, ReadError, GLOBAL_VERSION,
+    READER_VERSION,
 };
-use planet_core::cube::FaceMapping;
+use planet_core::cube::{FaceMapping, TangentWarp};
 use planet_core::hash::hash_u64s;
-use planet_core::{Face, TileId};
+use planet_core::{Face, TileId, Vec3};
 
 /// Bump whenever any output of this module changes (ADR 0006): the layout of the texture, the sampling positions, the rounding. History: 1 = the temperature at the bake's own elevation; 2 = the temperature at
 /// sea level, the lapse applied at the fragment with its own height (GEN-220).
@@ -44,6 +45,34 @@ pub const CLIMATE_BYTES: usize = CLIMATE_TEXELS * 4;
 /// A compact tile has at least this many cells per edge (GEN-019): the climate no longer rides in the texels, the minimum stays so
 /// that the cells 16 configurations and their pool arithmetic are unchanged.
 pub const CLIMATE_MIN_COMPACT_CELLS: u32 = 16;
+
+/// How the rain of a tile at level [`RAIN_MEAN_MAX_LEVEL`] and coarser is taken from the bake (GEN-021).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FarRain {
+    /// The bake's value at the texel's lattice point. The rain of a mountain range is narrower than the texels of levels 3 to 5 (156, 78 and 39 km on the Earth), so a range shows as dots where a
+    /// lattice point happens to hit it, and other dots at the next level.
+    Point,
+    /// The mean over the texel's footprint ([`rain_footprint`]).
+    Mean,
+}
+
+/// The rain of a product's far tiles. [`FarRain::Mean`] lands switched off (ADR 0118 point 2); a change of this constant raises [`CLIMATE_VERSION`].
+pub const FAR_RAIN: FarRain = FarRain::Point;
+/// Tiles at this level and coarser take the footprint mean with [`FarRain::Mean`]: from level 6 on the texels are as fine as the lattice of the rain ([`crate::orography::OROGRAPHY_CELLS`], 512 cells a face
+/// edge), so a point sample misses nothing.
+pub const RAIN_MEAN_MAX_LEVEL: u8 = 5;
+/// Points on one edge of a texel's footprint: at level 3 they are one cell of the rain's lattice apart.
+pub const RAIN_MEAN_POINTS: usize = 8;
+
+/// The directions of the footprint of the texel at the unit direction `d` of a tile of `level`: `RAIN_MEAN_POINTS` squared centres of an equal split of the square of one texel round `d` in the tangent
+/// plane, east and north. A function of `d` and the level alone, never of the tile or the face, so two tiles of one level that share a border texel average the same points bit for bit, across a face edge
+/// too (COORD-007: the shared direction has one set of bits).
+pub fn rain_footprint(d: Vec3, level: u8) -> [Vec3; RAIN_MEAN_POINTS * RAIN_MEAN_POINTS] {
+    let texel = core::f64::consts::FRAC_PI_2 / (f64::from(CLIMATE_CELLS) * (1u64 << level) as f64);
+    let (east, north) = crate::coarsehorizon::geographic_frame(d);
+    let off = |s: usize| texel * (-0.5 + (2 * s + 1) as f64 / (2 * RAIN_MEAN_POINTS) as f64);
+    std::array::from_fn(|k| (d + east * off(k % RAIN_MEAN_POINTS) + north * off(k / RAIN_MEAN_POINTS)).normalized())
+}
 
 /// `f32` to `f16` bits, round to nearest, ties to even; overflow gives infinity (the climate never reaches it: 65,504 is the
 /// largest finite value).
@@ -242,13 +271,28 @@ pub fn climate_tile(src: &dyn LatticeSource, id: TileId) -> Result<ClimateTextur
 /// [`climate_tile`] reading `src` cell by cell as the reader asks: what a caller that has already gathered the cells (a tile
 /// builder that gathers its heights and its climate together, `HeightField::heights_and_climate`) runs against its table.
 pub fn climate_tile_direct(src: &dyn LatticeSource, id: TileId) -> Result<ClimateTexture, ReadError> {
+    climate_tile_direct_with(src, id, FAR_RAIN)
+}
+
+/// [`climate_tile_direct`] with the rain of the far tiles taken as `far_rain` says; the temperature is the lattice point's in both.
+pub fn climate_tile_direct_with(src: &dyn LatticeSource, id: TileId, far_rain: FarRain) -> Result<ClimateTexture, ReadError> {
     let src = &SeaLevelLattice(src);
+    let mean = far_rain == FarRain::Mean && id.level() <= RAIN_MEAN_MAX_LEVEL;
     let (mut t, mut p) = ([0f32; CLIMATE_TEXELS], [0f32; CLIMATE_TEXELS]);
     for b in 0..CLIMATE_EDGE {
         for a in 0..CLIMATE_EDGE {
             let s = read_tile_sample(src, id, CLIMATE_CELLS, a as i64, b as i64)?;
             t[b * CLIMATE_EDGE + a] = s.temperature_c;
-            p[b * CLIMATE_EDGE + a] = s.precipitation_mm;
+            p[b * CLIMATE_EDGE + a] = if mean {
+                let points = rain_footprint(id.sample_direction(&TangentWarp, CLIMATE_CELLS, a as u32, b as u32), id.level());
+                let mut sum = 0.0;
+                for q in points {
+                    sum += f64::from(read_direction(src, &TangentWarp, q)?.precipitation_mm);
+                }
+                (sum / points.len() as f64) as f32
+            } else {
+                s.precipitation_mm
+            };
         }
     }
     Ok(ClimateTexture::from_f32(&t, &p))
