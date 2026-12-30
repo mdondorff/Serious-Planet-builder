@@ -1,0 +1,1 @@
+- 2026-12-30 **monsoon-land-field** (GEN-117, GEN-094; #2167: a monsoon land field at several scales with warmer high land, and a rounded mountain foot, both under `MONSOON_LAND`, off; switching it on is its own change, see `docs/parking.md`).
