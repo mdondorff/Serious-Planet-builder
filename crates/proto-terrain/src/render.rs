@@ -128,14 +128,15 @@ fn overlay_water(rgb: &mut [[f64; 3]], z: &[f32], m: &Manifest, v: &View, hydro:
     let (pw, ph) = v.px();
     for py in 0..ph {
         for px in 0..pw {
-            let mut is_lake = false;
+            let mut lake_code = 0u8;
             let mut max_area_m2 = 0.0f64;
             let mut is_uphill = false;
             for dy in 0..v.step {
                 for dx in 0..v.step {
                     let p = (v.y + py * v.step + dy) * m.w + (v.x + px * v.step + dx);
-                    if lakes.get(p).copied().unwrap_or(0) != 0 {
-                        is_lake = true;
+                    let lc = lakes.get(p).copied().unwrap_or(0);
+                    if lc != 0 && (lake_code == 0 || lc < lake_code) {
+                        lake_code = lc;
                     }
                     if let Some(h) = hydro {
                         if f64::from(z[p]) > m.sea_m {
@@ -151,17 +152,31 @@ fn overlay_water(rgb: &mut [[f64; 3]], z: &[f32], m: &Manifest, v: &View, hydro:
                 }
             }
             let c = &mut rgb[py * pw + px];
-            if is_lake {
-                *c = [0.15 * c[0] + 0.12, 0.15 * c[1] + 0.45, 0.15 * c[2] + 0.82];
+            match lake_code {
+                1 => {
+                    // Open lake: rich deep blue
+                    *c = [0.15 * c[0] + 0.08, 0.15 * c[1] + 0.42, 0.15 * c[2] + 0.85];
+                }
+                2 => {
+                    // Closed (endorheic) lake: teal-blue
+                    *c = [0.15 * c[0] + 0.08, 0.15 * c[1] + 0.62, 0.15 * c[2] + 0.66];
+                }
+                3 => {
+                    // Dry basin (salt flat / playa): pale warm salt-tan
+                    *c = [0.22 * c[0] + 0.72, 0.22 * c[1] + 0.67, 0.22 * c[2] + 0.48];
+                }
+                _ => {}
             }
-            if is_uphill {
-                *c = [0.98, 0.16, 0.16];
-            } else if max_area_m2 >= RIV_300_M2 {
-                // > 300 km^2 (major fixed rivers, Rule 25): vivid royal blue
-                *c = [0.05, 0.30, 0.98];
-            } else if max_area_m2 >= RIV_50_M2 {
-                // 50-300 km^2 (river network tier, Rule 28): bright cyan
-                *c = [0.10, 0.88, 0.86];
+            if lake_code == 0 {
+                if is_uphill {
+                    *c = [0.98, 0.16, 0.16];
+                } else if max_area_m2 >= RIV_300_M2 {
+                    // > 300 km^2 (major fixed rivers, Rule 25): vivid royal blue
+                    *c = [0.05, 0.30, 0.98];
+                } else if max_area_m2 >= RIV_50_M2 {
+                    // 50-300 km^2 (river network tier, Rule 28): bright cyan
+                    *c = [0.10, 0.88, 0.86];
+                }
             }
         }
     }
@@ -240,13 +255,15 @@ pub fn write_stage_sheet(
         });
     }
     // Row 1: Hillshade NW (315 deg) + river (50-300 km^2 cyan, >300 km^2 blue) / uphill (red) / lake overlay
+    let has_lake_stage = run.stage("06_lakes").is_some();
     for (i, st) in run.stages.iter().enumerate() {
         let mut rgb = hillshade_rgb(&st.z, &m, &view, SUN_NW_DEG, gain_boost);
-        let lakes: &[u8] = if st.id != "01_ref_base" && st.id != "02_base" && st.id != "03_water_plan" {
-            &run.lake_mask_l
+        let show_lakes = if has_lake_stage {
+            st.id == "06_lakes" || st.id == "08_final_bl"
         } else {
-            &[]
+            st.id != "01_ref_base" && st.id != "02_base" && st.id != "03_water_plan"
         };
+        let lakes: &[u8] = if show_lakes { &run.lake_mask_l } else { &[] };
         overlay_water(&mut rgb, &st.z, &m, &view, hydros.get(i), lakes);
         panels.push(GridPanel {
             label: format!("{} 315NW +WATER", st.id),
@@ -649,4 +666,114 @@ pub fn write_fixed_spot_checks(
     }
     Ok(())
 }
+
+/// Renders a zoomed 2x2 Gate G4 close-up centered on the region's best multi-inflow lake (one outlet, several inflows):
+/// TL: 06_lakes 315NW + WATER (rivers by catchment, Open/Closed/Dry lake mask, green crosshair at outlet spill point)
+/// TR: 06_lakes 45NE CLEAN (pure terrain relief without overlay to verify smooth shores / no walls)
+/// BL: 06_lakes HEIGHT (hypsometric color elevation)
+/// BR: 06_lakes - 05_mesh_204 DIFF (+/-15 m, shows water fill & smooth Rule 19 valley fills)
+pub fn write_multi_inflow_lake_check(
+    run: &RunOutput,
+    hydro_lakes: &HydroSummary,
+    out_path: &Path,
+    commit: &str,
+) -> Result<(), String> {
+    let Some(rep) = run.lake_report.as_ref() else {
+        return Ok(());
+    };
+    let Some(lk) = rep.best_multi_inflow.as_ref() else {
+        return Ok(());
+    };
+    let Some(st_lakes) = run.stage("06_lakes") else {
+        return Ok(());
+    };
+    let Some(st_mesh) = run.stage("05_mesh_204") else {
+        return Ok(());
+    };
+
+    let m = manifest_for(run);
+    let cx = (lk.floor_pos.0 * 2.0 - 0.5 - run.x0 as f64).round() as isize;
+    let cy = (lk.floor_pos.1 * 2.0 - 0.5 - run.y0 as f64).round() as isize;
+    let sx_sp = (lk.spill_pos.0 * 2.0 - 0.5 - run.x0 as f64).round() as isize;
+    let sy_sp = (lk.spill_pos.1 * 2.0 - 0.5 - run.y0 as f64).round() as isize;
+
+    // Pick crop window big enough to show the lake, its inflows, and its outlet (256..512 102m cells)
+    let est_rad = (libm::sqrt(lk.area_km2.max(1.0)) * 10.0 * 2.2) as usize;
+    let half = est_rad.clamp(128, 256);
+    let sz = (half * 2).min(run.w).min(run.h);
+    let vx = (cx - (sz as isize) / 2).clamp(0, (run.w - sz) as isize) as usize;
+    let vy = (cy - (sz as isize) / 2).clamp(0, (run.h - sz) as isize) as usize;
+    let view = View {
+        x: vx,
+        y: vy,
+        size_x: sz,
+        size_y: sz,
+        step: 1,
+    };
+    let zoom = if sz <= 256 { 2 } else { 1 };
+    let pw = sz * zoom;
+    let ph = sz * zoom;
+
+    let z_max = region_z_max(&run.stages[0].z);
+    let gain_boost = if z_max < 180.0 { 3.5 } else if z_max < 500.0 { 1.8 } else { 1.0 };
+
+    // TL: 315NW + WATER + green crosshair at outlet spill point
+    let mut tl = hillshade_rgb(&st_lakes.z, &m, &view, SUN_NW_DEG, gain_boost);
+    overlay_water(&mut tl, &st_lakes.z, &m, &view, Some(hydro_lakes), &run.lake_mask_l);
+    let ox = sx_sp - vx as isize;
+    let oy = sy_sp - vy as isize;
+    if ox >= 0 && oy >= 0 && ox < sz as isize && oy < sz as isize {
+        for d in -8isize..=8 {
+            if d.abs() < 2 {
+                continue;
+            }
+            let px = ox + d;
+            if px >= 0 && px < sz as isize {
+                tl[oy as usize * sz + px as usize] = [0.1, 0.95, 0.25];
+            }
+            let py = oy + d;
+            if py >= 0 && py < sz as isize {
+                tl[py as usize * sz + ox as usize] = [0.1, 0.95, 0.25];
+            }
+        }
+    }
+
+    let tr = hillshade_rgb(&st_lakes.z, &m, &view, SUN_NE_DEG, gain_boost);
+    let bl = height_rgb(&st_lakes.z, &m, &view, z_max);
+    let br = diff_rgb(&st_lakes.z, &st_mesh.z, &m, &view, 15.0);
+
+    let panels = vec![
+        GridPanel {
+            label: format!("LAKES 315NW +WATER (OUTLET=GREEN, IN={})", lk.inflow_count),
+            rgb: upscale_nearest(&tl, sz, sz, zoom),
+        },
+        GridPanel {
+            label: "LAKES 45NE CLEAN (SHORE/NO-WALL)".into(),
+            rgb: upscale_nearest(&tr, sz, sz, zoom),
+        },
+        GridPanel {
+            label: format!("HEIGHT (LVL={:.1}M DEPTH={:.1}M)", lk.level_m, lk.max_depth_m),
+            rgb: upscale_nearest(&bl, sz, sz, zoom),
+        },
+        GridPanel {
+            label: "LAKES - MESH204 DIFF (+/-15M)".into(),
+            rgb: upscale_nearest(&br, sz, sz, zoom),
+        },
+    ];
+    let banner = format!(
+        "G4 MULTI-INFLOW LAKE {} | {} A={:.1}KM2 IN={} Q_IN={:.1} Q_OUT={:.1}M3/S | {}x ZOOM | {} | {}",
+        run.region.name,
+        lk.state.tag().to_uppercase(),
+        lk.area_km2,
+        lk.inflow_count,
+        lk.q_in_m3s,
+        lk.q_out_m3s,
+        zoom,
+        run.label,
+        commit
+    );
+    let img = compose_sheet(2, 2, pw, ph, &panels, &banner);
+    img.write_png(out_path).map_err(|e| format!("write {}: {e}", out_path.display()))
+}
+
 

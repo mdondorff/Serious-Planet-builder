@@ -11,6 +11,7 @@ mod base_cache;
 mod control;
 mod dump;
 mod fine_base;
+mod lakes;
 mod mesh_erosion;
 mod metrics;
 mod params;
@@ -159,6 +160,7 @@ fn try_load_control(ctrl_root: &Path, reg: RegionDef, margin: usize, w: usize, h
         stages,
         lake_mask_l,
         lake_count: 0,
+        lake_report: None,
         total_s: 0.0,
     })
 }
@@ -199,6 +201,10 @@ fn parse_params(args: &[String]) -> Result<Params, String> {
         params.switches.real_exits = has_flag(args, "--exits") && !has_flag(args, "--no-exits");
         params.switches.basin_crossings = has_flag(args, "--crossings") && !has_flag(args, "--no-crossings");
         params.switches.l13_hollows = has_flag(args, "--l13");
+        params.switches.lakes = has_flag(args, "--lakes");
+    }
+    if let Some(a) = arg_val(args, "--lake-age-post") {
+        params.lake_age_post_m = a.parse().map_err(|_| format!("bad --lake-age-post `{a}`"))?;
     }
     Ok(params)
 }
@@ -314,6 +320,14 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
         }
         write_stage_sheet(&run, &all_hydros, &reg_dir.join(format!("{}_m{}_stages.png", reg.name, params.margin)), &commit)?;
         write_zoom1x_sheet(&run, &reg_dir.join(format!("{}_m{}_zoom1x.png", reg.name, params.margin)), &commit)?;
+        if let Some(lake_stage_idx) = run.stages.iter().position(|s| s.id == "06_lakes") {
+            render::write_multi_inflow_lake_check(
+                &run,
+                &all_hydros[lake_stage_idx],
+                &reg_dir.join(format!("{}_m{}_multi_inflow_lake.png", reg.name, params.margin)),
+                &commit,
+            )?;
+        }
 
         if !params.switches.is_control() {
             let ctrl = match try_load_control(&ctrl_root, reg, params.margin, run.w, run.h, run.x0, run.y0) {
@@ -469,7 +483,12 @@ fn cmd_check_det(args: &[String]) -> Result<(), String> {
             return Err(format!("D1 FAIL on stage {}: {diffs} bit-diffs", s1.id));
         }
     }
-    println!("D1 PASS: 0 bit-diffs across all stages (1t == 4t).");
+    let mask_diffs = r1.lake_mask_l.iter().zip(&r4.lake_mask_l).filter(|(a, b)| a != b).count();
+    println!("  lake_mask_l : {} diffs (lakes 1t={} vs 4t={})", mask_diffs, r1.lake_count, r4.lake_count);
+    if mask_diffs != 0 || r1.lake_count != r4.lake_count {
+        return Err(format!("D1 FAIL on lake_mask_l: {mask_diffs} diffs"));
+    }
+    println!("D1 PASS: 0 bit-diffs across all stages and lake mask (1t == 4t).");
     Ok(())
 }
 

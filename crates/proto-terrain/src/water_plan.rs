@@ -525,6 +525,7 @@ pub fn cross_basins_voronoi(
     mesh: &crate::voronoi::CompactVoronoi,
     z: &mut [f64],
     outlet: &[bool],
+    skip_cell: Option<&[bool]>,
     max_cut_m: f64,
     sea_level: f64,
 ) -> BasinCrossReport {
@@ -678,7 +679,7 @@ pub fn cross_basins_voronoi(
     }
 
     // 3. Single topological pass from sources down: lower each non-outlet receiver to just below its donor,
-    //    never more than `max_cut_m` below original ground `z_orig`.
+    //    never more than `max_cut_m` below original ground `z_orig`, skipping kept pre-erosion lake cells & rims.
     let mut in_deg = vec![0u32; n];
     for u in 0..n {
         let r = recv[u];
@@ -701,7 +702,8 @@ pub fn cross_basins_voronoi(
         let r = recv[u];
         if r >= 0 {
             let rv = r as usize;
-            if !outlet[rv] {
+            let skipped = skip_cell.is_some_and(|s| s[u] || s[rv]);
+            if !outlet[rv] && !skipped {
                 let target = (z[u] - eps).max(z_orig[rv] - max_cut_m).max(sea_level + eps);
                 if target < z[rv] {
                     z[rv] = target;

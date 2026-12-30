@@ -312,6 +312,7 @@ pub fn run_fine_base(
         stages,
         lake_mask_l,
         lake_count,
+        lake_report: None,
         total_s: t_chain.elapsed().as_secs_f64(),
     })
 }

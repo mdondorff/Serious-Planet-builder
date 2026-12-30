@@ -40,10 +40,12 @@ pub struct RunOutput {
     pub h: usize,
     pub cell_m: f64,
     pub stages: Vec<StageSurface>,
-    /// Optional 102 m lake mask (`1` = lake water from K6/pre-erosion, `0` = land/sea).
+    /// Optional 102 m lake mask (`1` = open lake, `2` = closed lake, `3` = dry basin, `0` = land/sea).
     pub lake_mask_l: Vec<u8>,
-    /// Regional H1 lake count reported by K6/lakes stage.
+    /// Regional lake count reported by K6/lakes stage.
     pub lake_count: usize,
+    /// Step 5 Gate G4 lake report (W3, W12, before/after sediment counts, multi-inflow lake).
+    pub lake_report: Option<crate::lakes::LakeGateReport>,
     /// Total wall time (s) for this chain (excluding cached reference base).
     pub total_s: f64,
 }
@@ -221,6 +223,7 @@ pub fn run_control(
         stages,
         lake_mask_l,
         lake_count,
+        lake_report: None,
         total_s: t_chain.elapsed().as_secs_f64(),
     })
 }

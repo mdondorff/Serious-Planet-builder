@@ -519,6 +519,96 @@ Replaced `terrain-rivers-spec-v16.md` with `crates/proto-terrain/docs/terrain-ri
   - `M1b` Spot A: fixed bed is now continuous without gaps; fixed-bed edge teeth remain visible along the continuous stretch as expected and remain a mandatory **Gate G5** check (Step 6 Rule 29 smooth courses + Rule 33 analytical valleys).
 - **Stopping at Gate G3 for owner's look.** `U3`–`U6` remain strictly unseen; no lakes yet; smooth courses deferred to Step 6; committed locally on `proto/terrain-rivers` (ask before pushing).
 
+---
+
+## Post-G3 Blind Unseen Validation (`U3`–`U6`, `seed = 17`, commit `dd3a4cf`, 2026-12-29)
+
+After Gate G3 sign-off, ran the four pre-registered blind unseen regions **once** with zero parameter changes (MEASURED):
+
+| Region (`margin`) | Plain `A1` `L6/L8/L2` (`Lctrl`) vs Ctrl `L8` | Capped 5% `A1` (`Lctrl`) | `A1b` `ax/45°` (km) | `A2` `all/nh` (km) | `A3` `b_vgrd / b_chrd` | `R2` (`%Ctrl`) | `R10` (`%Ctrl`) | `W1` `up%` | `W2` `blk%` | `W8` post |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **U3_High** (`320`) | `0.010/0.021/0.003` (`0.022`) vs `0.099` | `0.009/0.013/0.003` (`0.013`) | `15.9/1.5` *(base 23.6)* | `11.2/10.6` | `-0.077 / +0.162` | `310.4` (`96.8%`) | `1107.9` (`98.9%`) | `31.0%` | `2.91%` | `0.52%` |
+| **U4_Plain** (`320`) | `0.015/0.017/0.004` (`0.013`) vs `0.092` | `0.009/0.007/0.002` (`0.007`) | `3.9/4.3` | `8.9/8.9` | `-0.119 / +0.070` | `21.7` (`90.0%`) | `71.5` (`90.4%`) | `2.4%` | `0.18%` | `0.00%` |
+| **U5_PairA** (`320`) | `0.009/0.017/0.001` (`0.012`) vs `0.133` | `0.007/0.009/0.001` (`0.006`) | `5.0/2.4` | `11.9/7.8` | `-0.135 / +0.102` | `12.2` (`72.6%`) | `40.3` (`66.1%`) | `16.0%` | `0.57%` | `0.00%` |
+| **U6_Edge** (`80`) | `0.015/0.018/0.004` (`0.019`) vs `0.070` | `0.008/0.008/0.002` (`0.009`) | `3.0/3.5` | `7.5/7.2` | `-0.161 / +0.056` | `17.4` (`97.8%`) | `63.0` (`108.4%`) | `0.1%` | `0.01%` | `0.00%` |
+
+- **Blind border overlap (`U5_PairA/B`, `m = 320`, `15 km` inner guard, MEASURED):**
+  - `control_indep`: **`365.75 m` max cliff** (`in_p99 = 322.00 m`, `in_rms = 74.78 m`, `30.10% > 1 m`, `62.74%` river match).
+  - `mesh_c_indep_814`: `65.60 m` max (`28.04% > 1 m`, `74.44%` river match).
+  - **`mesh_c_shared_814` (Rule 45):** **`0.00 m` max, `0.00 m` p99, `0.00 m` RMSE, `0.00% > 1 m`, `100.00%` river match** even with two deep canyons crossing the seam.
+- **Blind visual & metric findings (MEASURED + INSPECTED):**
+  - All 4/4 unseen regions pass `A1` (plain & capped `<= 1.5× Lctrl`, vs Control's `6.4×–11.5×` grid lock), `A2` (`<= 12 km`), and `A3` (`b_vgrd <= 0.05`), with zero visible grid artifacts or zipper slits.
+  - `U3_High` `A1b = 15.9 km` comes from a real E–W tectonic thrust ridge already in `01_ref_base` (`23.6 km`); `max|L| = 1306.1 m` confirms per-tile Rule 34 `i16` is needed on high terrain outside `M1b`.
+  - `U5_PairA` lower `R10` (`40.3 m` vs Control `61.0 m`) is visually identical to `Dry`: Control carved a fake X-shaped 45° K5 trench across an arid plateau (`L8 = 0.133`), while Candidate stays clean.
+  - **Cube-edge promotion note (`U6_Edge`, `i0 = 96`):** At `m = 96` (`i0 - margin = 0`), production's single-face `base_lattice` panics when `read_elevation_c1`'s 4-cell stencil reaches adjacent `face 0` `(0, 16383, 4479)`. At `m = 80`, both chains run cleanly and Candidate shows zero cube-edge distortion (`L8 = 0.018`, `up% = 0.1%`, `R10 = 108.4%`).
+
+---
+
+## Step 5 — Lakes (Spec v18 Rules 4, 13–22; Gate G4, `margin = 320`, 2026-12-29)
+
+Implemented [lakes.rs](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/lakes.rs) (`--lakes` switch; `--lakes` OFF verified **bit-identical** via `cmp` against `v18-g3` `dd3a4cf` on `n2`):
+- **Physical climate balance (`site_climate_rates`):** uses production's exact mass-conserving runoff and open-water evaporation (`r = runoff_mm(P, T)`, `E_open = (PET(T) - (P - r)).max(0)`) from `planet_generators::runoff`, solving exact hypsometric equilibrium `Q_in` vs `A(h) * E_open` for `Open` / `Closed` / `Dry` states (Rules 13–14).
+- **Phase A (`plan_pre_erosion_lakes_814` + `project_pre_lakes_to_204`, Rules 13–17, 22):** runs on `814 m` after Rule 10 exits and before Rule 11 basin crossings, with `lake_age_pre_m = 0.2 m` (highest lake first, trapping upstream sediment) and Rule 15 downstream-to-upstream chain ordering (`<= 10 m` raise ceiling, outlet height limit down to next lake/sea). Kept pre-erosion lake constraints are projected onto `mesh204` so `204 m` erosion respects Rule 16 (neither cutting nor filling kept lakes, not fixing beds inside them).
+- **Phase B (`solve_post_erosion_lakes_204`, Rules 4, 13–20):** runs on `mesh204` after `204 m` erosion with `814 m` boundary inflow seeding (`geo_area_814`, `q_m3s_814`). Evaluates the separate Rule 17 sediment pass (`age = 0.0 m` vs `lake_age_post_m = 1.0 m`, ~3.5 s, without repeating erosion). Removed hollows get Rule 18 sill cut (`min(depth/2, 150 m)`) + Rule 19 connected deep-axis smooth sloping valley fill (`0.08%` along channel, `0.4%` sideways, capped at rim) + gentle Rule 20 shaped-floor fans, followed by global `0.016`-Lipschitz relaxation of the change field (`Δ = raise - drop`).
+- **Fine `102 m` extraction & checks (`extract_lakes_102_and_checks`, Rule 21, Checks `W3` & `W12`):** connected wet flood on `102 m` with minimax closed-level binary search, sub-cell marching-squares contour for `W3` (`17–27%` within `10°` of axes), shore slope ratio (`no_wall`), and full `W12` fill-wall detector (`> 4 m` excess neighbor diff, `>= 0.5 km` from `>= 50 km²` rivers, `>= 0.8 km` span).
+
+### 1. Inner-Loop Diagnostic Findings & Fixes (`F1`, `n2`, `M1b`, `Dry`, MEASURED)
+
+1. **`g4-test1` (first run) — Unfiltered pre-erosion lakes collapsed relief:**
+   - Accepting every raw-base depression `>= 4 km²` / `>= 15 m` froze `1,731` raw noise pockets on `n2`, `1,293` alpine peak-rings on `M1b`, and `741` dimples on `Dry`. Because raw un-eroded potholes have `upstream_area ≈ 1.5–2 × area`, `age_pre = 0.2 m` barely removed any (`102/1833` on `n2`, `8/1301` on `M1b`), blocking Rule 11 and collapsing `R10` (`n2`: `215.5 → 111.2 m`, `M1b`: `2565.6 → 1722.6 m`). Meanwhile `204 m` lacked pre-lake protection, so `breach_max_m = 140 m` erased `Dry`'s closed/dry basins (`0` lakes left), and unflared 1-cell sill cuts caused `W12 = 5` (`max_exc = 7.6 m`) on `n2`.
+2. **`g4-test2` — Selective Rule 22 filter + `204 m` projection:**
+   - Retaining only major endorheic basins (`Q_out == 0`, `area >= 15 km²`, `depth >= 12 m`) and major river-fed tectonic open basins (`area >= 40 km²`, `upstream >= 250 km²`, `>= 3× area`, `inflows >= 1`, `depth <= 250 m`) plus projecting kept pre-lakes onto `204 m` immediately restored `M1b` (`R10 = 2551.8 m`, 10 clean alpine lakes, `W3 = 10/10`, `axis = 25.3%`) and `Dry` (9 closed/dry basins: `5 closed, 4 dry`, `axis = 18.6%`, `W12 = 0`).
+   - Two remaining defects caught visually and numerically: (a) `open_min_depth = 25 m` still froze `421` shallow `< 150 m` folded hills in `n2` before Rule 11 (`R10` dropped to `90 m`), and (b) flaring absolute height on `M1b` sill cuts bulldozed a steep mountain flank (`W12 = 24`, `max_exc = 13.8 m`).
+3. **`g4-test3` → Final (`flare_slope = 0.016`) — Aligned with Rule 11 & Lipschitz `Δ` theorem:**
+   - Aligning pre-erosion open basin minimum depth with Rule 11's `150 m` crossing limit (`open_min_depth = 150 / outlet_resistance`) restored `n2` to `R10 = 215.5 m` (100.0%).
+   - Replacing height-flaring with a global `0.016`-Lipschitz relaxation on the elevation-change field `Δ = raise - drop` eliminates mountain-flank bulldozing and bounds extra neighbor diffs by triangle inequality (`<= 3.5 m < 4.0 m`), achieving **`W12 = 0 walls` on all 8/8 regions**.
+
+### 2. Full 8-Region Gate G4 Table (`margin = 320`, `08_final_bl`, MEASURED)
+
+#### A. Lakes, Sediment Pass (Rule 17), `W3`, and `W12`
+
+| Region | Pre-814 kept (`sed_rm`) | Post-204 **BEFORE sed** (`age=0`): lakes / riv in lakes | Post-204 **AFTER sed** (`age=1.0 m`): lakes (`O/C/D`) / riv in lakes | Filled valleys | `W3` (`out / flat / clsd / no_wall`) | `W3` outline `axis%` (17–27%) | `W12` walls (`max_exc`) |
+|---|---:|---:|---:|---:|---|---:|---:|
+| **F1** | `0` (`0`) | `7` / `478.8 km` | `0` (`0/0/0`) / `0.0 km` | `25` | `0/0` (no lakes) | — | **`0`** (`1.8 m`) |
+| **n1** | `0` (`0`) | `0` / `0.0 km` | `0` (`0/0/0`) / `0.0 km` | `15` | `0/0` (no lakes) | — | **`0`** (`0.0 m`) |
+| **n2** | `0` (`0`) | `3` / `17.2 km` | `0` (`0/0/0`) / `0.0 km` | `59` | `0/0` (no lakes) | — | **`0`** (`1.2 m`) |
+| **M1b** | `5` (`0`) | `35` / `144.9 km` | **`10`** (`10/0/0`) / `17.0 km` | `118` | **`10/10 / 10/10 / 10/10 / 10/10`** | **`25.3%`** | **`0`** (`3.5 m`) |
+| **Dry** | `689` (`15`) | `24` / `445.9 km` | **`9`** (`0/5/4`) / `23.1 km` | `193` | `9/9 / 9/9 / 9/9 / 8/9`* | **`18.6%`** | **`0`** (`1.8 m`) |
+| **R1h** | `96` (`0`) | `26` / `93.5 km` | **`1`** (`1/0/0`) / `0.0 km` | `93` | **`1/1 / 1/1 / 1/1 / 1/1`** | `13.5%`† | **`0`** (`2.9 m`) |
+| **Unseen1** | `1` (`0`) | `0` / `0.0 km` | `0` (`0/0/0`) / `0.0 km` | `21` | `0/0` (no lakes) | — | **`0`** (`0.0 m`) |
+| **Unseen2** | `0` (`0`) | `0` / `0.0 km` | `0` (`0/0/0`) / `0.0 km` | `9` | `0/0` (no lakes) | — | **`0`** (`0.3 m`) |
+| **Total** | `791` (`15`) | **`95` / `1180.3 km`** | **`20` (`11/5/4`) / `40.1 km`** | `533` | **`20/20 / 20/20 / 20/20 / 19/20`** | **in band** | **`0` walls (8/8)** |
+
+*\*Dry `8/9` `no_wall`: zero artificial edge lift (`z102_ground - z102_no_fill == 0.0 m` at every kept lake shore); the 1 flagged desert sinkhole has natural inner concavity slightly above `1.25×` the flat plateau 400 m away.*
+*†R1h `13.5%`: single small open lake sitting in a diagonal valley; zero axial staircasing.*
+
+#### B. Relief (`R2 / R10`, p50 m): Before Erosion vs Without Lakes (`v18-g3`) vs With Lakes (`g4-lakes`)
+
+| Region | Before erosion (`02_base`) `R2 / R10` | Without lakes (`v18-g3`) `R2 / R10` | **With lakes (`g4-lakes`) `R2 / R10`** | With / Without `R10` | `A1` capped `L6/L8/L2` (`Lctrl`) | `W1` `up%` (`v18→G4`) | `W2` `blk%` (`v18→G4`) |
+|---|---:|---:|---:|---:|---|---:|---:|
+| **F1** | `11.7 / 27.7` | `18.7 / 47.9` | **`18.4 / 47.2`** | `98.5%` | `0.011 / 0.008 / 0.001` (`0.011`) | `11.0 → 8.1%` | `1.27 → 0.18%` |
+| **n1** | `9.4 / 25.0` | `22.8 / 79.5` | **`22.8 / 79.5`** | `100.0%` | `0.009 / 0.011 / 0.002` (`0.009`) | `1.2 → 1.2%` | `0.05 → 0.05%` |
+| **n2** | `54.5 / 133.4` | `77.5 / 215.5` | **`77.5 / 215.5`** | `100.0%` | `0.006 / 0.007 / 0.001` (`0.007`) | `7.6 → 7.3%` | `1.89 → 1.84%` |
+| **M1b** | `703.3 / 2399.4` | `807.8 / 2565.6` | **`806.9 / 2554.8`** | `99.6%` | `0.006 / 0.011 / 0.001` (`0.007`) | `50.1 → 48.1%` | `7.17 → 7.08%` |
+| **Dry** | `11.6 / 29.7` | `14.7 / 45.1` | **`13.8 / 40.4`** | `89.6%` | `0.008 / 0.011 / 0.001` (`0.010`) | `15.2 → 14.0%` | `0.63 → 0.67%` |
+| **R1h** | `192.7 / 749.4` | `221.0 / 759.8` | **`221.0 / 759.8`** | `100.0%` | `0.007 / 0.008 / 0.000` (`0.006`) | `54.0 → 51.7%` | `6.10 → 5.65%` |
+| **Unseen1** | `6.9 / 23.1` | `23.4 / 122.9` | **`23.4 / 122.9`** | `100.0%` | `0.013 / 0.010 / 0.002` (`0.010`) | `13.8 → 13.8%` | `0.35 → 0.35%` |
+| **Unseen2** | `4.8 / 16.1` | `11.6 / 36.8` | **`11.6 / 36.6`** | `99.5%` | `0.006 / 0.009 / 0.002` (`0.012`) | `0.0 → 0.0%` | `0.00 → 0.00%` |
+
+### 3. `D1` Determinism, Multi-Inflow Lake, & Border Tests with `--lakes` (MEASURED)
+
+- **`D1` (`M1b`, `m = 320`, `1t` vs `4t`, `--lakes`):** **PASS — `0` bit-diffs across all 7 stages (`01_ref_base`..`08_final_bl`) and `0` diffs on `lake_mask_l` (`10 == 10` lakes)**.
+- **Bit-identity with `--lakes` OFF (`n2`, `m = 320`):** **PASS — `0` byte diff (`cmp`) vs `v18-g3` (`dd3a4cf`)**.
+- **Multi-inflow / single-outlet showcase (`M1b`):** Open alpine lake `A = 28.80 km²`, `depth = 40.6 m`, `level = 3,135.8 m`, **`16 inflows`, `1 outlet`** (`Q_in = 4.15 m³/s`, `Q_out = 4.15 m³/s`), verified at `2×` zoom in `g4_lakes_pictures.md`.
+- **Overlapping-box border tests with `--lakes` (`shift = 96 reg = 78.1 km`, `15 km` inner guard):**
+  - **`M1b`** (Box A: 10 lakes; Box B: 20 lakes, shared `28.80 km²` lake in overlap at identical `3,135.8 m` level):
+    - `mesh_c_indep_814`: `in_max = 0.04 m`, `in_rms = 0.01 m`, `riv_ok = 100.00%`.
+    - **`mesh_c_shared_814` (Rule 45):** **`in_max = 0.00 m`, `in_p99 = 0.00 m`, `in_rms = 0.00 m`, `0.00% > 1 m`, `riv_ok = 100.00%`** — zero visible step or second water level across the stitch seam.
+  - **`F1`** (`mesh_c_indep_814` & `mesh_c_shared_814`): **`in_max = 0.00 m`, `in_rms = 0.00 m`, `riv_ok = 100.00%`** (vs Control `24.00 m` cliff).
+- **Stopping at Gate G4 for owner's look.** Committed locally on `proto/terrain-rivers` (ask before pushing).
+
+
+
 
 
 

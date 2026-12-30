@@ -192,7 +192,8 @@ fn voronoi_exit_base(z: &[f64], order: &[u32], recv: &[i32], sea_level: f64) -> 
 }
 
 /// Runs `p.rounds x p.steps` of implicit MFD-DAG Voronoi stream-power erosion + ridge-preserving diffusion
-/// + production `1e-3`/`2e-4` breach rule (E3) with optional fixed river beds & smooth floors (E4).
+/// + production `1e-3`/`2e-4` breach rule (E3) with optional fixed river beds & smooth floors (E4)
+/// and optional pre-erosion lake constraints (Spec v18 Rules 15–16).
 /// Returns final `(mfd_area_m2, single_recv, geo_area_m2)`.
 #[allow(clippy::too_many_arguments)]
 fn solve_voronoi_level(
@@ -207,6 +208,7 @@ fn solve_voronoi_level(
     floor_w: &[f64],
     p: &MeshLevelParams,
     sea_level: f64,
+    pre_lakes: Option<&crate::lakes::PreErosionLakes814>,
 ) -> (Vec<f64>, Vec<i32>, Vec<f64>) {
     let n = mesh.len();
     let eps = 1.0e-3;
@@ -233,12 +235,24 @@ fn solve_voronoi_level(
     let mut nbr_w = Vec::with_capacity(12);
     let mut nbr_d = Vec::with_capacity(12);
     let mut z_diff = vec![0.0f64; n];
+    let mut z_eff = if pre_lakes.is_some() { vec![0.0f64; n] } else { Vec::new() };
 
     for _round in 0..p.rounds {
         // 1. Priority flood + steepest receiver + E3 breach (production breach slope, never below exit)
-        let (filled0, order0) = voronoi_priority_flood(mesh, z, outlet, eps);
+        let (filled0, order0) = if let Some(pl) = pre_lakes {
+            for i in 0..n {
+                z_eff[i] = if pl.is_open_lake_cell[i] {
+                    pl.lake_level[i].unwrap_or(z[i]).max(z[i])
+                } else {
+                    z[i]
+                };
+            }
+            voronoi_priority_flood(mesh, &z_eff, outlet, eps)
+        } else {
+            voronoi_priority_flood(mesh, z, outlet, eps)
+        };
         let recv0 = voronoi_steepest_receiver(mesh, &filled0, outlet);
-        let exit_b = voronoi_exit_base(z, &order0, &recv0, sea_level);
+        let exit_b = voronoi_exit_base(if pre_lakes.is_some() { &z_eff } else { z }, &order0, &recv0, sea_level);
         let z_round_start = z.to_vec();
 
         if p.breach_max_m > 0.0 {
@@ -249,7 +263,7 @@ fn solve_voronoi_level(
                     continue;
                 }
                 let rv = r as usize;
-                if outlet[rv] || fixed_bed[rv].is_some() {
+                if outlet[rv] || fixed_bed[rv].is_some() || pre_lakes.is_some_and(|pl| pl.is_any_lake_cell[rv]) {
                     continue;
                 }
                 // Compute distance u -> rv
@@ -270,7 +284,18 @@ fn solve_voronoi_level(
         }
 
         // 2. Re-flood on breached surface & accumulate MFD discharge + single-receiver geometric area
-        let (filled, order) = voronoi_priority_flood(mesh, z, outlet, eps);
+        let (filled, order) = if let Some(pl) = pre_lakes {
+            for i in 0..n {
+                z_eff[i] = if pl.is_open_lake_cell[i] {
+                    pl.lake_level[i].unwrap_or(z[i]).max(z[i])
+                } else {
+                    z[i]
+                };
+            }
+            voronoi_priority_flood(mesh, &z_eff, outlet, eps)
+        } else {
+            voronoi_priority_flood(mesh, z, outlet, eps)
+        };
         let recv = voronoi_steepest_receiver(mesh, &filled, outlet);
 
         let mut q_mfd = vec![0.0f64; n];
@@ -330,6 +355,16 @@ fn solve_voronoi_level(
                     z[u] = b;
                     continue;
                 }
+                // Spec v18 Rule 16: kept open lakes are neither cut nor filled; closed/dry basins rise with uplift only.
+                if let Some(pl) = pre_lakes {
+                    if pl.is_any_lake_cell[u] {
+                        if !pl.is_open_lake_cell[u] && !p.incise_only {
+                            let up = p.k_dt * uplift[u] * taper[u];
+                            z[u] = (z[u] + up).max(sea_level + eps);
+                        }
+                        continue;
+                    }
+                }
                 let fu = filled[u];
                 nbr_v.clear();
                 nbr_w.clear();
@@ -355,7 +390,16 @@ fn solve_voronoi_level(
                 let mut min_nbr_z = f64::INFINITY;
                 for i in 0..nbr_v.len() {
                     let fv = coeff * (nbr_w[i] * inv_w) / nbr_d[i];
-                    let zv = z[nbr_v[i]];
+                    let nv = nbr_v[i];
+                    let zv = if let Some(pl) = pre_lakes {
+                        if pl.is_open_lake_cell[nv] {
+                            pl.lake_level[nv].unwrap_or(z[nv]).max(z[nv])
+                        } else {
+                            z[nv]
+                        }
+                    } else {
+                        z[nv]
+                    };
                     sum_f += fv;
                     sum_fz += fv * zv;
                     if zv < min_nbr_z {
@@ -379,6 +423,10 @@ fn solve_voronoi_level(
                         zn = zn + w * (fl - zn);
                     }
                 }
+                // Spec v18 Rule 15: outlets of kept lakes can drop but may not rise above their height limit.
+                if let Some(lim) = pre_lakes.and_then(|pl| pl.outlet_limit[u]) {
+                    zn = zn.min(lim);
+                }
                 z[u] = zn;
             }
 
@@ -388,7 +436,7 @@ fn solve_voronoi_level(
                 let a0_m2 = p.diff_a0_cells * mesh.dx_m * mesh.dx_m;
                 z_diff.copy_from_slice(z);
                 for u in 0..n {
-                    if outlet[u] || fixed_bed[u].is_some() {
+                    if outlet[u] || fixed_bed[u].is_some() || pre_lakes.is_some_and(|pl| pl.is_any_lake_cell[u]) {
                         continue;
                     }
                     let zu = z[u];
@@ -396,7 +444,16 @@ fn solve_voronoi_level(
                     let mut lap_den = 0.0f64;
                     let mut max_slope = 0.0f64;
                     mesh.for_each_neighbor_weighted(u, |v, dist_m, edge_len_m| {
-                        let dv = z[v] - zu;
+                        let zv = if let Some(pl) = pre_lakes {
+                            if pl.is_open_lake_cell[v] {
+                                pl.lake_level[v].unwrap_or(z[v]).max(z[v])
+                            } else {
+                                z[v]
+                            }
+                        } else {
+                            z[v]
+                        };
+                        let dv = zv - zu;
                         let inv_d = 1.0 / dist_m;
                         let w = edge_len_m * inv_d;
                         lap_num += dv * w;
@@ -423,6 +480,9 @@ fn solve_voronoi_level(
                             let w = floor_w[u];
                             zn = zn + w * (fl - zn);
                         }
+                    }
+                    if let Some(lim) = pre_lakes.and_then(|pl| pl.outlet_limit[u]) {
+                        zn = zn.min(lim);
                     }
                     z_diff[u] = zn;
                 }
@@ -860,6 +920,12 @@ pub struct Coarse814Result {
     pub solved_z: Vec<f32>,
     pub delta_z: Vec<f32>,
     pub rivers_50km2: Vec<RiverEdge204>,
+    pub pre_lakes: Option<crate::lakes::PreErosionLakes814>,
+    pub pre_lakes_kept: usize,
+    pub pre_lakes_sed_removed: usize,
+    pub recv_814: Vec<i32>,
+    pub geo_area_814: Vec<f64>,
+    pub q_m3s_814: Vec<f64>,
     pub elapsed_s: f64,
 }
 
@@ -941,9 +1007,51 @@ pub fn solve_coarse_814(
         }
     }
 
+    // Step 5 (Spec v18 Rules 13–17): plan pre-erosion lakes on 814 m before basin crossings & erosion
+    let mut runoff_m_s_814 = Vec::new();
+    let pre_lakes = if params.switches.lakes {
+        runoff_m_s_814 = vec![0.0f64; n];
+        let mut evap_m_s_814 = vec![0.0f64; n];
+        let evap_scale = params.lake_evap_scale;
+        std::thread::scope(|s| {
+            for (ci, (rc, ec)) in runoff_m_s_814
+                .chunks_mut(rows_t * rw)
+                .zip(evap_m_s_814.chunks_mut(rows_t * rw))
+                .enumerate()
+            {
+                s.spawn(move || {
+                    let start = ci * rows_t * rw;
+                    for local in 0..rc.len() {
+                        let d = mesh_ref.site_dir(start + local);
+                        let (r, e) = crate::lakes::site_climate_rates(inputs, d, evap_scale);
+                        rc[local] = r;
+                        ec[local] = e;
+                    }
+                });
+            }
+        });
+        let pl = crate::lakes::plan_pre_erosion_lakes_814(&mesh, &z, &outlet, &runoff_m_s_814, &evap_m_s_814, params);
+        let n_open = pl.lakes.iter().filter(|l| l.state == crate::lakes::LakeState::Open).count();
+        let n_closed = pl.lakes.iter().filter(|l| l.state == crate::lakes::LakeState::Closed).count();
+        let n_dry = pl.lakes.iter().filter(|l| l.state == crate::lakes::LakeState::Dry).count();
+        println!(
+            "  [Rule 13-17 pre-lakes 814m] candidates={} kept={} (open={} closed={} dry={}) sed_removed={}",
+            pl.total_candidates,
+            pl.lakes.len(),
+            n_open,
+            n_closed,
+            n_dry,
+            pl.removed_by_sediment,
+        );
+        Some(pl)
+    } else {
+        None
+    };
+
     // Spec v16 Rule 11: 1-pass overflow-route deep-axis basin crossings on the 814 m Voronoi mesh (max cut 150 m).
     if params.switches.basin_crossings {
-        let rep = crate::water_plan::cross_basins_voronoi(&mesh, &mut z, &outlet, params.basin_cross_max_m, 0.0);
+        let skip = pre_lakes.as_ref().map(|p| p.is_any_lake_cell.as_slice());
+        let rep = crate::water_plan::cross_basins_voronoi(&mesh, &mut z, &outlet, skip, params.basin_cross_max_m, 0.0);
         println!(
             "  [Rule 11 crossings] basins={} basin_cells={} cells_cut={} max_cut={:.1}m ({:.2}s)",
             rep.basins, rep.basin_cells, rep.cells_cut, rep.max_cut_m, rep.elapsed_s
@@ -968,6 +1076,7 @@ pub fn solve_coarse_814(
         &floor_zero,
         &params.mesh_814,
         0.0,
+        pre_lakes.as_ref(),
     );
 
     // Extract monotone strictly-non-rising river edges down to min(fixed_river_min_m2, metric_river_min_m2)
@@ -991,6 +1100,26 @@ pub fn solve_coarse_814(
         }
     }
 
+    // Physical discharge q_m3s_814 along 814 m steepest-descent tree (used to seed 204 m box-edge inflows)
+    let q_m3s_814 = if params.switches.lakes {
+        let mut q = vec![0.0f64; n];
+        for i in 0..n {
+            if !outlet[i] {
+                q[i] = mesh.poly_area_m2(i) * runoff_m_s_814[i];
+            }
+        }
+        for &u32_id in order_post.iter().rev() {
+            let u = u32_id as usize;
+            let r = recv[u];
+            if r >= 0 {
+                q[r as usize] += q[u];
+            }
+        }
+        q
+    } else {
+        Vec::new()
+    };
+
     let mut rivers = Vec::new();
     for u in 0..n {
         if outlet[u] || geo_area[u] < extract_min {
@@ -1001,6 +1130,12 @@ pub fn solve_coarse_814(
             continue;
         }
         let rv = r as usize;
+        if pre_lakes
+            .as_ref()
+            .is_some_and(|pl| pl.is_any_lake_cell[u] || pl.is_any_lake_cell[rv])
+        {
+            continue;
+        }
         let (ux, uy) = mesh.global_pos(u);
         let (vx, vy) = mesh.global_pos(rv);
         rivers.push(RiverEdge204 {
@@ -1016,6 +1151,8 @@ pub fn solve_coarse_814(
 
     let solved_z: Vec<f32> = z.iter().map(|&v| v as f32).collect();
     let delta_z: Vec<f32> = solved_z.iter().zip(&base_z).map(|(&s, &b)| s - b).collect();
+    let pre_lakes_kept = pre_lakes.as_ref().map_or(0, |p| p.lakes.len());
+    let pre_lakes_sed_removed = pre_lakes.as_ref().map_or(0, |p| p.removed_by_sediment);
 
     Ok(Coarse814Result {
         mesh,
@@ -1025,6 +1162,12 @@ pub fn solve_coarse_814(
         solved_z,
         delta_z,
         rivers_50km2: rivers,
+        pre_lakes,
+        pre_lakes_kept,
+        pre_lakes_sed_removed,
+        recv_814: recv,
+        geo_area_814: geo_area,
+        q_m3s_814,
         elapsed_s: t0.elapsed().as_secs_f64(),
     })
 }
@@ -1505,11 +1648,17 @@ pub fn run_fine_204_from_coarse(
             }
         }
 
+        let pre_lakes_204_skip = coarse.pre_lakes.as_ref().map(|pl| {
+            crate::lakes::project_pre_lakes_to_204(&coarse.mesh, pl, &mesh204, &z204_start, FINE204_PER_814)
+        });
         let mut core_fixed_total = 0usize;
         let mut walk_added_gaps = 0usize;
         for idx in 0..n204 {
             let d = best_d[idx];
             if !d.is_finite() {
+                continue;
+            }
+            if pre_lakes_204_skip.as_ref().is_some_and(|pl| pl.is_any_lake_cell[idx]) {
                 continue;
             }
             let zb = best_bed[idx];
@@ -1559,6 +1708,9 @@ pub fn run_fine_204_from_coarse(
         );
     }
 
+    let pre_lakes_204 = coarse.pre_lakes.as_ref().map(|pl| {
+        crate::lakes::project_pre_lakes_to_204(&coarse.mesh, pl, &mesh204, &z204_start, FINE204_PER_814)
+    });
     let mut outlet204 = vec![false; n204];
     for y in 0..h_204 {
         for x in 0..w_204 {
@@ -1581,11 +1733,12 @@ pub fn run_fine_204_from_coarse(
         &floor_w,
         &params.mesh_204,
         0.0,
+        pre_lakes_204.as_ref(),
     );
 
     let delta204: Vec<f32> = z204.iter().zip(&base204).map(|(&z, &b)| (z - f64::from(b)) as f32).collect();
 
-    // Stage 5 & 8 (Approach C: NO K7! Read 204 m delta directly onto 102 m with Wendland C2 MLS R = 2.4, E7)
+    // Stage 5 (Approach C: NO K7! Read 204 m delta directly onto 102 m with Wendland C2 MLS R = 2.4, E7)
     let mut surf_102 = vec![0.0f32; w * h];
     par_fill_f32(&mut surf_102, w, threads, &|p| {
         let lx = x0 + p % w;
@@ -1626,11 +1779,162 @@ pub fn run_fine_204_from_coarse(
         elapsed_s: t5_s,
     });
 
-    // Stage 8: Spec v16 Rule 34 storage (`L = surf_102 - B_611m`), per-tile i16 range-adaptive step
+    // Stage 6 (Step 5 — Lakes, Spec v18 Rules 4, 13–22): post-erosion hollow decisions,
+    // Rule 19 smooth valley fills, Rule 21 102 m lake outlines, and Gate G4 checks (W3, W12).
+    let (surf_102_final, lake_mask_l, lake_count, lake_report) = if params.switches.lakes {
+        let t6 = Instant::now();
+        let mut runoff_204_m_s = vec![0.0f64; n204];
+        let mut evap_204_m_s = vec![0.0f64; n204];
+        let evap_scale = params.lake_evap_scale;
+        let mesh204_ref2 = &mesh204;
+        std::thread::scope(|s| {
+            for (ci, (rc, ec)) in runoff_204_m_s
+                .chunks_mut(rows_t * w_204)
+                .zip(evap_204_m_s.chunks_mut(rows_t * w_204))
+                .enumerate()
+            {
+                s.spawn(move || {
+                    let start = ci * rows_t * w_204;
+                    for local in 0..rc.len() {
+                        let d = mesh204_ref2.site_dir(start + local);
+                        let (r, e) = crate::lakes::site_climate_rates(inputs, d, evap_scale);
+                        rc[local] = r;
+                        ec[local] = e;
+                    }
+                });
+            }
+        });
+
+        // Seed 204 m box-edge inflows from coarse 814 m catchments entering across the 204 m window edge
+        let mut seed_area_204 = vec![0.0f64; n204];
+        let mut seed_q_204 = vec![0.0f64; n204];
+        let in_x0 = (i0_204 + 1) as f64;
+        let in_y0 = (j0_204 + 1) as f64;
+        let in_x1 = (i0_204 + w_204 - 1) as f64;
+        let in_y1 = (j0_204 + h_204 - 1) as f64;
+        let inside_204 = |x: f64, y: f64| x >= in_x0 && x < in_x1 && y >= in_y0 && y < in_y1;
+        for u in 0..coarse.mesh.len() {
+            let r = coarse.recv_814[u];
+            if r < 0 || coarse.geo_area_814[u] <= 0.0 {
+                continue;
+            }
+            let (ux8, uy8) = coarse.mesh.global_pos(u);
+            let (vx8, vy8) = coarse.mesh.global_pos(r as usize);
+            let ux = ux8 * FINE204_PER_814 as f64;
+            let uy = uy8 * FINE204_PER_814 as f64;
+            let vx = vx8 * FINE204_PER_814 as f64;
+            let vy = vy8 * FINE204_PER_814 as f64;
+            if !inside_204(ux, uy) && inside_204(vx, vy) {
+                if let Some((idx, _)) = mesh204.nearest_site_5x5(vx, vy) {
+                    seed_area_204[idx] += coarse.geo_area_814[u];
+                    seed_q_204[idx] += coarse.q_m3s_814[u];
+                }
+            }
+        }
+
+        let mut post = crate::lakes::solve_post_erosion_lakes_204(
+            &mesh204,
+            &z204,
+            &runoff_204_m_s,
+            &evap_204_m_s,
+            &seed_area_204,
+            &seed_q_204,
+            rx0_204,
+            ry0_204,
+            rx1_204,
+            ry1_204,
+            coarse.pre_lakes_kept,
+            coarse.pre_lakes_sed_removed,
+            params,
+        );
+
+        let delta204_after: Vec<f32> = post
+            .z204_after
+            .iter()
+            .zip(&base204)
+            .map(|(&z, &b)| (z - f64::from(b)) as f32)
+            .collect();
+        let mut surf_102_ground = vec![0.0f32; w * h];
+        par_fill_f32(&mut surf_102_ground, w, threads, &|p| {
+            let lx = x0 + p % w;
+            let ly = y0 + p / w;
+            let qx = (lx as f64 + 0.5) / LOCAL_PER_204 as f64;
+            let qy = (ly as f64 + 0.5) / LOCAL_PER_204 as f64;
+            f64::from(base_102[p]) + mesh204.eval_mls(&delta204_after, qx, qy, r204)
+        });
+
+        let surf_102_ground_f64: Vec<f64> = surf_102_ground.iter().map(|&v| f64::from(v)).collect();
+        let (hydro_ground, _, _, _, _, _, _, _) = crate::metrics::analyze_hydro(&surf_102_ground_f64, w, h, cell_m, params);
+
+        let (mask_102, surf_102_water) = crate::lakes::extract_lakes_102_and_checks(
+            &post.lakes,
+            &surf_102,
+            &surf_102_ground,
+            x0,
+            y0,
+            w,
+            h,
+            cell_m,
+            &hydro_ground.area_m2,
+            &mut post.report,
+        );
+        let t6_s = t6.elapsed().as_secs_f64();
+
+        let rep = &post.report;
+        println!(
+            "  [G4 LAKES {}] pre_814: kept={} sed_rm={} | post_204 BEFORE sed: lakes={} riv_in_lakes={:.1}km | AFTER sed (age={:.1}m): lakes={} (open={} closed={} dry={}) sed_rm={} filled_valleys={} riv_in_lakes={:.1}km ({:.2}s)",
+            region.name,
+            rep.pre_lakes_kept,
+            rep.pre_lakes_sed_removed,
+            rep.post_lakes_before_sed,
+            rep.post_riv_len_before_sed_km,
+            params.lake_age_post_m,
+            rep.post_lakes_after_sed,
+            rep.post_open,
+            rep.post_closed,
+            rep.post_dry,
+            rep.post_sed_removed,
+            rep.post_filled_valleys,
+            rep.post_riv_len_after_sed_km,
+            t6_s,
+        );
+        println!(
+            "  [W3/W12 {}] W3 checked={} outlet={}/{} flat={}/{} closed={}/{} no_wall={}/{} axis={:.1}% (target 17-27%) | W12 walls={} max_run={:.2}km max_exc={:.1}m",
+            region.name,
+            rep.w3_checked,
+            rep.w3_outlet_ok, rep.w3_checked,
+            rep.w3_flat_ok, rep.w3_checked,
+            rep.w3_closed_ok, rep.w3_checked,
+            rep.w3_no_wall_ok, rep.w3_checked,
+            rep.w3_axis_pct_weighted,
+            rep.w12_wall_count,
+            rep.w12_max_run_km,
+            rep.w12_max_excess_m,
+        );
+        if let Some(lk) = &rep.best_multi_inflow {
+            println!(
+                "  [G4 BEST MULTI-INFLOW {}] state={} A={:.2}km2 depth={:.1}m lvl={:.1}m inflows={} Q_in={:.2} Q_out={:.2}m3/s",
+                region.name, lk.state.tag(), lk.area_km2, lk.max_depth_m, lk.level_m, lk.inflow_count, lk.q_in_m3s, lk.q_out_m3s
+            );
+        }
+
+        stages.push(StageSurface {
+            id: "06_lakes".into(),
+            title: "6 LAKES (102M)".into(),
+            z: surf_102_water.clone(),
+            elapsed_s: t6_s,
+        });
+        let n_lakes = rep.post_lakes_after_sed;
+        (surf_102_water, mask_102, n_lakes, Some(post.report))
+    } else {
+        (surf_102, vec![0u8; w * h], 0usize, None)
+    };
+
+    // Stage 8: Spec v16 Rule 34 storage (`L = surf_102_final - B_611m`), per-tile i16 range-adaptive step
     // aligned to global 768x768 K7 tiles (`2 B/sample + 8 B/tile = 2.000014 B/cell`).
     // Avoids the fixed 0.25 m step whose rounding error locked to the 611 m base on flat plains,
     // and never overflows i16 on alpine mountains (where fixed 1/32 m overflows at +/-1024 m).
-    let l_vs_stored: Vec<f32> = surf_102.iter().zip(&stored_base_l).map(|(&z, &b)| z - b).collect();
+    let l_vs_stored: Vec<f32> = surf_102_final.iter().zip(&stored_base_l).map(|(&z, &b)| z - b).collect();
     let tile_px = 768usize; // production K7 tile width in 102 m cells (96 reg * 8)
     let tx0 = x0 / tile_px;
     let tx1 = (x0 + w - 1) / tile_px;
@@ -1708,8 +2012,9 @@ pub fn run_fine_204_from_coarse(
         h,
         cell_m,
         stages,
-        lake_mask_l: vec![0u8; w * h],
-        lake_count: 0,
+        lake_mask_l,
+        lake_count,
+        lake_report,
         total_s: t_chain.elapsed().as_secs_f64(),
     })
 }
@@ -2195,6 +2500,7 @@ pub fn run_w8_prove(
         &zero_w,
         &params.mesh_204,
         0.0,
+        None,
     );
     let delta204_nr: Vec<f32> = z204_noraise.iter().zip(&base204).map(|(&z, &b)| (z - f64::from(b)) as f32).collect();
     let mut surf_102_noraise = vec![0.0f32; w * h];

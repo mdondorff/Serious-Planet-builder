@@ -120,6 +120,26 @@ pub struct Params {
     pub mls_r_204_to_102: f64,
     /// Max cut depth for pre-erosion mesh basin crossings (Spec v15 Rule 11: 150 m).
     pub basin_cross_max_m: f64,
+    /// Pre-erosion lake sediment age (m worn off upstream catchment; Spec v18 Rule 17 trial: 0.2 m).
+    pub lake_age_pre_m: f64,
+    /// Post-erosion lake sediment age (m worn off upstream catchment; Spec v18 Rule 17 owner: 1.0 m).
+    pub lake_age_post_m: f64,
+    /// Minimum post-erosion hollow area to become a lake (km^2; Spec v18 starting value: 0.5 km^2).
+    pub lake_min_area_km2: f64,
+    /// Maximum lake area cap (km^2; Rule 22 world setting).
+    pub lake_max_area_km2: f64,
+    /// Minimum hollow depth to become a lake (m; Spec v18 starting value: 5.0 m).
+    pub lake_min_depth_m: f64,
+    /// Open-water evaporation multiplier (Rule 22 world setting; 1.0 = physical PET - (P - r)).
+    pub lake_evap_scale: f64,
+    /// Pre-erosion outlet resistance multiplier (Rule 22 world setting; higher keeps more pre-erosion lakes).
+    pub lake_outlet_resistance: f64,
+    /// Rule 19 valley fill sideways rise slope (Spec v18 starting value: 0.004 = 0.4%).
+    pub lake_fill_side_slope: f64,
+    /// Rule 19 valley fill along-river rise slope (Spec v18 starting value: 0.0008 = 0.08%).
+    pub lake_fill_along_slope: f64,
+    /// Rule 20 shaped-floor amplitude scale (0.0 turns shaped floors off).
+    pub lake_floor_shape_scale: f64,
     /// 814 m Voronoi erosion parameters (Spec v15 Rule 23).
     pub mesh_814: MeshLevelParams,
     /// 204 m Voronoi erosion parameters (Spec v15 Rule 23).
@@ -143,6 +163,16 @@ impl Default for Params {
             mls_r_814_to_204: 4.0,
             mls_r_204_to_102: 2.4,
             basin_cross_max_m: 150.0,
+            lake_age_pre_m: 0.2,
+            lake_age_post_m: 1.0,
+            lake_min_area_km2: 0.5,
+            lake_max_area_km2: 2500.0,
+            lake_min_depth_m: 5.0,
+            lake_evap_scale: 1.0,
+            lake_outlet_resistance: 1.0,
+            lake_fill_side_slope: 0.004,
+            lake_fill_along_slope: 0.0008,
+            lake_floor_shape_scale: 1.0,
             mesh_814: MeshLevelParams {
                 rounds: 4,
                 steps: 5,
