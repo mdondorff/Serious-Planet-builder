@@ -46,11 +46,12 @@ Validated fields of `ShelfProfile::islands` (`IslandShelf::earth`), numerical on
 | `land_reach_km` | 150 | km | calibration, start value |
 | `min_shelf_km`, `min_slope_share` | 0.5, 0.35 | km, - | calibration, start values |
 | `bay_widening` | 0.4 | - | calibration, start value |
-| `typical_depth` | 0.0038 | land depth | measured on the continent value of seeds 14 and 1 |
+| `typical_depth` | 0.0038 | land depth | measured on the continent value of seeds 14 and 1, with the exponent 3/4 of the distance (fixed in the kernel) |
 | `variation` | 0.5 to 1.6 | - | calibration, start value |
 | `cone_depth` | 0.04 | land depth | calibration, start value |
 
 ## Not covered
+- Tests of the bay widening and of a radius other than Earth's.
 - The effect on climate, bake and renderer with the switch on.
 - Islands and slopes keep no memory of volcanoes, reefs or sediment: the width reads land, margin and continent value only. Sediment from rivers would be a further driver.
 - Deep holes can stay inside island groups (seed 1, 2 N, 179 E).

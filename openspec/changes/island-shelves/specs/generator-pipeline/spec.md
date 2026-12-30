@@ -92,5 +92,5 @@ Detail:
 - **THEN** the floor of `Points` leaves the beach without a step over 60 m in 100 m and is shelf 2 km out, and without a point it meets sea level at depth 0 and leaves it gently
 
 #### Scenario: The index of the points
-- **WHEN** the floor of `Points` is read over islands of unlike size close together, and off a lone island at a cube corner, through the index and over every point, and a build on 1 and 5 threads is compared
+- **WHEN** the floor of `Points` is read over islands of unlike size close together, and from a lone coast point beyond a cell's tip at every cube corner, through the index and over every point, and a build on 1 and 5 threads is compared
 - **THEN** the bits are the same
