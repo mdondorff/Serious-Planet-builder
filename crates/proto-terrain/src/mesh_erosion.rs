@@ -928,6 +928,7 @@ pub struct Coarse814Result {
     pub recv_814: Vec<i32>,
     pub geo_area_814: Vec<f64>,
     pub q_m3s_814: Vec<f64>,
+    pub shift_field: Option<crate::smooth_courses::CourseShiftField>,
     pub elapsed_s: f64,
 }
 
@@ -1126,6 +1127,32 @@ pub fn solve_coarse_814(
         Vec::new()
     };
 
+    // Spec v18 Rule 29: smooth >=300 km^2 river courses (6 passes of 1/4, 1/2, 1/4) and build shift field.
+    let smooth_res = if params.switches.smooth_courses {
+        let sc = crate::smooth_courses::build_smooth_courses_814(
+            &mesh,
+            &recv,
+            &geo_area,
+            &outlet,
+            pre_lakes.as_ref(),
+            params.fixed_river_min_m2,
+            params.smooth_course_passes,
+            params.smooth_course_sigma_cells,
+            params.smooth_course_c0,
+        );
+        println!(
+            "  [Rule 29 smooth courses] nodes={} pinned={} mean_shift={:.3}c max_shift={:.3}c ({:.0}m)",
+            sc.smoothed_nodes,
+            sc.pinned_endpoints,
+            sc.mean_shift_cells,
+            sc.max_shift_cells,
+            sc.max_shift_cells * dx_814,
+        );
+        Some(sc)
+    } else {
+        None
+    };
+
     let mut rivers = Vec::new();
     for u in 0..n {
         if outlet[u] || geo_area[u] < extract_min {
@@ -1142,8 +1169,8 @@ pub fn solve_coarse_814(
         {
             continue;
         }
-        let (ux, uy) = mesh.global_pos(u);
-        let (vx, vy) = mesh.global_pos(rv);
+        let (ux, uy) = smooth_res.as_ref().map_or_else(|| mesh.global_pos(u), |sc| sc.pos_new[u]);
+        let (vx, vy) = smooth_res.as_ref().map_or_else(|| mesh.global_pos(rv), |sc| sc.pos_new[rv]);
         rivers.push(RiverEdge204 {
             x0: ux * FINE204_PER_814 as f64,
             y0: uy * FINE204_PER_814 as f64,
@@ -1159,6 +1186,7 @@ pub fn solve_coarse_814(
     let delta_z: Vec<f32> = solved_z.iter().zip(&base_z).map(|(&s, &b)| s - b).collect();
     let pre_lakes_kept = pre_lakes.as_ref().map_or(0, |p| p.lakes.len());
     let pre_lakes_sed_removed = pre_lakes.as_ref().map_or(0, |p| p.removed_by_sediment);
+    let shift_field = smooth_res.map(|sc| sc.shift_field);
 
     Ok(Coarse814Result {
         mesh,
@@ -1174,6 +1202,7 @@ pub fn solve_coarse_814(
         recv_814: recv,
         geo_area_814: geo_area,
         q_m3s_814,
+        shift_field,
         elapsed_s: t0.elapsed().as_secs_f64(),
     })
 }
@@ -1309,6 +1338,7 @@ pub fn run_fine_204_from_coarse(
     let mesh204_ref = &mesh204;
     let base204_ref = &base204;
     let r814 = params.mls_r_814_to_204;
+    let shift_field_ref = coarse.shift_field.as_ref();
     std::thread::scope(|s| {
         for (ci, ((zc, kc), rc)) in z204
             .chunks_mut(rows_t * w_204)
@@ -1323,7 +1353,8 @@ pub fn run_fine_204_from_coarse(
                     let (px, py) = mesh204_ref.global_pos(idx);
                     let qx814 = px / FINE204_PER_814 as f64;
                     let qy814 = py / FINE204_PER_814 as f64;
-                    let dz_broad = coarse.mesh.eval_mls(&coarse.delta_z, qx814, qy814, r814);
+                    let (sx, sy) = shift_field_ref.map_or((0.0, 0.0), |sf| sf.eval_shift(qx814, qy814));
+                    let dz_broad = coarse.mesh.eval_mls(&coarse.delta_z, qx814 - sx, qy814 - sy, r814);
                     let zb = f64::from(base204_ref[idx]);
                     zc[local] = zb + dz_broad;
                     let d = mesh204_ref.site_dir(idx);
@@ -1655,7 +1686,7 @@ pub fn run_fine_204_from_coarse(
         }
 
         let pre_lakes_204_skip = coarse.pre_lakes.as_ref().map(|pl| {
-            crate::lakes::project_pre_lakes_to_204(&coarse.mesh, pl, &mesh204, &z204_start, FINE204_PER_814)
+            crate::lakes::project_pre_lakes_to_204(&coarse.mesh, pl, &mesh204, &z204_start, FINE204_PER_814, coarse.shift_field.as_ref())
         });
         let mut core_fixed_total = 0usize;
         let mut walk_added_gaps = 0usize;
@@ -1715,7 +1746,7 @@ pub fn run_fine_204_from_coarse(
     }
 
     let pre_lakes_204 = coarse.pre_lakes.as_ref().map(|pl| {
-        crate::lakes::project_pre_lakes_to_204(&coarse.mesh, pl, &mesh204, &z204_start, FINE204_PER_814)
+        crate::lakes::project_pre_lakes_to_204(&coarse.mesh, pl, &mesh204, &z204_start, FINE204_PER_814, coarse.shift_field.as_ref())
     });
     let mut outlet204 = vec![false; n204];
     for y in 0..h_204 {

@@ -17,6 +17,8 @@ pub struct StageSwitches {
     pub l13_hollows: bool,
     /// Step 5+: pre-erosion & post-erosion lakes with downstream-to-upstream mesh outlets.
     pub lakes: bool,
+    /// Step 6.1 (Rule 29): smooth >=300 km^2 river courses (6 passes of 1/4, 1/2, 1/4) and shift 814->204 ground with them.
+    pub smooth_courses: bool,
     /// Step 6+: analytical valleys, banks, and beds from smooth river curves (Rule 33).
     pub analytical_valleys: bool,
     /// Step 7+: migrating rivers carving broad valley floors (Rule 29).
@@ -52,6 +54,9 @@ impl StageSwitches {
         }
         if self.lakes {
             on.push("lakes");
+        }
+        if self.smooth_courses {
+            on.push("smooth");
         }
         if self.analytical_valleys {
             on.push("valleys");
@@ -156,6 +161,12 @@ pub struct Params {
     pub pre_lake_open_min_upstream_km2: f64,
     /// Pre-erosion Open lake min upstream-to-lake area ratio on 814 m.
     pub pre_lake_open_min_up_ratio: f64,
+    /// Rule 29 smooth courses: number of synchronous [1/4, 1/2, 1/4] passes (Spec v18: 6).
+    pub smooth_course_passes: usize,
+    /// Rule 29 smooth courses: ground-shift fade sigma in 814 m cells (Spec v18: 2.5).
+    pub smooth_course_sigma_cells: f64,
+    /// Rule 29 smooth courses: IDW softening constant c0 in 814 m cells^2 (lab: 0.3).
+    pub smooth_course_c0: f64,
     /// 814 m Voronoi erosion parameters (Spec v15 Rule 23).
     pub mesh_814: MeshLevelParams,
     /// 204 m Voronoi erosion parameters (Spec v15 Rule 23).
@@ -197,6 +208,9 @@ impl Default for Params {
             pre_lake_open_max_depth_m: 250.0,
             pre_lake_open_min_upstream_km2: 250.0,
             pre_lake_open_min_up_ratio: 3.0,
+            smooth_course_passes: 6,
+            smooth_course_sigma_cells: 2.5,
+            smooth_course_c0: 0.3,
             mesh_814: MeshLevelParams {
                 rounds: 4,
                 steps: 5,

@@ -17,6 +17,7 @@ mod metrics;
 mod params;
 mod regions;
 mod render;
+mod smooth_courses;
 mod voronoi;
 mod water_plan;
 
@@ -202,6 +203,7 @@ fn parse_params(args: &[String]) -> Result<Params, String> {
         params.switches.basin_crossings = has_flag(args, "--crossings") && !has_flag(args, "--no-crossings");
         params.switches.l13_hollows = has_flag(args, "--l13");
         params.switches.lakes = has_flag(args, "--lakes");
+        params.switches.smooth_courses = has_flag(args, "--smooth-courses");
     }
     if let Some(a) = arg_val(args, "--lake-age-post") {
         params.lake_age_post_m = a.parse().map_err(|_| format!("bad --lake-age-post `{a}`"))?;

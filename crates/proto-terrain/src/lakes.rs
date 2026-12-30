@@ -1030,6 +1030,7 @@ pub fn project_pre_lakes_to_204(
     mesh204: &CompactVoronoi,
     z204_start: &[f64],
     fine_per_coarse: usize,
+    shift_field: Option<&crate::smooth_courses::CourseShiftField>,
 ) -> PreErosionLakes814 {
     let n204 = mesh204.len();
     let mut lake_level = vec![None; n204];
@@ -1055,7 +1056,8 @@ pub fn project_pre_lakes_to_204(
         let (px, py) = mesh204.global_pos(i);
         let qx8 = px * inv_ratio;
         let qy8 = py * inv_ratio;
-        if let Some((u8, _)) = mesh814.nearest_site_5x5(qx8, qy8) {
+        let (sx, sy) = shift_field.map_or((0.0, 0.0), |sf| sf.eval_shift(qx8, qy8));
+        if let Some((u8, _)) = mesh814.nearest_site_5x5(qx8 - sx, qy8 - sy) {
             if pre814.is_any_lake_cell[u8] {
                 let below = pre814.lake_level[u8].map_or(true, |lvl| z204_start[i] <= lvl + 2.0);
                 if below {
