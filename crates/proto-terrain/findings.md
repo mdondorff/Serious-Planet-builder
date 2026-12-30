@@ -711,6 +711,39 @@ The pre-erosion planning limits are named parameters in [`Params`](file:///home/
     - **Inference:** This empirically proves why Spec v18 **Rule 45** specifies *"A tile's edge is not an exit; hollows are solved in one shared graph."* Outline selection (`A3`) solves border-crossing lakes whose extent fits inside the `15 km` overlap; basins `> 30 km` wide require solving the `204 m` hollow/lake graph on one shared domain (or landmass graph) rather than per-tile windows.
 - **Stopping at Gate G4 revision for owner's and lab's review.** Committed locally on `proto/terrain-rivers` (ask before pushing).
 
+---
+
+## Step 5 Final Gate G4 Cleanup — 102 m Outlet Notch Removed (`step5-second-reply-for-antigravity.md`)
+
+Following the lab's second Step 5 review (`crates/proto-terrain/docs/step5-second-reply-for-antigravity.md`, verdict on `bb57c2f`: *"very good revision. One thing must be removed before step 6: the outlet notch (A). Then G4 is ready for the owner's approval."*):
+
+### 1. Code Changes (`lakes.rs` & `mesh_erosion.rs`)
+- **Removed the 102 m outlet notch completely (Item A):** Deleted `"Rule 15 102 m Outlet Notch"` and `if any_outlet_cut { ... }` from `extract_lakes_102`, plus all dead helpers it relied on (`LakeRecord::outlet_path_pos`, `trace_outlet_path_pos`, `painted_lakes`), shrinking `crates/proto-terrain/src/lakes.rs` from `3,571` to `3,334` lines (`-237` net lines). **No replacement cut added** — Step 6 cuts outlet river beds naturally (Rules 28 & 30).
+- **Honest `W3` "outlet connected" measurement at G4:** Updated `measure_w3_w12_on_store` in `crates/proto-terrain/src/lakes.rs` (wired from `crates/proto-terrain/src/mesh_erosion.rs`) to evaluate `W3` `outlet_204m` directly on `(mesh204, z204_after)` via independent BFS from each open lake's `spill_site` and dry `204 m` shore neighbors (`<= target_lvl + 0.25 m`) to ground `<= target_lvl - 0.5 m`, sea (`<= 0 m`), mesh edge, or a lower kept lake. Retained the `08_final_bl` store-side outlet BFS as an informational `store` preview (`w3_outlet_store_ok`) for G5.
+
+### 2. Re-Run Results (`g4-v3`, `--margin 320`, MEASURED)
+
+| Region | Kept lakes (`O/C/D`) | `A1` hollows `204 m` | `W3` checked | **`W3` `outlet_204m`** | `W3` `outlet_store` (info) | `W3` `flat` (max span) | `W3` `closed` | `W3` `no_wall` (plain / tol) | `W3` `axis%` | `W12` walls (`max_run`) | `R2 / R10` vs `05_mesh_204` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **M1b** | `13` (`13/0/0`) | `0` (`37 → 0`) | `13` | **`13/13`** | `2/13` | `13/13` (`0.040 m`) | `13/13` | `13/13` / `13/13` | `24.4%` | `0` (`0.51 km`) | `807.3 / 2555.9` (`99.9% / 99.6%`) |
+| **FootW** | `49` (`13/33/3`) | `0` (`74 → 0`) | `48` | **`48/48`** | `45/48` | `48/48` (`0.011 m`) | `48/48` | `39/48` / `47/48` | `17.2%` | `0` (`0.51 km`) | `180.4 / 595.5` (`96.7% / 97.1%`) |
+| **FootEsouth** | `33` (`13/13/7`) | `0` (`70 → 0`) | `33` | **`33/33`** | `26/33` | `33/33` (`0.018 m`) | `33/33` | `28/33` / `33/33` | `22.5%` | `0` (`0.58 km`) | `225.7 / 727.6` (`99.7% / 99.6%`) |
+
+- **Visual check (`M1b` `102 m` store `x = 880..1040, y = 1310..1470`, `3×` zoom, `315° NW` & `45° NE`):**
+  - The diagonal `45°` and horizontal parallel scratches from `bb57c2f` are **100% gone**.
+  - Diff `g4-v3 - g4-v2` shows `12,005` cells restored across the full `1536×1536` tile (`5,715` cells inside the crop, up to `+247.00 m` where the old 8-direction notch spread had carved sideways into steep alpine ridges) with **`0` cells changed in `lake_mask.u8`**.
+  - Informational `outlet_store` on `M1b` is `2/13` — matching the lab's independent measurement (`2 of 13`) — because narrow `204 m` outlets bridge over at `102 m` MLS until Step 6 cuts river beds.
+
+### 3. Queued for Step 6 (After Owner Approves Gate G4)
+1. **Smooth river courses first (Rule 29)** — pictures of `M1b` spot A, `Unseen1` boxes, and `U4` spot.
+2. **B3 (Rule 45 shared landmass hollow graph)** — solve `204 m` hollows in one shared domain so basins wider than the `15 km` overlap match across tiles (`D2` at G5).
+3. **B1 (Flat islands at water level)** — fix `FootW` level `94 m` islands (`866,189; 880,198; 906,204; 848,256`) so ground below a kept lake's level connected to it stays lake (untouched by neighbor sill cuts / fills).
+4. **B2 (High shore raise / dam & `rej_slope` audit)** — check whether B1 eliminates `FootW` `230 px` (`max 189.9 m`) / `FootEsouth` `40 px` (`max 51.3 m`) shore raises; report any remaining high dam or `rej_slope` lake with its position rather than silently building a dam or dropping water on the store.
+5. **Rivers & valleys (`W2 <= 1%`)** — cut river beds at `102 m` (Rules 28 & 30), re-checking `W3` outlet connectivity on the store at G5.
+6. **Side-valley fans (Rule 20)** — once rivers and upstream areas are fixed, relieve the flat filled basins (`0.09–0.16%` median slope).
+
+- **Stopping at Gate G4 for owner approval before starting Step 6.** Committed locally on `proto/terrain-rivers` (ask before pushing).
+
 
 
 

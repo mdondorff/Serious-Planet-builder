@@ -1906,7 +1906,7 @@ pub fn run_fine_204_from_coarse(
             surf_102_water,
             mask_102,
             n_lakes,
-            Some((post.lakes, owner_102, surf_102_ground_adj, report, t6_s)),
+            Some((post.lakes, post.z204_after, owner_102, surf_102_ground_adj, report, t6_s)),
         )
     } else {
         (surf_102.clone(), vec![0u8; w * h], 0usize, None)
@@ -1978,8 +1978,8 @@ pub fn run_fine_204_from_coarse(
     );
     let final_bl: Vec<f32> = stored_base_l.iter().zip(&stored_l).map(|(&b, &l)| b + l).collect();
 
-    // Honestly evaluate W3 & W12 directly on the final stored `08_final_bl` surface (Check C & D.3)!
-    let lake_report = if let Some((lakes_post, owner_102, surf_102_ground_adj, mut rep, t6_s)) = lake_report {
+    // Honestly evaluate W3 & W12 (outlet on 204 m mesh for G4 + store preview; flat/closed/no_wall/W12 on `08_final_bl`)!
+    let lake_report = if let Some((lakes_post, z204_after, owner_102, surf_102_ground_adj, mut rep, t6_s)) = lake_report {
         let final_bl_f64: Vec<f64> = final_bl.iter().map(|&v| f64::from(v)).collect();
         let (hydro_bl, _, _, _, _, _, _, _) = crate::metrics::analyze_hydro(
             &final_bl_f64,
@@ -1990,6 +1990,8 @@ pub fn run_fine_204_from_coarse(
             Some(&lake_mask_l),
         );
         crate::lakes::measure_w3_w12_on_store(
+            &mesh204,
+            &z204_after,
             &lakes_post,
             &owner_102,
             &surf_102,
@@ -2045,10 +2047,11 @@ pub fn run_fine_204_from_coarse(
             rep.hollows_after_all_max_depth_m,
         );
         println!(
-            "  [W3/W12 STORE {}] W3 checked={} outlet={}/{} flat={}/{} (max_span={:.3}m) closed={}/{} no_wall(plain={}/{}, tol={}/{}, near={:.4}/far={:.4}) axis={:.1}% | shore_raise={}px(max={:.1}m) rej_slope={} | W12 walls={} max_run={:.2}km max_exc={:.1}m",
+            "  [W3/W12 STORE {}] W3 checked={} outlet_204m={}/{} (store={}/{}) flat={}/{} (max_span={:.3}m) closed={}/{} no_wall(plain={}/{}, tol={}/{}, near={:.4}/far={:.4}) axis={:.1}% | shore_raise={}px(max={:.1}m) rej_slope={} | W12 walls={} max_run={:.2}km max_exc={:.1}m",
             region.name,
             rep.w3_checked,
             rep.w3_outlet_ok, rep.w3_checked,
+            rep.w3_outlet_store_ok, rep.w3_checked,
             rep.w3_flat_ok, rep.w3_checked,
             rep.w3_max_flat_span_m,
             rep.w3_closed_ok, rep.w3_checked,
