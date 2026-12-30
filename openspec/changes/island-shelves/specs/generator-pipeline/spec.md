@@ -4,14 +4,14 @@ The default class source SHALL give the ocean floor a continental shelf: from th
 
 Verify: A
 Status: active
-Source: owner 2026-11-05 (planner inbox #83), SPIKE-102, ADR 0107, ADR 0108, planner inbox #84
+Source: owner 2026-11-05 (planner inbox #83), SPIKE-102, ADR 0107, ADR 0108, planner inbox #84; the shelf by island size: owner 2026-12-30, ADR 0118
 
 Detail:
 - Two sea floors (`SeaFloor`); a product uses `SEA_FLOOR`, today `Lattice`. Changing it raises `CLASS_SOURCE_VERSION` and `GLOBAL_VERSION`.
 - `Lattice`: the statement above.
 - `Points`: every coast point (GEN-136) carries its own profile, and the floor is the shallowest of them at the direction. No distance is stored on a lattice.
 - `Points`, width: with `s` twice the share of land around the point (weight `(1 - (r / 150 km)^2)^2`; 1 at a long straight coast, near 0 at a small island), the shelf width is the margin's width times `sqrt(min(s, 1)) (1 + 0.4 max(s - 1, 0))`, at least 0.5 km, and the slope width the preset's times `0.35 + 0.65 sqrt(min(s, 1))`.
-- `Points`, variation: the distance `x` km to a point counts as `x / f`, `f = sqrt(0.0038 x^(3/4) / depth)` held to 0.5 to 1.6, `depth` the sea's depth in the continent value: ground that nearly surfaces widens a shelf, deep ground narrows it.
+- `Points`, variation: the distance `x` km to a point counts as `x / f`, `f = sqrt(0.0038 u^(3/4) / depth)` held to 0.5 to 1.6, `u` the distance scaled to Earth's radius, at least 0.5 km, `depth` the sea's depth in the continent value: ground that nearly surfaces widens a shelf, deep ground narrows it.
 - `Points`, shoals: the floor does not lie under the abyssal depth times `smoothstep(0, 0.04, depth)`. This replaces the coast ramp; the minimum of water stays.
 
 The Earth preset of `ShelfProfile`:
@@ -24,6 +24,9 @@ The Earth preset of `ShelfProfile`:
 | active within (distance), active convergence | 150 to 450 km, 0.05 to 0.35 | calibration |
 | coast lattice cells, coast ramp (land depth) | 512, 0.01 | calibration |
 | minimum water, its ramp | 5 m, 0.01 | calibration |
+| land reach, least shelf, least slope share, bay widening (`Points`) | 150 km, 0.5 km, 0.35, 0.4 | calibration |
+| typical depth at 1 km (`Points`) | 0.0038 | measured on the continent value of seeds 14 and 1 |
+| variation, cone depth (`Points`) | 0.5 to 1.6, 0.04 | calibration |
 
 #### Scenario: Profile
 - **WHEN** the profile is read at 0 km, at the shelf width, at the foot of the slope and beyond, and along a walk of quarter-km steps
@@ -39,7 +42,7 @@ The Earth preset of `ShelfProfile`:
 
 #### Scenario: Parameters
 - **WHEN** a parameter set has a non-positive or non-finite depth or width, a break not above the abyssal plain, a ramp with equal or reversed edges, or cells that are not a power of two
-- **THEN** construction refuses it
+- **THEN** construction refuses it, and so it does for the `Points` parameters: a length, share or depth that is not positive and finite, a slope share over 1, a negative bay widening, or a variation whose range does not hold 1
 
 #### Scenario: The preview
 - **WHEN** `generate --shelf-preview DIR [--seed N | --world F] [--km N]` is run, and combined with another generate command or with `--world` and `--seed`
@@ -48,6 +51,10 @@ The Earth preset of `ShelfProfile`:
 #### Scenario: Island size
 - **WHEN** the floor of `Points` is read off the beach of a lone round island of 4, 10, 30 and 400 km radius
 - **THEN** the shelf break lies farther out by a factor above 1.5 from each size to the next, under 10 km at 4 km, under 25 km at 10 km, and between 60 and 110 km at 400 km
+
+#### Scenario: Margin and variation
+- **WHEN** the shelf of an island of 60 km radius is read with `Points` at an active margin, over a shoal of 0.6 and over ground of 1.8 times the usual depth
+- **THEN** the active shelf has the ratio of the active to the passive width, the shoal widens the shelf by over 20 % and the deep ground narrows it by over 20 %
 
 #### Scenario: The switch
 - **WHEN** a source with `Points` is compared with the default source over the sphere
@@ -85,5 +92,5 @@ Detail:
 - **THEN** the floor of `Points` leaves the beach without a step over 60 m in 100 m and is shelf 2 km out, and without a point it meets sea level at depth 0 and leaves it gently
 
 #### Scenario: The index of the points
-- **WHEN** the floor of `Points` is read over islands of unlike size close together, through the index and over every point, and built on 1 and 5 threads
+- **WHEN** the floor of `Points` is read over islands of unlike size close together, and off a lone island at a cube corner, through the index and over every point, and a build on 1 and 5 threads is compared
 - **THEN** the bits are the same

@@ -3,7 +3,7 @@
 use planet_core::Vec3;
 use planet_generators::classes::{ClassSource, SeaFloor, SEA_FLOOR};
 use planet_generators::coast_points::CoastPoints;
-use planet_generators::shelf::ShelfProfile;
+use planet_generators::shelf::{IslandShelf, ShelfProfile};
 
 const R_KM: f64 = 6371.0;
 
@@ -37,10 +37,15 @@ fn island(radius_km: f64) -> (impl Fn(Vec3) -> f64 + Sync, impl Fn(f64) -> Vec3)
 
 /// The distance in km from the beach at which the floor reaches the break depth.
 fn shelf_km(radius_km: f64) -> f64 {
+    shelf_at(radius_km, 0.0, 1.0)
+}
+
+/// The same for a margin `activity` and a sea of `share` of the usual depth.
+fn shelf_at(radius_km: f64, activity: f64, share: f64) -> f64 {
     let (field, off) = island(radius_km);
-    let points = CoastPoints::build(&field, &|_| 0.0, ShelfProfile::earth(), R_KM, 2);
+    let points = CoastPoints::build(&field, &|_| activity, ShelfProfile::earth(), R_KM, 2);
     assert!(!points.is_empty(), "the island of {radius_km} km is found");
-    (1..2000).map(|k| f64::from(k) * 0.1).find(|&km| points.floor_m(off(km), depth(km)) <= -130.0).expect("the shelf ends")
+    (1..2000).map(|k| f64::from(k) * 0.1).find(|&km| points.floor_m(off(km), share * depth(km)) <= -130.0).expect("the shelf ends")
 }
 
 // spec: GEN-118
@@ -52,6 +57,35 @@ fn the_shelf_of_an_island_grows_with_the_island_up_to_the_continents_width() {
     assert!(widths.windows(2).all(|w| w[1] > 1.5 * w[0]), "a larger island has a clearly wider shelf: {widths:?}");
     assert!(widths[0] < 10.0 && widths[1] < 25.0, "a small island has a small shelf, not 80 km: {widths:?}");
     assert!((60.0..110.0).contains(&widths[3]), "a coast of continental size keeps about the passive width: {widths:?}");
+}
+
+// spec: GEN-118
+#[test]
+fn an_active_margin_narrows_the_shelf_a_shoal_widens_it_and_deep_ground_narrows_it() {
+    let usual = shelf_at(60.0, 0.0, 1.0);
+    let (active, shoal, deep) = (shelf_at(60.0, 1.0, 1.0), shelf_at(60.0, 0.0, 0.6), shelf_at(60.0, 0.0, 1.8));
+    println!("SHELF of 60 km radius: usual {usual:.1}, active {active:.1}, shoal {shoal:.1}, deep {deep:.1} km");
+    assert!((active / usual - 30.0 / 80.0).abs() < 0.02, "the margin type keeps its ratio of widths: {active} to {usual} km");
+    assert!(shoal > 1.2 * usual && deep < 0.8 * usual, "the field's depth varies the width: {shoal}, {usual}, {deep} km");
+}
+
+// spec: GEN-118
+#[test]
+fn the_parameters_of_the_island_shelf_are_validated() {
+    let earth = IslandShelf::earth();
+    for bad in [
+        IslandShelf { land_reach_km: 0.0, ..earth },
+        IslandShelf { min_shelf_km: f64::NAN, ..earth },
+        IslandShelf { min_slope_share: 1.5, ..earth },
+        IslandShelf { bay_widening: -0.1, ..earth },
+        IslandShelf { typical_depth: 0.0, ..earth },
+        IslandShelf { variation: (1.2, 1.6), ..earth },
+        IslandShelf { variation: (0.5, f64::INFINITY), ..earth },
+        IslandShelf { cone_depth: -0.04, ..earth },
+    ] {
+        let profile = ShelfProfile { islands: bad, ..ShelfProfile::earth() };
+        assert!(std::panic::catch_unwind(|| ShelfProfile::new(profile)).is_err(), "{bad:?} is refused");
+    }
 }
 
 // spec: GEN-136
