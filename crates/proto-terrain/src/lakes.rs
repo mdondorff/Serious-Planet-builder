@@ -3023,6 +3023,7 @@ pub fn measure_w3_w12_on_store(
     h: usize,
     cell_m: f64,
     river_area_102: &[f64],
+    rivers_net: Option<&crate::rivers::RiverNetwork>,
     report: &mut LakeGateReport,
 ) {
     let n = w * h;
@@ -3457,6 +3458,28 @@ pub fn measure_w3_w12_on_store(
                 for ry in y0_r..=y1_r {
                     for rx in x0_r..=x1_r {
                         if (rx as isize - x as isize).pow(2) + (ry as isize - y as isize).pow(2) <= riv_rad * riv_rad {
+                            near_river[ry * w + rx] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(net) = rivers_net {
+        for r in &net.reaches {
+            for pt in &r.pts {
+                let lx = libm::round(pt.x102 - x0 as f64) as isize;
+                let ly = libm::round(pt.y102 - y0 as f64) as isize;
+                if lx < -riv_rad || ly < -riv_rad || lx >= w as isize + riv_rad || ly >= h as isize + riv_rad {
+                    continue;
+                }
+                let y0_r = (ly - riv_rad).max(0) as usize;
+                let y1_r = (ly + riv_rad).min(h as isize - 1) as usize;
+                let x0_r = (lx - riv_rad).max(0) as usize;
+                let x1_r = (lx + riv_rad).min(w as isize - 1) as usize;
+                for ry in y0_r..=y1_r {
+                    for rx in x0_r..=x1_r {
+                        if (rx as isize - lx).pow(2) + (ry as isize - ly).pow(2) <= riv_rad * riv_rad {
                             near_river[ry * w + rx] = true;
                         }
                     }

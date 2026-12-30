@@ -1937,19 +1937,33 @@ pub fn build_shared_union_204(
     (mesh_u, base_u, z_u)
 }
 
-/// Rule 45 (B3): Solves post-erosion hollows & lakes ONCE on the shared 204 m Voronoi graph.
+/// Shared 204 m post-erosion hydrology solved ONCE across tiles (Rule 45): lakes + Step 6 river network.
+pub struct SharedHydro204 {
+    pub post: Option<crate::lakes::PostErosionLakes204>,
+    pub post_s: f64,
+    pub rivers: Option<crate::rivers::RiverNetwork>,
+    pub rivers_s: f64,
+}
+
+/// Rule 45 (B3 & Step 6): Solves post-erosion hollows/lakes and the ONE smooth fitted river network
+/// ONCE on the shared 204 m Voronoi graph.
 #[allow(clippy::too_many_arguments)]
-pub fn solve_shared_204_lakes(
+pub fn solve_shared_204_hydro(
     inputs: &BakeInputs,
     coarse: &Coarse814Result,
     mesh_u: &CompactVoronoi,
+    base_u: &[f32],
     z_u: &[f64],
     rx0_204: f64,
     ry0_204: f64,
     rx1_204: f64,
     ry1_204: f64,
+    cell_m_102: f64,
     params: &Params,
-) -> (crate::lakes::PostErosionLakes204, f64) {
+) -> SharedHydro204 {
+    if !params.switches.lakes && !params.switches.analytical_valleys {
+        return SharedHydro204 { post: None, post_s: 0.0, rivers: None, rivers_s: 0.0 };
+    }
     let t6 = Instant::now();
     let n204 = mesh_u.len();
     let w_204 = mesh_u.w;
@@ -1988,6 +2002,7 @@ pub fn solve_shared_204_lakes(
     let in_x1 = (i0_204 + w_204 - 1) as f64;
     let in_y1 = (j0_204 + h_204 - 1) as f64;
     let inside_204 = |x: f64, y: f64| x >= in_x0 && x < in_x1 && y >= in_y0 && y < in_y1;
+    let has_q_814 = coarse.q_m3s_814.len() == coarse.mesh.len();
     for u in 0..coarse.mesh.len() {
         let r = coarse.recv_814[u];
         if r < 0 || coarse.geo_area_814[u] <= 0.0 {
@@ -2002,36 +2017,86 @@ pub fn solve_shared_204_lakes(
         if !inside_204(ux, uy) && inside_204(vx, vy) {
             if let Some((idx, _)) = mesh_u.nearest_site_5x5(vx, vy) {
                 seed_area_204[idx] += coarse.geo_area_814[u];
-                seed_q_204[idx] += coarse.q_m3s_814[u];
+                if has_q_814 {
+                    seed_q_204[idx] += coarse.q_m3s_814[u];
+                } else {
+                    seed_q_204[idx] += coarse.geo_area_814[u] * runoff_204_m_s[idx];
+                }
             }
         }
     }
 
-    let post = crate::lakes::solve_post_erosion_lakes_204(
-        mesh_u,
-        z_u,
-        &runoff_204_m_s,
-        &evap_204_m_s,
-        &seed_area_204,
-        &seed_q_204,
-        &coarse.rivers_50km2,
-        coarse.pre_lakes.as_ref(),
-        rx0_204,
-        ry0_204,
-        rx1_204,
-        ry1_204,
-        params,
-    );
-    (post, t6.elapsed().as_secs_f64())
+    let (post, post_s) = if params.switches.lakes {
+        let p = crate::lakes::solve_post_erosion_lakes_204(
+            mesh_u,
+            z_u,
+            &runoff_204_m_s,
+            &evap_204_m_s,
+            &seed_area_204,
+            &seed_q_204,
+            &coarse.rivers_50km2,
+            coarse.pre_lakes.as_ref(),
+            rx0_204,
+            ry0_204,
+            rx1_204,
+            ry1_204,
+            params,
+        );
+        (Some(p), t6.elapsed().as_secs_f64())
+    } else {
+        (None, 0.0)
+    };
+
+    let (rivers, rivers_s) = if params.switches.analytical_valleys {
+        let t_riv = Instant::now();
+        let z_cut_for_riv = post.as_ref().map_or(z_u, |p| p.z204_cut.as_slice());
+        let z_for_riv = post.as_ref().map_or(z_u, |p| p.z204_after.as_slice());
+        let lakes_for_riv = post.as_ref().map_or(&[][..], |p| p.lakes.as_slice());
+        let net = crate::rivers::build_river_network_204(
+            inputs,
+            mesh_u,
+            base_u,
+            z_cut_for_riv,
+            z_for_riv,
+            lakes_for_riv,
+            &runoff_204_m_s,
+            &seed_area_204,
+            &seed_q_204,
+            cell_m_102,
+            params,
+        );
+        let rs = t_riv.elapsed().as_secs_f64();
+        let rrep = &net.report;
+        println!(
+            "  [STEP 6 RIVERS] reaches={} open_lake_outlets={} len={:.1}km (>=200km2: {:.1}km) fit_shift(mean={:.1}m, max={:.1}m) | W9: cross={} self={} open_ends={} graph_up={} ({:.2}s)",
+            rrep.reaches,
+            rrep.open_lake_outlets,
+            rrep.total_len_km,
+            rrep.len_200km2_km,
+            rrep.fit_mean_shift_m,
+            rrep.fit_max_shift_m,
+            rrep.w9_crossings,
+            rrep.w9_self_contacts,
+            rrep.w9_unexplained_ends,
+            rrep.graph_uphill_segments,
+            rs,
+        );
+        (Some(net), rs)
+    } else {
+        (None, 0.0)
+    };
+
+    SharedHydro204 { post, post_s, rivers, rivers_s }
 }
 
-/// Finishes Stage 6 (102 m lake extraction) & Stage 8 (Rule 34 storage) for one tile from a shared 204 m solve.
+/// Finishes Stage 6 (102 m lake extraction), Stage 7 (Rule 33 valleys), & Stage 8 (Rule 34 storage)
+/// for one tile from a shared 204 m solve.
 pub fn finish_tile_102_from_204(
     mut tile: Tile204Ground,
     mesh_shared: &CompactVoronoi,
     base_shared: &[f32],
     z_shared: &[f64],
-    post_opt: Option<(&crate::lakes::PostErosionLakes204, f64)>,
+    hydro: &SharedHydro204,
     params: &Params,
 ) -> RunOutput {
     let threads = params.threads.max(1);
@@ -2062,65 +2127,100 @@ pub fn finish_tile_102_from_204(
         s
     };
 
-    let (surf_102_final, lake_mask_l, lake_count, lake_report) = if let Some((post, t_post_s)) = post_opt {
-        let t6 = Instant::now();
-        let delta204_cut: Vec<f32> = post
-            .z204_cut
-            .iter()
-            .zip(base_shared)
-            .map(|(&z, &b)| (z - f64::from(b)) as f32)
-            .collect();
-        let mut surf_102_cut = vec![0.0f32; w * h];
-        let base_102_ref = &tile.base_102;
-        par_fill_f32(&mut surf_102_cut, w, threads, &|p| {
-            let lx = x0 + p % w;
-            let ly = y0 + p / w;
-            let qx = (lx as f64 + 0.5) / LOCAL_PER_204 as f64;
-            let qy = (ly as f64 + 0.5) / LOCAL_PER_204 as f64;
-            f64::from(base_102_ref[p]) + mesh_shared.eval_mls(&delta204_cut, qx, qy, r204)
-        });
+    let (mut surf_102_ground_curr, mut surf_102_water_curr, lake_mask_l, owner_102, lake_count, mut lake_report_tmp) =
+        if let Some(post) = hydro.post.as_ref() {
+            let t6 = Instant::now();
+            let delta204_cut: Vec<f32> = post
+                .z204_cut
+                .iter()
+                .zip(base_shared)
+                .map(|(&z, &b)| (z - f64::from(b)) as f32)
+                .collect();
+            let mut surf_102_cut = vec![0.0f32; w * h];
+            let base_102_ref = &tile.base_102;
+            par_fill_f32(&mut surf_102_cut, w, threads, &|p| {
+                let lx = x0 + p % w;
+                let ly = y0 + p / w;
+                let qx = (lx as f64 + 0.5) / LOCAL_PER_204 as f64;
+                let qy = (ly as f64 + 0.5) / LOCAL_PER_204 as f64;
+                f64::from(base_102_ref[p]) + mesh_shared.eval_mls(&delta204_cut, qx, qy, r204)
+            });
 
-        let surf_102_ground_raw = crate::lakes::apply_filled_hollows_to_102(
-            mesh_shared,
-            &surf_102_cut,
-            &post.filled_hollows,
-            x0,
-            y0,
-            w,
-            h,
-        );
+            let surf_102_ground_raw = crate::lakes::apply_filled_hollows_to_102(
+                mesh_shared,
+                &surf_102_cut,
+                &post.filled_hollows,
+                x0,
+                y0,
+                w,
+                h,
+            );
 
-        let mut report = post.report.clone();
-        let (mask_102, owner_102, surf_102_ground_adj, surf_102_water) = crate::lakes::extract_lakes_102(
-            mesh_shared,
-            &post.lakes,
-            &surf_102_ground_raw,
+            let mut report = post.report.clone();
+            let (mask_102, owner_102, surf_102_ground_adj, surf_102_water) = crate::lakes::extract_lakes_102(
+                mesh_shared,
+                &post.lakes,
+                &surf_102_ground_raw,
+                x0,
+                y0,
+                w,
+                h,
+                cell_m,
+                params.lake_max_shore_raise_m,
+                &mut report,
+            );
+            let t6_s = hydro.post_s + t6.elapsed().as_secs_f64();
+
+            tile.stages.push(StageSurface {
+                id: "06_lakes".into(),
+                title: "6 LAKES (102M)".into(),
+                z: surf_102_water.clone(),
+                elapsed_s: t6_s,
+            });
+            let n_lakes = report.post_lakes_after_sed;
+            (surf_102_ground_adj, surf_102_water, mask_102, owner_102, n_lakes, Some((report, t6_s)))
+        } else {
+            (
+                surf_102_pre_lake.clone(),
+                surf_102_pre_lake.clone(),
+                vec![0u8; w * h],
+                vec![u32::MAX; w * h],
+                0usize,
+                None,
+            )
+        };
+
+    // Stage 7 (Step 6 — Rule 33 Analytical Valleys cut LAST into 102 m stored ground)
+    let mut valley_cut_stats: Option<(usize, f64, f64, f64)> = None;
+    if let Some(net) = hydro.rivers.as_ref() {
+        let t7 = Instant::now();
+        let lakes_slice = hydro.post.as_ref().map_or(&[][..], |p| p.lakes.as_slice());
+        let (zg_val, zw_val, cut_n, cut_max, cut_mean) = crate::valleys::cut_analytical_valleys_102(
+            net,
+            lakes_slice,
+            &surf_102_ground_curr,
+            &surf_102_water_curr,
+            &lake_mask_l,
+            &owner_102,
             x0,
             y0,
             w,
             h,
             cell_m,
-            params.lake_max_shore_raise_m,
-            &mut report,
+            params,
         );
-        let t6_s = t_post_s + t6.elapsed().as_secs_f64();
-
+        let t7_s = hydro.rivers_s + t7.elapsed().as_secs_f64();
+        surf_102_ground_curr = zg_val;
+        surf_102_water_curr = zw_val;
         tile.stages.push(StageSurface {
-            id: "06_lakes".into(),
-            title: "6 LAKES (102M)".into(),
-            z: surf_102_water.clone(),
-            elapsed_s: t6_s,
+            id: "07_valleys".into(),
+            title: "7 VALLEYS (102M)".into(),
+            z: surf_102_water_curr.clone(),
+            elapsed_s: t7_s,
         });
-        let n_lakes = report.post_lakes_after_sed;
-        (
-            surf_102_water,
-            mask_102,
-            n_lakes,
-            Some((owner_102, surf_102_ground_adj, report, t6_s)),
-        )
-    } else {
-        (surf_102_pre_lake.clone(), vec![0u8; w * h], 0usize, None)
-    };
+        valley_cut_stats = Some((cut_n, cut_max, cut_mean, t7_s));
+    }
+    let surf_102_final = surf_102_water_curr;
 
     // Stage 8: Spec v16 Rule 34 storage (`L = surf_102_final - B_611m`), per-tile i16 range-adaptive step
     let l_vs_stored: Vec<f32> = surf_102_final.iter().zip(&tile.stored_base_l).map(|(&z, &b)| z - b).collect();
@@ -2185,7 +2285,44 @@ pub fn finish_tile_102_from_204(
     );
     let final_bl: Vec<f32> = tile.stored_base_l.iter().zip(&stored_l).map(|(&b, &l)| b + l).collect();
 
-    let lake_report = if let (Some((post, _)), Some((owner_102, surf_102_ground_adj, mut rep, t6_s))) = (post_opt, lake_report) {
+    if let (Some(net), Some((cut_n, cut_max, cut_mean, t7_s))) = (hydro.rivers.as_ref(), valley_cut_stats) {
+        let vrep = crate::valleys::measure_w8_w10_on_store(
+            net,
+            &final_bl,
+            &lake_mask_l,
+            x0,
+            y0,
+            w,
+            h,
+            cell_m,
+            params.metric_river_min_m2,
+            cut_n,
+            cut_max,
+            cut_mean,
+        );
+        println!(
+            "  [STEP 6 VALLEYS {}] cut={}px (mean={:.1}m, max={:.1}m, {:.2}s) | W1_net(>5m)={:.2}% (max={:.1}m) | W10 (>=12m, {}pts): >30m={} (gorge_exc={}, max_exc={:.1}m) | W8 fitted >=200km2 ({:.0}km): >20m={:.2}% (p99={:.1}m, max={:.1}m) under>5m={:.2}% (max={:.1}m)",
+            tile.region.name,
+            vrep.cells_cut,
+            vrep.mean_cut_m,
+            vrep.max_cut_m,
+            t7_s,
+            vrep.w1_net_up_pct,
+            vrep.w1_net_max_exc_m,
+            vrep.w10_samples_12m,
+            vrep.w10_over_30m,
+            vrep.w10_gorge_exc,
+            vrep.w10_max_excess_m,
+            vrep.w8_len_km,
+            vrep.w8_over_20m_pct,
+            vrep.w8_p99_m,
+            vrep.w8_max_m,
+            vrep.w8_under_5m_pct,
+            vrep.w8_under_max_m,
+        );
+    }
+
+    let lake_report = if let (Some(post), Some((mut rep, t6_s))) = (hydro.post.as_ref(), lake_report_tmp.take()) {
         let final_bl_f64: Vec<f64> = final_bl.iter().map(|&v| f64::from(v)).collect();
         let (hydro_bl, _, _, _, _, _, _, _) = crate::metrics::analyze_hydro(
             &final_bl_f64,
@@ -2201,7 +2338,7 @@ pub fn finish_tile_102_from_204(
             &post.lakes,
             &owner_102,
             &surf_102_pre_lake,
-            &surf_102_ground_adj,
+            &surf_102_ground_curr,
             &final_bl,
             x0,
             y0,
@@ -2209,6 +2346,7 @@ pub fn finish_tile_102_from_204(
             h,
             cell_m,
             &hydro_bl.area_m2,
+            hydro.rivers.as_ref(),
             &mut rep,
         );
         println!(
@@ -2318,21 +2456,19 @@ pub fn run_fine_204_from_coarse(
     cache_dir: &Path,
 ) -> Result<RunOutput, String> {
     let tile = solve_tile_204_ground(def, inputs, region, coarse, params, cache_dir)?;
-    let post = if params.switches.lakes {
-        Some(solve_shared_204_lakes(
-            inputs,
-            coarse,
-            &tile.mesh204,
-            &tile.z204,
-            tile.rx0_204,
-            tile.ry0_204,
-            tile.rx1_204,
-            tile.ry1_204,
-            params,
-        ))
-    } else {
-        None
-    };
+    let hydro = solve_shared_204_hydro(
+        inputs,
+        coarse,
+        &tile.mesh204,
+        &tile.base204,
+        &tile.z204,
+        tile.rx0_204,
+        tile.ry0_204,
+        tile.rx1_204,
+        tile.ry1_204,
+        tile.cell_m,
+        params,
+    );
     let mesh_clone = tile.mesh204.clone();
     let base_clone = tile.base204.clone();
     let z_clone = tile.z204.clone();
@@ -2341,7 +2477,7 @@ pub fn run_fine_204_from_coarse(
         &mesh_clone,
         &base_clone,
         &z_clone,
-        post.as_ref().map(|(p, t)| (p, *t)),
+        &hydro,
         params,
     ))
 }
@@ -2612,13 +2748,13 @@ pub fn run_border_test(
 
     // 3. Mesh Approach C (Spec v18 Rule 45 / B3: ONE shared 814 m landmass + independent per-tile 204 m ground
     //    with 15 km overlap + ONE shared 204 m hollow/lake graph across tiles + independent per-tile 102 m extraction)
-    println!("  [G2 3/3] Mesh Approach C Rule 45 SHARED 814m + independent 204m ground + SHARED 204m hollow/lake graph...");
+    println!("  [G2 3/3] Mesh Approach C Rule 45 SHARED 814m + independent 204m ground + SHARED 204m hydrology (lakes/rivers)...");
     let ri0 = box_a.i0 - params.margin;
     let rj0 = box_a.j0 - params.margin;
     let rw = box_b.i1 + params.margin - ri0 + 1;
     let rh = box_a.j1 + params.margin - rj0 + 1;
     let shared_coarse = solve_coarse_814(inputs, region.seed, region.face, ri0, rj0, rw, rh, &mp, cache_dir)?;
-    let (ma_sh, mb_sh) = if mp.switches.lakes {
+    let (ma_sh, mb_sh) = if mp.switches.lakes || mp.switches.analytical_valleys {
         let ta = solve_tile_204_ground(def, inputs, box_a, &shared_coarse, &mp, cache_dir)?;
         let tb = solve_tile_204_ground(def, inputs, box_b, &shared_coarse, &mp, cache_dir)?;
         let (mesh_u, base_u, z_u) = build_shared_union_204(&[&ta, &tb], region.seed, region.face, mp.threads.max(1));
@@ -2626,9 +2762,21 @@ pub fn run_border_test(
         let ry0_u = ta.ry0_204.min(tb.ry0_204);
         let rx1_u = ta.rx1_204.max(tb.rx1_204);
         let ry1_u = ta.ry1_204.max(tb.ry1_204);
-        let (post_u, t_post_s) = solve_shared_204_lakes(inputs, &shared_coarse, &mesh_u, &z_u, rx0_u, ry0_u, rx1_u, ry1_u, &mp);
-        let ra = finish_tile_102_from_204(ta, &mesh_u, &base_u, &z_u, Some((&post_u, t_post_s)), &mp);
-        let rb = finish_tile_102_from_204(tb, &mesh_u, &base_u, &z_u, Some((&post_u, t_post_s)), &mp);
+        let hydro_u = solve_shared_204_hydro(
+            inputs,
+            &shared_coarse,
+            &mesh_u,
+            &base_u,
+            &z_u,
+            rx0_u,
+            ry0_u,
+            rx1_u,
+            ry1_u,
+            ta.cell_m,
+            &mp,
+        );
+        let ra = finish_tile_102_from_204(ta, &mesh_u, &base_u, &z_u, &hydro_u, &mp);
+        let rb = finish_tile_102_from_204(tb, &mesh_u, &base_u, &z_u, &hydro_u, &mp);
         (ra, rb)
     } else {
         let ra = run_fine_204_from_coarse(def, inputs, box_a, &shared_coarse, &mp, cache_dir)?;

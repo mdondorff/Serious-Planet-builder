@@ -169,6 +169,16 @@ pub struct Params {
     pub smooth_course_sigma_cells: f64,
     /// Rule 29 smooth courses: IDW softening constant c0 in 814 m cells^2 (lab: 0.3).
     pub smooth_course_c0: f64,
+    /// Rule 28 river network minimum drainage area (m^2; Spec v18: 50 km^2).
+    pub river_net_min_area_m2: f64,
+    /// Rule 30 river valley-bottom fit maximum lateral shift (m; Spec v18: 460 m).
+    pub river_fit_max_shift_m: f64,
+    /// Rule 33 analytical valley wall search reach (m; Rule 1 weight uses 2500 m).
+    pub valley_reach_m: f64,
+    /// Rule 33 analytical valley wall slope (m/m; 0.35 ~= 19.3 deg).
+    pub valley_wall_slope: f64,
+    /// Rule 33 valley foot rounding radius (m; Spec v18: 30 m each side).
+    pub valley_foot_round_m: f64,
     /// 814 m Voronoi erosion parameters (Spec v15 Rule 23).
     pub mesh_814: MeshLevelParams,
     /// 204 m Voronoi erosion parameters (Spec v15 Rule 23).
@@ -214,6 +224,11 @@ impl Default for Params {
             smooth_course_passes: 6,
             smooth_course_sigma_cells: 2.5,
             smooth_course_c0: 0.3,
+            river_net_min_area_m2: 50.0e6,
+            river_fit_max_shift_m: 460.0,
+            valley_reach_m: 800.0,
+            valley_wall_slope: 0.45,
+            valley_foot_round_m: 30.0,
             mesh_814: MeshLevelParams {
                 rounds: 4,
                 steps: 5,
