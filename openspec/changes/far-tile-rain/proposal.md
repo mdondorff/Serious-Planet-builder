@@ -13,18 +13,18 @@ Where it shows: level 3 is drawn beyond about 6,100 km from the tile, level 4 be
 | | Today: 9 x 9 points | 9 x 9 averages | 17 x 17 points | 33 x 33 points | One rain map for the planet |
 |---|---|---|---|---|---|
 | Look from orbit | dots, change with the level | soft lines, pale at level 3 | short strokes at level 3, lines from level 4 | near the full map | the full map at every level |
-| Rain error on land, level 3, rms, mm | 315 / 322 | 292 / 302 | 198 / 174 | 96 / 73 | 0 |
-| The same, level 4 | 198 / 174 | 196 / 185 | 96 / 73 | 33 / 14 | 0 |
-| The same, level 5 | 96 / 73 | 106 / 91 | 33 / 14 | 12 / 4 | 0 |
-| Land whose colour changes visibly from level 3 to 4 (CIELAB distance over 5), % | 16 / 22 | 10 / 14 | 8 / 9 | 2 / 2 | 0 |
-| Step at a border of levels 3 and 4, 99 % of the border, mm (seed 14) | 907 | 585 | 642 | 325 | 0 |
+| Rain error on land, level 3, rms, mm | 243 / 237 | 224 / 220 | 162 / 136 | 82 / 59 | 0 |
+| The same, level 4 | 162 / 136 | 156 / 142 | 82 / 59 | 30 / 12 | 0 |
+| The same, level 5 | 82 / 59 | 87 / 71 | 30 / 12 | 11 / 4 | 0 |
+| Land whose colour changes visibly from level 3 to 4 (CIELAB distance over 5), % | 6.4 / 6.8 | 4.2 / 5.0 | 3.2 / 3.2 | 1.1 / 1.1 | 0 |
+| Step at a border of levels 3 and 4, 99 % of the border, mm | 761 / 600 | 438 / 513 | 469 / 423 | 237 / 175 | 0 |
 | Rain read of a tile, ms, one thread | 0.01 | 0.8 to 1.7 | 0.01 | 0.04 to 0.06 | none |
 | Memory | 324 B a tile | the same | + 416 B a tile (3.4 %), 4.4 MB in the pool of 128 MiB | + 2,016 B a tile (17 %), 21 MB | 3.2 MB once |
 | Format | - | none; climate version | slot, pack, shader | slot, pack, shader | a texture, shader |
 
-- Pairs are seed 14 / seed 1, today's rain (`MonsoonLand::Lattice`), 115,000 random land points. "Error" is against the climate's own lattice (512 cells a face edge).
+- Base: `MONSOON_LAND` = `Heat` with its rounded mountain foot (the switch of #2167 on, in the lab only; owner, 2026-12-30). Pairs are seed 14 / seed 1, 115,000 random land points. "Error" is against the climate's own lattice (512 cells a face edge).
 - 17 x 17 and 33 x 33: the memory is for the rain alone (`f16`); the temperature is smooth and stays at 9 x 9. The rows "Memory" and "Format" of the last three columns are computed, no product code exists; their errors, steps and read times are measured in the lab build. The last column is the reference itself.
-- Build time of the whole tile through a block source: 17 / 18 / 15 ms at levels 3 / 4 / 5 with points, 21 / 20 / 19 ms with averages; level 6, where nothing changes, 14.0 / 14.4 ms. The in-memory runs scatter by up to 25 %, more than the difference. All tiles of levels 3 to 5 (8,064) cost about 7 s (in memory) to 35 s (block source) more of one thread, once.
+- Build times are of the base with the switch off; the read does not depend on it. Build time of the whole tile through a block source: 17 / 18 / 15 ms at levels 3 / 4 / 5 with points, 21 / 20 / 19 ms with averages; level 6, where nothing changes, 14.0 / 14.4 ms. The in-memory runs scatter by up to 25 %, more than the difference. All tiles of levels 3 to 5 (8,064) cost about 7 s (in memory) to 35 s (block source) more of one thread, once.
 - The averages read no more blocks of the bake than the heights of the tile do (16, 9 and 4 blocks at levels 3, 4 and 5; the same count with points).
 
 ## Impact
@@ -34,4 +34,5 @@ Where it shows: level 3 is drawn beyond about 6,100 km from the tile, level 4 be
 
 ## Not covered
 - Switching it on: `CLIMATE_VERSION` 3 (the mean also reads `read_direction` and `coarsehorizon::geographic_frame`), known answers of the mean (GEN-021), the goldens of far views, every stored tile's key.
+- The switch-on of `MONSOON_LAND` is its own change and comes first or together with this one: both re-key every stored tile.
 - `analytic_climate` and `height_climate` (fields without a bake): their rain is smooth and stays at points.
