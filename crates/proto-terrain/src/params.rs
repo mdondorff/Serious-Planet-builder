@@ -211,7 +211,7 @@ impl Default for Params {
             lake_outlet_resistance: 1.0,
             lake_fill_side_slope: 0.004,
             lake_fill_along_slope: 0.0008,
-            lake_floor_shape_scale: 0.0,
+            lake_floor_shape_scale: 1.0,
             use_pre_lake_limits: true,
             pre_lake_endorheic_min_area_km2: 15.0,
             pre_lake_endorheic_min_depth_m: 12.0,

@@ -1349,10 +1349,10 @@ fn compute_rim_safe_sloped_fill(
     bid: i32,
     b: &BasinRaw,
     params: &Params,
-) -> Vec<(usize, f64)> {
+) -> (Vec<(usize, f64)>, usize) {
     let m = b.members.len();
     if m == 0 {
-        return Vec::new();
+        return (Vec::new(), 0);
     }
     // Map global site -> local index 0..m
     let mut local_idx = std::collections::HashMap::with_capacity(m * 2);
@@ -1471,22 +1471,44 @@ fn compute_rim_safe_sloped_fill(
         });
     }
 
-    // 4. Rim-safe ceiling propagated smoothly INWARD across ALL of H at <= 0.004 (0.4 m / 100 m):
-    //    No filled site can ever rise above its rim + 0.004 * distance -> ZERO rim cliffs (W12 = 0)
-    //    and ZERO damming of side valleys (Rule 4 & Rule 19)!
-    let cap_slope = params.lake_fill_side_slope.min(0.004);
+    // 4. Rim-safe ceiling propagated smoothly INWARD across ALL of H at <= cap_slope:
+    //    When Rule 20 shaped floors are enabled (`lake_floor_shape_scale > 0`), allow up to 1.5% (1.5 m / 100 m,
+    //    Spec v18 line 244 "Floors: rise 0.06 to 1.5 %", still << 4 m W12 wall mark); when 0.0, keep 0.4% (Rule 19).
+    let shape_scale = params.lake_floor_shape_scale.max(0.0);
+    let cap_slope = if shape_scale > 0.0 {
+        (0.015 * shape_scale).max(params.lake_fill_side_slope).min(0.018)
+    } else {
+        params.lake_fill_side_slope.min(0.004)
+    };
     let mut rim_cap = vec![f64::INFINITY; m];
+    let mut rim_steep = vec![0.0f64; m];
+    let mut is_rim_member = vec![false; m];
     heap.clear();
     for (uk, &u) in b.members.iter().enumerate() {
         let mut rc = f64::INFINITY;
-        mesh.for_each_neighbor(u, |r, _| {
+        let mut max_out_slope = 0.0f64;
+        mesh.for_each_neighbor(u, |r, d_ur| {
             if site_basin[r] != bid && flat_filled[r] >= b.spill_m {
                 if flat_filled[r] < rc {
                     rc = flat_filled[r];
                 }
+                let s_rim = ((z_cut[r] - b.spill_m) / d_ur.max(1.0)).clamp(0.0, 0.35);
+                if s_rim > max_out_slope {
+                    max_out_slope = s_rim;
+                }
+                mesh.for_each_neighbor(r, |w, d_rw| {
+                    if site_basin[w] != bid && z_cut[w] > z_cut[r] {
+                        let sw = ((z_cut[w] - z_cut[r]) / d_rw.max(1.0)).clamp(0.0, 0.35);
+                        if sw > max_out_slope {
+                            max_out_slope = sw;
+                        }
+                    }
+                });
             }
         });
         if rc.is_finite() {
+            is_rim_member[uk] = true;
+            rim_steep[uk] = max_out_slope;
             rim_cap[uk] = rc;
             heap.push(CostNode {
                 cost: rc,
@@ -1528,6 +1550,155 @@ fn compute_rim_safe_sloped_fill(
     }
     z_fill[spill_k] = b.spill_m;
 
+    // 4b. Rule 20 — Shaped floors: side-valley gravel fans (size from upstream area, volume <= that valley's sediment)
+    //     and steeper alluvial aprons near steep rims (only shapes > ~1 km; reach fades between 3.4 and 4.8 km).
+    let mut fans_placed = 0usize;
+    if shape_scale > 0.0 && m >= 12 {
+        let smooth01 = |t: f64| -> f64 {
+            let c = t.clamp(0.0, 1.0);
+            c * c * (3.0 - 2.0 * c)
+        };
+        // Precompute site positions in meters relative to mesh origin for fast radial fan distance
+        let mut pos_m: Vec<(f64, f64)> = Vec::with_capacity(m);
+        for &u in &b.members {
+            let (gx, gy) = mesh.global_pos(u);
+            pos_m.push((gx * mesh.dx_m, gy * mesh.dx_m));
+        }
+
+        // Gather candidate side-valley mouths (`a_geo[r] >= 1.0 km^2` entering the rim, excluding spill_site)
+        let mut cand_mouths: Vec<(f64, f64, f64, f64)> = Vec::new(); // (a_side_m2, mx_m, my_m, steep)
+        for (uk, &u) in b.members.iter().enumerate() {
+            if !is_rim_member[uk] || uk == spill_k {
+                continue;
+            }
+            let mut best_a = 0.0f64;
+            let mut best_r = usize::MAX;
+            mesh.for_each_neighbor(u, |r, _| {
+                if site_basin[r] != bid && flat_filled[r] >= b.spill_m && a_geo[r] >= 1.0e6 {
+                    if a_geo[r] > best_a {
+                        best_a = a_geo[r];
+                        best_r = r;
+                    }
+                }
+            });
+            if best_r != usize::MAX {
+                let (rx, ry) = mesh.global_pos(best_r);
+                cand_mouths.push((best_a, rx * mesh.dx_m, ry * mesh.dx_m, rim_steep[uk]));
+            }
+        }
+        cand_mouths.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.total_cmp(&b.1)));
+
+        // Cluster mouths >= 1.2 km apart so each side valley forms ONE clean >1 km gravel fan
+        let mut fans: Vec<(f64, f64, f64, f64)> = Vec::new();
+        for &(a_side, mx, my, steep) in &cand_mouths {
+            let too_close = fans.iter().any(|&(_, fx, fy, _)| libm::hypot(mx - fx, my - fy) < 1200.0);
+            if !too_close {
+                fans.push((a_side, mx, my, steep));
+            }
+        }
+
+        let mut fan_add = vec![0.0f64; m];
+        let mut dh_buf = vec![0.0f64; m];
+        for &(a_side_m2, fx, fy, steep) in &fans {
+            let a_km2 = a_side_m2 * 1.0e-6;
+            // Spec v18 line 244: reach fades between 3.4 and 4.8 km (scales from 1.4 km for 1 km^2 up to 4.8 km)
+            let r_fan_m = (1400.0 + 850.0 * libm::log(1.0 + a_km2)).clamp(1400.0, 4800.0);
+            // Spec v18 line 244: rise 0.06 to 1.5 %, steeper near steep land
+            let s_fan = ((0.003 + 0.040 * steep).clamp(0.003, 0.015) * shape_scale).min(cap_slope);
+            let h_apex = s_fan * r_fan_m * 0.65;
+
+            let mut v_raw = 0.0f64;
+            for uk in 0..m {
+                let d_m = libm::hypot(pos_m[uk].0 - fx, pos_m[uk].1 - fy);
+                if d_m >= r_fan_m {
+                    dh_buf[uk] = 0.0;
+                    continue;
+                }
+                let f_r = libm::pow((1.0 - d_m / r_fan_m).max(0.0), 1.5);
+                let ds = if dist_side[uk].is_finite() { dist_side[uk] } else { 0.0 };
+                let f_chan = smooth01(ds / 500.0);
+                let avail_h = (rim_cap[uk] - z_fill[uk]).max(0.0);
+                let dh = (h_apex * f_r * f_chan).min(avail_h);
+                dh_buf[uk] = dh;
+                v_raw += dh * mesh.poly_area_m2(b.members[uk]);
+            }
+            if v_raw > 1.0 {
+                // Rule 20: fan volume NEVER exceeds that side valley's sediment (`a_side * lake_age_post_m`)
+                let v_sed_side = a_side_m2 * params.lake_age_post_m;
+                let s_vol = if v_raw > v_sed_side { v_sed_side / v_raw } else { 1.0 };
+                if s_vol > 1.0e-4 {
+                    fans_placed += 1;
+                    for uk in 0..m {
+                        let add = dh_buf[uk] * s_vol;
+                        if add > fan_add[uk] {
+                            fan_add[uk] = add;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Steep-rim piedmont apron: multi-source Dijkstra from steep rim cells (`rim_steep > 0.04`),
+        // fading smoothly over 3.4 km (Spec v18 line 244) and keeping the main channel open.
+        let mut dist_rim = vec![f64::INFINITY; m];
+        let mut prop_steep = vec![0.0f64; m];
+        heap.clear();
+        for (uk, &u) in b.members.iter().enumerate() {
+            if is_rim_member[uk] && rim_steep[uk] > 0.04 && uk != spill_k {
+                dist_rim[uk] = 0.0;
+                prop_steep[uk] = rim_steep[uk];
+                heap.push(CostNode {
+                    cost: 0.0,
+                    gx: (mesh.i0 + u % mesh.w) as u32,
+                    gy: (mesh.j0 + u / mesh.w) as u32,
+                    idx: uk as u32,
+                });
+            }
+        }
+        let r_apron_m = 3400.0_f64;
+        while let Some(CostNode { cost: cd, idx, .. }) = heap.pop() {
+            let uk = idx as usize;
+            if cd > dist_rim[uk] || cd >= r_apron_m {
+                continue;
+            }
+            let u = b.members[uk];
+            mesh.for_each_neighbor(u, |v, dist_m| {
+                if site_basin[v] == bid {
+                    if let Some(&vk) = local_idx.get(&v) {
+                        let nc = cd + dist_m;
+                        if nc < dist_rim[vk] && nc < r_apron_m {
+                            dist_rim[vk] = nc;
+                            prop_steep[vk] = prop_steep[uk];
+                            heap.push(CostNode {
+                                cost: nc,
+                                gx: (mesh.i0 + v % mesh.w) as u32,
+                                gy: (mesh.j0 + v / mesh.w) as u32,
+                                idx: vk as u32,
+                            });
+                        }
+                    }
+                }
+            });
+        }
+        for uk in 0..m {
+            let dr = dist_rim[uk];
+            let apron_dh = if dr < r_apron_m {
+                let s_ap = ((0.002 + 0.032 * prop_steep[uk]).clamp(0.002, 0.013) * shape_scale).min(cap_slope);
+                let f_r = libm::pow((1.0 - dr / r_apron_m).max(0.0), 1.6);
+                let ds = if dist_side[uk].is_finite() { dist_side[uk] } else { 0.0 };
+                let f_chan = smooth01(ds / 400.0);
+                s_ap * r_apron_m * 0.45 * f_r * f_chan
+            } else {
+                0.0
+            };
+            let add = fan_add[uk].max(apron_dh);
+            if add > 0.0 {
+                z_fill[uk] = (z_fill[uk] + add).min(rim_cap[uk]).max(b.spill_m);
+            }
+        }
+        z_fill[spill_k] = b.spill_m;
+    }
+
     // 5a. Bottom-up pass on spanning tree `T` (leaves -> root): guarantees parent <= child everywhere,
     // so every site has a strictly non-rising path down to `spill_site` AND stays <= `rim_cap`!
     for &uk in order_from_root.iter().rev() {
@@ -1536,8 +1707,8 @@ fn compute_rim_safe_sloped_fill(
             z_fill[pk] = z_fill[uk];
         }
     }
-    // 5b. Global 0.004-Lipschitz smoothing pass (min-heap Dijkstra on `z_fill` inside H):
-    // guarantees |z_fill[u] - z_fill[v]| <= 0.004 * dist_m across EVERY edge inside H
+    // 5b. Global `cap_slope`-Lipschitz smoothing pass (min-heap Dijkstra on `z_fill` inside H):
+    // guarantees |z_fill[u] - z_fill[v]| <= cap_slope * dist_m across EVERY edge inside H
     // while preserving z_fill >= spill_m and z_fill[pk] <= z_fill[uk]!
     heap.clear();
     for (uk, &u) in b.members.iter().enumerate() {
@@ -1579,11 +1750,13 @@ fn compute_rim_safe_sloped_fill(
         }
     }
 
-    b.members
+    let pts = b
+        .members
         .iter()
         .enumerate()
         .map(|(uk, &u)| (u, z_fill[uk].max(b.spill_m).max(z_cut[u])))
-        .collect()
+        .collect();
+    (pts, fans_placed)
 }
 
 /// Phase B — Post-erosion hollow decisions (Rules 4, 13–19) on `mesh204`.
@@ -2139,8 +2312,8 @@ pub fn solve_post_erosion_lakes_204(
                 continue;
             }
 
-            // Sediment IS sufficient -> fill smoothly with rim-safe sloped fill (zero new edge hollows!)
-            let filled_pts = compute_rim_safe_sloped_fill(
+            // Sediment IS sufficient -> fill smoothly with rim-safe sloped fill + Rule 20 fans (zero new edge hollows!)
+            let (filled_pts, n_fans) = compute_rim_safe_sloped_fill(
                 mesh204,
                 &z204_after,
                 &ext_post.filled,
@@ -2168,6 +2341,7 @@ pub fn solve_post_erosion_lakes_204(
                 sed_vol_box_m3 += sed_vol_m3;
                 filled_valleys_cnt += 1;
             }
+            let _ = n_fans;
             filled_hollows.push(FilledHollow204 {
                 spill_m: b.spill_m,
                 bbox_204: b.bbox_mesh,
@@ -2179,6 +2353,41 @@ pub fn solve_post_erosion_lakes_204(
 
         if !promoted_any && !filled_any {
             break;
+        }
+    }
+
+    // Measure median slope (%) inside filled hollows (Rule 20 diagnostic: lab noted 0.09..0.16% flat vs 0.5..1.5% shaped)
+    if !filled_hollows.is_empty() {
+        let mut filled_slopes: Vec<f64> = Vec::new();
+        for fh in &filled_hollows {
+            for &u in &fh.member_sites {
+                let (gx, gy) = mesh204.global_pos(u);
+                if gx < rx0_204 || gx > rx1_204 || gy < ry0_204 || gy > ry1_204 {
+                    continue;
+                }
+                let mut max_s = 0.0f64;
+                let zu = z204_after[u];
+                mesh204.for_each_neighbor(u, |v, d_m| {
+                    let s = (z204_after[v] - zu).abs() / d_m.max(1.0);
+                    if s > max_s {
+                        max_s = s;
+                    }
+                });
+                filled_slopes.push(max_s * 100.0);
+            }
+        }
+        if !filled_slopes.is_empty() {
+            filled_slopes.sort_by(f64::total_cmp);
+            let p50 = filled_slopes[filled_slopes.len() / 2];
+            let p90 = filled_slopes[((filled_slopes.len() - 1) * 90) / 100];
+            println!(
+                "  [RULE 20 FANS] scale={:.2} filled_basins={} interior_sites={} slope(p50={:.2}%, p90={:.2}%)",
+                params.lake_floor_shape_scale,
+                filled_hollows.len(),
+                filled_slopes.len(),
+                p50,
+                p90,
+            );
         }
     }
 

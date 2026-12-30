@@ -211,6 +211,9 @@ fn parse_params(args: &[String]) -> Result<Params, String> {
     if let Some(a) = arg_val(args, "--lake-age-post") {
         params.lake_age_post_m = a.parse().map_err(|_| format!("bad --lake-age-post `{a}`"))?;
     }
+    if let Some(fs) = arg_val(args, "--floor-shape") {
+        params.lake_floor_shape_scale = fs.parse().map_err(|_| format!("bad --floor-shape `{fs}`"))?;
+    }
     if has_flag(args, "--no-pre-lake-limits") {
         params.use_pre_lake_limits = false;
     }
