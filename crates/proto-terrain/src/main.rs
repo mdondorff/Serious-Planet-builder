@@ -207,6 +207,7 @@ fn parse_params(args: &[String]) -> Result<Params, String> {
         params.switches.lakes = has_flag(args, "--lakes");
         params.switches.smooth_courses = has_flag(args, "--smooth-courses");
         params.switches.analytical_valleys = has_flag(args, "--valleys");
+        params.switches.second_204_pass = has_flag(args, "--pass2-204");
     }
     if let Some(a) = arg_val(args, "--lake-age-post") {
         params.lake_age_post_m = a.parse().map_err(|_| format!("bad --lake-age-post `{a}`"))?;
@@ -262,7 +263,9 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
         let mut all_hydros = Vec::with_capacity(run.stages.len());
         let has_lakes = run.lake_mask_l.iter().any(|&v| v != 0);
         for st in &run.stages {
-            let lm = if has_lakes && (st.id == "06_lakes" || st.id == "07_valleys" || st.id == "08_final_bl") {
+            let lm = if has_lakes
+                && (st.id == "06_lakes" || st.id == "06b_pass2_204" || st.id == "07_valleys" || st.id == "08_final_bl")
+            {
                 Some(run.lake_mask_l.as_slice())
             } else {
                 None

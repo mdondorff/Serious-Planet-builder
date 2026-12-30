@@ -3417,7 +3417,7 @@ pub fn measure_w3_w12_on_store(
             }
         };
 
-        // 3b. Informational store-side outlet check on `08_final_bl` (expected low at G4 until Step 6 cuts rivers!)
+        // 3b. Store-side outlet check on `08_final_bl` using the same 5.0 m tolerance as W1 (G5 review B2)
         let outlet_store_ok = match lk.state {
             LakeState::Closed | LakeState::Dry => true,
             LakeState::Open => {
@@ -3425,28 +3425,20 @@ pub fn measure_w3_w12_on_store(
                 if !spill_in_box {
                     clipped_by_box
                 } else {
-                    if outlet_seeds.is_empty() {
-                        let mut best_q = None;
-                        let mut best_z = f64::INFINITY;
-                        for &q in &seen_bnd {
-                            let zq = f64::from(final_bl[q]);
-                            if zq < best_z {
-                                best_z = zq;
-                                best_q = Some(q);
-                            }
-                        }
-                        if let Some(q) = best_q {
-                            if best_z <= target_lvl + 2.0 {
-                                outlet_seeds.push(q);
-                            }
+                    let tol_m = 5.0;
+                    let mut seeds_5m = outlet_seeds.clone();
+                    for &q in &seen_bnd {
+                        if f64::from(final_bl[q]) <= target_lvl + tol_m {
+                            seeds_5m.push(q);
                         }
                     }
                     let mut reached = false;
                     let mut visited: HashSet<usize> = HashSet::new();
                     queue.clear();
-                    for &qs in &outlet_seeds {
-                        visited.insert(qs);
-                        queue.push_back(qs);
+                    for &qs in &seeds_5m {
+                        if visited.insert(qs) {
+                            queue.push_back(qs);
+                        }
                     }
                     let mut steps = 0usize;
                     while let Some(u) = queue.pop_front() {
@@ -3487,11 +3479,75 @@ pub fn measure_w3_w12_on_store(
                             if lake_owner[v] == li as u32 || visited.contains(&v) {
                                 continue;
                             }
-                            if f64::from(final_bl[v]) <= target_lvl + 2.0 {
+                            if f64::from(final_bl[v]) <= target_lvl + tol_m {
                                 visited.insert(v);
                                 queue.push_back(v);
                             }
                         }
+                    }
+                    if !reached {
+                        // Compute exact minimax escape height over the stored 102 m grid (up to 4000 nodes)
+                        let mut pq = BinaryHeap::new();
+                        let mut best_h: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
+                        for &q in &seen_bnd {
+                            let hq = f64::from(final_bl[q]);
+                            best_h.insert(q, hq);
+                            pq.push(CostNode { cost: hq, gx: (q % w) as u32, gy: (q / w) as u32, idx: q as u32 });
+                        }
+                        let mut escape_h = f64::INFINITY;
+                        let mut popped = 0usize;
+                        while let Some(CostNode { cost: ch, idx, .. }) = pq.pop() {
+                            let u = idx as usize;
+                            if ch > best_h.get(&u).copied().unwrap_or(f64::INFINITY) + 1e-9 {
+                                continue;
+                            }
+                            let zu = f64::from(final_bl[u]);
+                            let ux = u % w;
+                            let uy = u / w;
+                            if zu <= target_lvl - 1.5
+                                || zu <= 0.0
+                                || ux == 0
+                                || uy == 0
+                                || ux + 1 == w
+                                || uy + 1 == h
+                                || (lake_owner[u] != u32::MAX && lake_owner[u] != li as u32 && zu < target_lvl)
+                            {
+                                escape_h = ch;
+                                break;
+                            }
+                            popped += 1;
+                            if popped > 4000 {
+                                break;
+                            }
+                            for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                                let nx = ux as isize + dx;
+                                let ny = uy as isize + dy;
+                                if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                                    continue;
+                                }
+                                let v = ny as usize * w + nx as usize;
+                                if lake_owner[v] == li as u32 {
+                                    continue;
+                                }
+                                let nh = ch.max(f64::from(final_bl[v]));
+                                if nh + 1e-9 < best_h.get(&v).copied().unwrap_or(f64::INFINITY) {
+                                    best_h.insert(v, nh);
+                                    pq.push(CostNode { cost: nh, gx: nx as u32, gy: ny as u32, idx: v as u32 });
+                                }
+                            }
+                        }
+                        let w_out = (7.2 * lk.q_out_m3s.max(0.0).sqrt()).max(5.0);
+                        println!(
+                            "    [W3 STORE OUTLET >5m] lake_id={} spill=({:.0},{:.0}) A={:.2}km2 lvl={:.1}m Q_out={:.2}m3/s (W={:.1}m) store_barrier={:+.1}m",
+                            lk.id,
+                            spx,
+                            spy,
+                            lk.area_km2,
+                            target_lvl,
+                            lk.q_out_m3s,
+                            w_out,
+                            escape_h - target_lvl,
+                        );
                     }
                     reached
                 }

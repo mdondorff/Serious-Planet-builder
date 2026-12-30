@@ -1224,7 +1224,10 @@ pub struct Tile204Ground {
     pub surf_102: Vec<f32>,
     pub mesh204: CompactVoronoi,
     pub base204: Vec<f32>,
+    pub z204_start: Vec<f64>,
     pub z204: Vec<f64>,
+    pub k204: Vec<f64>,
+    pub ro204: Vec<f64>,
     pub stages: Vec<StageSurface>,
     pub t_chain: Instant,
 }
@@ -1857,7 +1860,10 @@ pub fn solve_tile_204_ground(
         surf_102,
         mesh204,
         base204,
+        z204_start,
         z204,
+        k204,
+        ro204,
         stages,
         t_chain,
     })
@@ -2089,9 +2095,323 @@ pub fn solve_shared_204_hydro(
     SharedHydro204 { post, post_s, rivers, rivers_s }
 }
 
-/// Finishes Stage 6 (102 m lake extraction), Stage 7 (Rule 33 valleys), & Stage 8 (Rule 34 storage)
-/// for one tile from a shared 204 m solve.
+/// Spec v18 §3 / Rule 45 / G5-A2: Second per-tile 204 m erosion pass (`incise_only = true`) on the SAME
+/// per-tile 204 m mesh (`tile.mesh204`, 15 km overlap), starting FRESH from `tile.z204_start - drop_sill`
+/// (12 steps total, NOT double-eroding 24 steps on top of Pass 1) while holding the final river network
+/// (`net`), kept lakes (`post.lakes`), and filled hollow floors (`post.z204_after`) fixed/protected (Rule 25).
+/// Rivers, levels, and lakes are NOT solved again.
+///
+/// Returns `(z204_p2, z204_cut_p2, dz_p2, elapsed_s)`.
+fn solve_tile_204_ground_pass2(
+    tile: &Tile204Ground,
+    mesh_shared: &CompactVoronoi,
+    z_shared: &[f64],
+    post: Option<&crate::lakes::PostErosionLakes204>,
+    net: &crate::rivers::RiverNetwork,
+    params: &Params,
+) -> (Vec<f64>, Vec<f64>, Vec<f64>, f64) {
+    let t0 = Instant::now();
+    let m = &tile.mesh204;
+    let n = m.len();
+    let w204 = m.w;
+    let h204 = m.h;
+    let i0 = m.i0;
+    let j0 = m.j0;
+    let dx = m.dx_m;
+
+    // Map shared post-lake 204 m heights and sill cuts onto this tile's 204 m mesh
+    let mut z_p1_after = vec![0.0f64; n];
+    let mut z_cut_tile = vec![0.0f64; n];
+    let mut drop_sill = vec![0.0f64; n];
+    for y in 0..h204 {
+        let gj = j0 + y;
+        let uy = gj - mesh_shared.j0;
+        for x in 0..w204 {
+            let gi = i0 + x;
+            let ux = gi - mesh_shared.i0;
+            let idx = y * w204 + x;
+            let u_sh = uy * mesh_shared.w + ux;
+            if let Some(p) = post {
+                z_p1_after[idx] = p.z204_after[u_sh];
+                z_cut_tile[idx] = p.z204_cut[u_sh];
+                drop_sill[idx] = (z_shared[u_sh] - p.z204_cut[u_sh]).max(0.0);
+            } else {
+                z_p1_after[idx] = tile.z204[idx];
+                z_cut_tile[idx] = tile.z204[idx];
+            }
+        }
+    }
+    let is_filled: Vec<bool> = z_p1_after
+        .iter()
+        .zip(&z_cut_tile)
+        .map(|(&za, &zc)| za > zc + 0.05)
+        .collect();
+
+    // 1. Mark kept lakes (wet sites fixed; 1-ring dry shore rims protected against breach below lake level)
+    let mut is_lake_cell = vec![false; n];
+    let mut lake_fix_z = vec![0.0f64; n];
+    let mut shore_floor = vec![f64::NEG_INFINITY; n];
+    let mut fixed_lake_cnt = 0usize;
+    if let Some(p) = post {
+        for lk in &p.lakes {
+            let mut tile_wet: Vec<usize> = Vec::new();
+            for &u_sh in &lk.wet_sites {
+                let gi = mesh_shared.i0 + u_sh % mesh_shared.w;
+                let gj = mesh_shared.j0 + u_sh / mesh_shared.w;
+                if gi >= i0 && gi < i0 + w204 && gj >= j0 && gj < j0 + h204 {
+                    let idx = (gj - j0) * w204 + (gi - i0);
+                    is_lake_cell[idx] = true;
+                    lake_fix_z[idx] = if lk.state == crate::lakes::LakeState::Dry {
+                        z_p1_after[idx]
+                    } else {
+                        lk.level_m
+                    };
+                    tile_wet.push(idx);
+                    fixed_lake_cnt += 1;
+                }
+            }
+            if lk.state != crate::lakes::LakeState::Dry {
+                let lvl_guard = lk.level_m + 0.25;
+                for &u in &tile_wet {
+                    m.for_each_neighbor(u, |v, _| {
+                        if is_lake_cell[v] {
+                            return;
+                        }
+                        if lk.state == crate::lakes::LakeState::Open {
+                            let (vx, vy) = m.global_pos(v);
+                            if libm::hypot(vx - lk.spill_pos.0, vy - lk.spill_pos.1) <= 2.5 {
+                                return;
+                            }
+                        }
+                        if lvl_guard > shore_floor[v] {
+                            shore_floor[v] = lvl_guard;
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    // 2. Rasterize ALL final rivers (`net.reaches`, >= 50 km^2 + open lake outlets) as gap-free fixed beds
+    //    (Spec v18 Rule 25: every mesh cell the line passes through belongs to the bed; ground beside does not drop below it).
+    let full_c = params.river_floor_full_m / dx;
+    let fade_c = params.river_floor_fade_m / dx;
+    let pad_c = libm::ceil(fade_c + 1.5) as isize;
+    let mut on_line = vec![false; n];
+    let mut line_d = vec![f64::INFINITY; n];
+    let mut line_bed = vec![f64::INFINITY; n];
+    let mut best_d = vec![f64::INFINITY; n];
+    let mut best_bed = vec![f64::INFINITY; n];
+
+    for r in &net.reaches {
+        for seg_i in 0..r.pts.len().saturating_sub(1) {
+            let a = r.pts[seg_i];
+            let b = r.pts[seg_i + 1];
+            let ax = (a.x102 + 0.5) * 0.5;
+            let ay = (a.y102 + 0.5) * 0.5;
+            let bx = (b.x102 + 0.5) * 0.5;
+            let by = (b.y102 + 0.5) * 0.5;
+            let min_x = libm::floor(ax.min(bx)) as isize - pad_c - i0 as isize;
+            let max_x = libm::ceil(ax.max(bx)) as isize + pad_c - i0 as isize;
+            let min_y = libm::floor(ay.min(by)) as isize - pad_c - j0 as isize;
+            let max_y = libm::ceil(ay.max(by)) as isize + pad_c - j0 as isize;
+            if max_x < 0 || max_y < 0 || min_x >= w204 as isize || min_y >= h204 as isize {
+                continue;
+            }
+            let x_lo = min_x.max(0) as usize;
+            let x_hi = max_x.min(w204 as isize - 1) as usize;
+            let y_lo = min_y.max(0) as usize;
+            let y_hi = max_y.min(h204 as isize - 1) as usize;
+            let ex = bx - ax;
+            let ey = by - ay;
+            let len2 = ex * ex + ey * ey;
+            let area_seg = a.area_m2.max(b.area_m2);
+            let hw_c = if area_seg >= params.fixed_river_min_m2 {
+                ((0.5 * a.width_m.max(b.width_m)) / dx).max(0.90)
+            } else {
+                (0.5 * a.width_m.max(b.width_m)) / dx
+            };
+
+            for y in y_lo..=y_hi {
+                let row = y * w204;
+                for x in x_lo..=x_hi {
+                    let idx = row + x;
+                    let (px, py) = m.global_pos(idx);
+                    let t = if len2 > 1.0e-12 {
+                        (((px - ax) * ex + (py - ay) * ey) / len2).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let d = libm::hypot(px - (ax + t * ex), py - (ay + t * ey));
+                    if d <= fade_c {
+                        let zb = a.z_bank + t * (b.z_bank - a.z_bank);
+                        if d < best_d[idx] {
+                            best_d[idx] = d;
+                            best_bed[idx] = zb;
+                        }
+                        if d <= hw_c && !is_lake_cell[idx] {
+                            on_line[idx] = true;
+                            if d < line_d[idx] || (d == line_d[idx] && zb < line_bed[idx]) {
+                                line_d[idx] = d;
+                                line_bed[idx] = zb;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Gap-free Rule 25 walk in 0.05-cell steps so every Voronoi cell the centerline crosses is fixed
+            let n_walk = (libm::ceil(len2.sqrt() / 0.05) as usize).max(1);
+            for k in 0..=n_walk {
+                let t = k as f64 / n_walk as f64;
+                let qx = ax + t * ex;
+                let qy = ay + t * ey;
+                if let Some((idx, d)) = m.nearest_site_5x5(qx, qy) {
+                    if !is_lake_cell[idx] {
+                        let zb = a.z_bank + t * (b.z_bank - a.z_bank);
+                        on_line[idx] = true;
+                        if d < line_d[idx] || (d == line_d[idx] && zb < line_bed[idx]) {
+                            line_d[idx] = d;
+                            line_bed[idx] = zb;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Start FRESH from `tile.z204_start - drop_sill` outside fills (same pre-204m starting terrain as Pass 1,
+    // so Pass 2 runs 12 steps total instead of double-eroding 24 steps!), and at `z_p1_after` inside filled hollows.
+    let mut z_p2 = vec![0.0f64; n];
+    let mut fixed_bed: Vec<Option<f64>> = vec![None; n];
+    let mut floor_z: Vec<Option<f64>> = vec![None; n];
+    let mut floor_w: Vec<f64> = vec![0.0; n];
+    let mut outlet204 = vec![false; n];
+    let mut fixed_riv_cnt = 0usize;
+
+    for y in 0..h204 {
+        for x in 0..w204 {
+            let idx = y * w204 + x;
+            let z0 = if is_filled[idx] {
+                z_p1_after[idx]
+            } else {
+                (tile.z204_start[idx] - drop_sill[idx]).max(0.01)
+            };
+            z_p2[idx] = z0;
+
+            if is_lake_cell[idx] {
+                let zf = lake_fix_z[idx];
+                fixed_bed[idx] = Some(zf);
+                floor_z[idx] = Some(zf);
+                floor_w[idx] = 1.0;
+                outlet204[idx] = true;
+                z_p2[idx] = zf;
+            } else if on_line[idx] {
+                let zb_safe = line_bed[idx].min(z_p1_after[idx]).min(z0);
+                fixed_bed[idx] = Some(zb_safe);
+                floor_z[idx] = Some(zb_safe);
+                floor_w[idx] = 1.0;
+                outlet204[idx] = true;
+                z_p2[idx] = zb_safe;
+                fixed_riv_cnt += 1;
+            } else {
+                if is_filled[idx] {
+                    // Preserve Rule 19/20 filled hollow floors as base level for incoming side streams
+                    floor_z[idx] = Some(z_p1_after[idx]);
+                    floor_w[idx] = 1.0;
+                } else if best_d[idx].is_finite() {
+                    let zb_safe = best_bed[idx].min(z_p1_after[idx]).min(z0);
+                    let w_fade = 1.0 - smoothstep(full_c, fade_c, best_d[idx]);
+                    floor_z[idx] = Some(zb_safe);
+                    floor_w[idx] = w_fade;
+                }
+                if shore_floor[idx].is_finite() {
+                    let sf = shore_floor[idx].min(z_p1_after[idx]).min(z0);
+                    floor_z[idx] = Some(floor_z[idx].map_or(sf, |f| f.max(sf)));
+                    floor_w[idx] = 1.0;
+                }
+                if x == 0 || y == 0 || x + 1 == w204 || y + 1 == h204 || z_p2[idx] <= 0.0 {
+                    outlet204[idx] = true;
+                }
+            }
+        }
+    }
+
+    let up_zero = vec![0.0f64; n];
+    let _ = solve_voronoi_level(
+        m,
+        &mut z_p2,
+        &tile.k204,
+        &up_zero,
+        &tile.ro204,
+        &outlet204,
+        &fixed_bed,
+        &floor_z,
+        &floor_w,
+        &params.mesh_204,
+        0.0,
+        None,
+    );
+
+    // Compare Pass 2 against Pass 1 post-lake ground (`z_p1_after`)
+    let mut dz_p2 = vec![0.0f64; n];
+    let mut z_cut_p2 = vec![0.0f64; n];
+    let mut diff_vals: Vec<f64> = Vec::new();
+    let mut drop_sum = 0.0f64;
+    let mut drop_cnt = 0usize;
+    let mut rise_cnt = 0usize;
+    let mut max_drop = 0.0f64;
+    let mut max_rise = 0.0f64;
+    for i in 0..n {
+        let d = z_p2[i] - z_p1_after[i];
+        dz_p2[i] = d.min(0.0);
+        z_cut_p2[i] = if is_filled[i] { z_cut_tile[i] } else { z_p2[i] };
+        if !on_line[i] && !is_lake_cell[i] {
+            if d < -0.05 {
+                let dr = -d;
+                diff_vals.push(dr);
+                drop_sum += dr;
+                drop_cnt += 1;
+                if dr > max_drop {
+                    max_drop = dr;
+                }
+            } else if d > 0.05 {
+                rise_cnt += 1;
+                if d > max_rise {
+                    max_rise = d;
+                }
+            }
+        }
+    }
+    diff_vals.sort_by(|a, b| a.total_cmp(b));
+    let p90 = if diff_vals.is_empty() {
+        0.0
+    } else {
+        diff_vals[((diff_vals.len() - 1) * 90) / 100]
+    };
+    let mean_dr = if drop_cnt > 0 { drop_sum / drop_cnt as f64 } else { 0.0 };
+    let dt_s = t0.elapsed().as_secs_f64();
+    println!(
+        "  [PASS2 204M FRESH {}] fixed_riv={} fixed_lake={} lower={} sites (mean={:.1}m p90={:.1}m max={:.1}m) higher={} (max={:.1}m) ({:.2}s)",
+        tile.region.name,
+        fixed_riv_cnt,
+        fixed_lake_cnt,
+        drop_cnt,
+        mean_dr,
+        p90,
+        max_drop,
+        rise_cnt,
+        max_rise,
+        dt_s,
+    );
+    (z_p2, z_cut_p2, dz_p2, dt_s)
+}
+
+/// Finishes Stage 6 (102 m lake extraction), optional Pass 2 (204 m erosion with final rivers/lakes fixed),
+/// Stage 7 (Rule 33 valleys), & Stage 8 (Rule 34 storage) for one tile from a shared 204 m solve.
+#[allow(clippy::too_many_arguments)]
 pub fn finish_tile_102_from_204(
+    inputs: &BakeInputs,
     mut tile: Tile204Ground,
     mesh_shared: &CompactVoronoi,
     base_shared: &[f32],
@@ -2127,75 +2447,189 @@ pub fn finish_tile_102_from_204(
         s
     };
 
-    let (mut surf_102_ground_curr, mut surf_102_water_curr, lake_mask_l, owner_102, lake_count, mut lake_report_tmp) =
-        if let Some(post) = hydro.post.as_ref() {
-            let t6 = Instant::now();
-            let delta204_cut: Vec<f32> = post
-                .z204_cut
+    let (
+        mut surf_102_ground_curr,
+        mut surf_102_water_curr,
+        mut lake_mask_l,
+        mut owner_102,
+        lake_count,
+        mut lake_report_tmp,
+    ) = if let Some(post) = hydro.post.as_ref() {
+        let t6 = Instant::now();
+        let delta204_cut: Vec<f32> = post
+            .z204_cut
+            .iter()
+            .zip(base_shared)
+            .map(|(&z, &b)| (z - f64::from(b)) as f32)
+            .collect();
+        let mut surf_102_cut = vec![0.0f32; w * h];
+        let base_102_ref = &tile.base_102;
+        par_fill_f32(&mut surf_102_cut, w, threads, &|p| {
+            let lx = x0 + p % w;
+            let ly = y0 + p / w;
+            let qx = (lx as f64 + 0.5) / LOCAL_PER_204 as f64;
+            let qy = (ly as f64 + 0.5) / LOCAL_PER_204 as f64;
+            f64::from(base_102_ref[p]) + mesh_shared.eval_mls(&delta204_cut, qx, qy, r204)
+        });
+
+        let surf_102_ground_raw = crate::lakes::apply_filled_hollows_to_102(
+            mesh_shared,
+            &surf_102_cut,
+            &post.filled_hollows,
+            x0,
+            y0,
+            w,
+            h,
+        );
+
+        let mut report = post.report.clone();
+        let (mask_102, owner_102, surf_102_ground_adj, surf_102_water) = crate::lakes::extract_lakes_102(
+            mesh_shared,
+            &post.lakes,
+            &surf_102_ground_raw,
+            x0,
+            y0,
+            w,
+            h,
+            cell_m,
+            params.lake_max_shore_raise_m,
+            &mut report,
+        );
+        let t6_s = hydro.post_s + t6.elapsed().as_secs_f64();
+
+        tile.stages.push(StageSurface {
+            id: "06_lakes".into(),
+            title: "6 LAKES (102M)".into(),
+            z: surf_102_water.clone(),
+            elapsed_s: t6_s,
+        });
+        let n_lakes = report.post_lakes_after_sed;
+        (surf_102_ground_adj, surf_102_water, mask_102, owner_102, n_lakes, Some((report, t6_s)))
+    } else {
+        (
+            surf_102_pre_lake.clone(),
+            surf_102_pre_lake.clone(),
+            vec![0u8; w * h],
+            vec![u32::MAX; w * h],
+            0usize,
+            None,
+        )
+    };
+
+    // Measure G5-A1 check on pre-pass2 / pre-valley stored ground (exact surface `rivers.rs` saw)
+    if let Some(net) = hydro.rivers.as_ref() {
+        let z_cut_ref = hydro.post.as_ref().map_or(z_shared, |p| p.z204_cut.as_slice());
+        let z_after_ref = hydro.post.as_ref().map_or(z_shared, |p| p.z204_after.as_slice());
+        let _ = crate::valleys::measure_below_min_ground_pre_valley(
+            tile.region.name,
+            inputs,
+            mesh_shared,
+            z_cut_ref,
+            z_after_ref,
+            &tile.base_102,
+            net,
+            &surf_102_ground_curr,
+            &lake_mask_l,
+            x0,
+            y0,
+            w,
+            h,
+            params.metric_river_min_m2,
+            tile.region.name == "M1b" || tile.region.name == "Dry",
+        );
+    }
+
+    // Optional Stage 6b (Spec v18 §3 / Rule 45 / G5-A2): Second per-tile 204 m erosion pass with final rivers & lakes fixed
+    let mut surf_102_no_fill_for_w12: Option<Vec<f32>> = None;
+    if params.switches.second_204_pass {
+        if let Some(net) = hydro.rivers.as_ref() {
+            let (_z204_p2, z204_cut_p2, dz_p2, t_p2_solve) =
+                solve_tile_204_ground_pass2(&tile, mesh_shared, z_shared, hydro.post.as_ref(), net, params);
+            let t_p2_xfer = Instant::now();
+            let delta204_p2: Vec<f32> = z204_cut_p2
                 .iter()
-                .zip(base_shared)
+                .zip(&tile.base204)
                 .map(|(&z, &b)| (z - f64::from(b)) as f32)
                 .collect();
-            let mut surf_102_cut = vec![0.0f32; w * h];
+            let mut surf_102_cut_p2 = vec![0.0f32; w * h];
             let base_102_ref = &tile.base_102;
-            par_fill_f32(&mut surf_102_cut, w, threads, &|p| {
+            let tile_mesh_ref = &tile.mesh204;
+            par_fill_f32(&mut surf_102_cut_p2, w, threads, &|p| {
                 let lx = x0 + p % w;
                 let ly = y0 + p / w;
                 let qx = (lx as f64 + 0.5) / LOCAL_PER_204 as f64;
                 let qy = (ly as f64 + 0.5) / LOCAL_PER_204 as f64;
-                f64::from(base_102_ref[p]) + mesh_shared.eval_mls(&delta204_cut, qx, qy, r204)
+                f64::from(base_102_ref[p]) + tile_mesh_ref.eval_mls(&delta204_p2, qx, qy, r204)
             });
 
-            let surf_102_ground_raw = crate::lakes::apply_filled_hollows_to_102(
-                mesh_shared,
-                &surf_102_cut,
-                &post.filled_hollows,
-                x0,
-                y0,
-                w,
-                h,
-            );
-
-            let mut report = post.report.clone();
-            let (mask_102, owner_102, surf_102_ground_adj, surf_102_water) = crate::lakes::extract_lakes_102(
-                mesh_shared,
-                &post.lakes,
-                &surf_102_ground_raw,
-                x0,
-                y0,
-                w,
-                h,
-                cell_m,
-                params.lake_max_shore_raise_m,
-                &mut report,
-            );
-            let t6_s = hydro.post_s + t6.elapsed().as_secs_f64();
-
+            if let Some(post) = hydro.post.as_ref() {
+                // Adjust filled-hollow site heights by tile-local pass-2 lowering (`dz_p2 <= 0`)
+                let mut fh_p2 = post.filled_hollows.clone();
+                let ti0 = tile.mesh204.i0;
+                let tj0 = tile.mesh204.j0;
+                let tw = tile.mesh204.w;
+                let th = tile.mesh204.h;
+                for fh in &mut fh_p2 {
+                    for site in &mut fh.sites {
+                        let gx = libm::floor(site.0) as isize - ti0 as isize;
+                        let gy = libm::floor(site.1) as isize - tj0 as isize;
+                        if gx >= 0 && gy >= 0 && (gx as usize) < tw && (gy as usize) < th {
+                            let idx = gy as usize * tw + gx as usize;
+                            site.2 += dz_p2[idx];
+                        }
+                    }
+                }
+                let surf_102_ground_raw_p2 = crate::lakes::apply_filled_hollows_to_102(
+                    mesh_shared,
+                    &surf_102_cut_p2,
+                    &fh_p2,
+                    x0,
+                    y0,
+                    w,
+                    h,
+                );
+                let mut report_p2 = post.report.clone();
+                let (mask_p2, owner_p2, zg_p2, zw_p2) = crate::lakes::extract_lakes_102(
+                    mesh_shared,
+                    &post.lakes,
+                    &surf_102_ground_raw_p2,
+                    x0,
+                    y0,
+                    w,
+                    h,
+                    cell_m,
+                    params.lake_max_shore_raise_m,
+                    &mut report_p2,
+                );
+                surf_102_ground_curr = zg_p2;
+                surf_102_water_curr = zw_p2;
+                lake_mask_l = mask_p2;
+                owner_102 = owner_p2;
+                if let Some((ref mut rep_slot, _)) = lake_report_tmp {
+                    *rep_slot = report_p2;
+                }
+            } else {
+                surf_102_ground_curr = surf_102_cut_p2.clone();
+                surf_102_water_curr = surf_102_cut_p2.clone();
+            }
+            let t_p2_total = t_p2_solve + t_p2_xfer.elapsed().as_secs_f64();
+            surf_102_no_fill_for_w12 = Some(surf_102_cut_p2);
             tile.stages.push(StageSurface {
-                id: "06_lakes".into(),
-                title: "6 LAKES (102M)".into(),
-                z: surf_102_water.clone(),
-                elapsed_s: t6_s,
+                id: "06b_pass2_204".into(),
+                title: "6B PASS2 204M".into(),
+                z: surf_102_water_curr.clone(),
+                elapsed_s: t_p2_total,
             });
-            let n_lakes = report.post_lakes_after_sed;
-            (surf_102_ground_adj, surf_102_water, mask_102, owner_102, n_lakes, Some((report, t6_s)))
-        } else {
-            (
-                surf_102_pre_lake.clone(),
-                surf_102_pre_lake.clone(),
-                vec![0u8; w * h],
-                vec![u32::MAX; w * h],
-                0usize,
-                None,
-            )
-        };
+        }
+    }
 
     // Stage 7 (Step 6 — Rule 33 Analytical Valleys cut LAST into 102 m stored ground)
-    let mut valley_cut_stats: Option<(usize, f64, f64, f64)> = None;
+    let mut valley_cut_stats: Option<(crate::valleys::ValleyCutStats, f64)> = None;
     if let Some(net) = hydro.rivers.as_ref() {
+
         let t7 = Instant::now();
         let lakes_slice = hydro.post.as_ref().map_or(&[][..], |p| p.lakes.as_slice());
-        let (zg_val, zw_val, cut_n, cut_max, cut_mean) = crate::valleys::cut_analytical_valleys_102(
+        let (zg_val, zw_val, cut_stats) = crate::valleys::cut_analytical_valleys_102(
             net,
             lakes_slice,
             &surf_102_ground_curr,
@@ -2218,7 +2652,7 @@ pub fn finish_tile_102_from_204(
             z: surf_102_water_curr.clone(),
             elapsed_s: t7_s,
         });
-        valley_cut_stats = Some((cut_n, cut_max, cut_mean, t7_s));
+        valley_cut_stats = Some((cut_stats, t7_s));
     }
     let surf_102_final = surf_102_water_curr;
 
@@ -2285,7 +2719,7 @@ pub fn finish_tile_102_from_204(
     );
     let final_bl: Vec<f32> = tile.stored_base_l.iter().zip(&stored_l).map(|(&b, &l)| b + l).collect();
 
-    if let (Some(net), Some((cut_n, cut_max, cut_mean, t7_s))) = (hydro.rivers.as_ref(), valley_cut_stats) {
+    if let (Some(net), Some((cut_stats, t7_s))) = (hydro.rivers.as_ref(), valley_cut_stats) {
         let vrep = crate::valleys::measure_w8_w10_on_store(
             net,
             &final_bl,
@@ -2296,16 +2730,17 @@ pub fn finish_tile_102_from_204(
             h,
             cell_m,
             params.metric_river_min_m2,
-            cut_n,
-            cut_max,
-            cut_mean,
+            cut_stats,
         );
         println!(
-            "  [STEP 6 VALLEYS {}] cut={}px (mean={:.1}m, max={:.1}m, {:.2}s) | W1_net(>5m)={:.2}% (max={:.1}m) | W10 (>=12m, {}pts): >30m={} (gorge_exc={}, max_exc={:.1}m) | W8 fitted >=200km2 ({:.0}km): >20m={:.2}% (p99={:.1}m, max={:.1}m) under>5m={:.2}% (max={:.1}m)",
+            "  [STEP 6 VALLEYS {}] cut={}px (mean={:.1}m p50={:.1}m p90={:.1}m p99={:.1}m max={:.1}m, {:.2}s) | W1_net(>5m)={:.2}% (max={:.1}m) | W10 (>=12m, {}pts): >30m={} (gorge_exc={}, max_exc={:.1}m) | W8 fitted >=200km2 ({:.0}km): pt>20m={:.2}% (p99={:.1}m max={:.1}m) seg>20m={:.2}% (p99={:.1}m max={:.1}m) under>5m={:.2}% (max={:.1}m)",
             tile.region.name,
-            vrep.cells_cut,
-            vrep.mean_cut_m,
-            vrep.max_cut_m,
+            vrep.cut.cells_cut,
+            vrep.cut.mean_cut_m,
+            vrep.cut.p50_cut_m,
+            vrep.cut.p90_cut_m,
+            vrep.cut.p99_cut_m,
+            vrep.cut.max_cut_m,
             t7_s,
             vrep.w1_net_up_pct,
             vrep.w1_net_max_exc_m,
@@ -2317,9 +2752,26 @@ pub fn finish_tile_102_from_204(
             vrep.w8_over_20m_pct,
             vrep.w8_p99_m,
             vrep.w8_max_m,
+            vrep.w8_seg_over_20m_pct,
+            vrep.w8_seg_p99_m,
+            vrep.w8_seg_max_m,
             vrep.w8_under_5m_pct,
             vrep.w8_under_max_m,
         );
+        if tile.region.name == "M1b" {
+            crate::valleys::prove_w8_store_planted_fault(
+                tile.region.name,
+                net,
+                &final_bl,
+                &lake_mask_l,
+                x0,
+                y0,
+                w,
+                h,
+                cell_m,
+                params.metric_river_min_m2,
+            );
+        }
     }
 
     let lake_report = if let (Some(post), Some((mut rep, t6_s))) = (hydro.post.as_ref(), lake_report_tmp.take()) {
@@ -2337,7 +2789,7 @@ pub fn finish_tile_102_from_204(
             &post.z204_after,
             &post.lakes,
             &owner_102,
-            &surf_102_pre_lake,
+            surf_102_no_fill_for_w12.as_deref().unwrap_or(&surf_102_pre_lake),
             &surf_102_ground_curr,
             &final_bl,
             x0,
@@ -2473,6 +2925,7 @@ pub fn run_fine_204_from_coarse(
     let base_clone = tile.base204.clone();
     let z_clone = tile.z204.clone();
     Ok(finish_tile_102_from_204(
+        inputs,
         tile,
         &mesh_clone,
         &base_clone,
@@ -2775,8 +3228,8 @@ pub fn run_border_test(
             ta.cell_m,
             &mp,
         );
-        let ra = finish_tile_102_from_204(ta, &mesh_u, &base_u, &z_u, &hydro_u, &mp);
-        let rb = finish_tile_102_from_204(tb, &mesh_u, &base_u, &z_u, &hydro_u, &mp);
+        let ra = finish_tile_102_from_204(inputs, ta, &mesh_u, &base_u, &z_u, &hydro_u, &mp);
+        let rb = finish_tile_102_from_204(inputs, tb, &mesh_u, &base_u, &z_u, &hydro_u, &mp);
         (ra, rb)
     } else {
         let ra = run_fine_204_from_coarse(def, inputs, box_a, &shared_coarse, &mp, cache_dir)?;

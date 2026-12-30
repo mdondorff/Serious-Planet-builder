@@ -1114,19 +1114,15 @@ pub fn build_river_network_204(
     }
 
     // 5. Assign strictly non-rising water levels & >= 600 m join/lake-mouth ramps (downstream-to-upstream!)
-    //    Sample exact 102 m pre-valley ground (`inputs.base + eval_mls(delta_204_cut)`, floored by filled-hollow height)
-    //    so `z_water` never sits above sharp V-troughs in steep alpine valleys (Rule 30 & W8).
+    //    G5-A1 fix: sample the exact pre-valley ground (`inputs.base + eval_mls(z204_after - base204)`) everywhere,
+    //    eliminating the nearest-site `in_fill` discontinuity that cut long ditches across filled plains.
     let r_mls = params.mls_r_204_to_102;
-    let delta204_cut: Vec<f32> = z204_cut
+    let delta204_after: Vec<f32> = z204_after
         .iter()
         .zip(base204)
         .map(|(&z, &b)| (z - f64::from(b)) as f32)
         .collect();
-    let is_filled_204: Vec<bool> = z204_after
-        .iter()
-        .zip(z204_cut)
-        .map(|(&za, &zc)| za > zc + 0.05)
-        .collect();
+    let _ = z204_cut;
     let face = Face(mesh204.face);
     let nf_102 = (mesh204.face_cells * 2) as f64;
 
@@ -1158,13 +1154,7 @@ pub fn build_river_network_204(
                 2.0 * (x102 + 0.5) / nf_102 - 1.0,
                 2.0 * (y102 + 0.5) / nf_102 - 1.0,
             );
-            let z_cut = inputs.base(dir) + mesh204.eval_mls(&delta204_cut, qx204, qy204, r_mls);
-            let in_fill = mesh204.nearest_site_5x5(qx204, qy204).is_some_and(|(u, _)| is_filled_204[u]);
-            zg[i] = if in_fill {
-                z_cut.max(mesh204.eval_mls(&z204_f32, qx204, qy204, r_mls))
-            } else {
-                z_cut
-            };
+            zg[i] = inputs.base(dir) + mesh204.eval_mls(&delta204_after, qx204, qy204, r_mls);
         }
 
         let mut zw = vec![0.0f64; m];

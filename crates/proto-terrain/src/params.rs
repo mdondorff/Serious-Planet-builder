@@ -21,6 +21,8 @@ pub struct StageSwitches {
     pub smooth_courses: bool,
     /// Step 6+: analytical valleys, banks, and beds from smooth river curves (Rule 33).
     pub analytical_valleys: bool,
+    /// Step 6 (Spec v18 §3 / Rule 45 / G5-A2): second per-tile 204 m erosion pass with final rivers & lakes fixed.
+    pub second_204_pass: bool,
     /// Step 7+: migrating rivers carving broad valley floors (Rule 29).
     pub meanders: bool,
     /// Step 8+: fine sub-cell channel carving down to 5 m on 1-2 m crops.
@@ -60,6 +62,9 @@ impl StageSwitches {
         }
         if self.analytical_valleys {
             on.push("valleys");
+        }
+        if self.second_204_pass {
+            on.push("pass2");
         }
         if self.meanders {
             on.push("meanders");

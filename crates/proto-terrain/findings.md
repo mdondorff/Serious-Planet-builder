@@ -811,10 +811,94 @@ Owner approved Gate G4 (`898dc7c`). Executed Step 6 in the exact order requested
   - Peak RSS across all 11 regions: `644–746 MiB` (`1t`: `605 MiB`).
 - **Stopping at Gate G5 for owner's look before Step 7 (bends).** Pictures in artifact `g5_valleys_pictures.md`; committed locally on `proto/terrain-rivers` (ask before pushing).
 
+---
 
+## Gate G5 v2 — Lab Review Fixes & Second `204 m` Pass Evaluation (`g5-reply-for-antigravity.md`, Spec v18)
 
+Addressed all Gate G5 review items from [g5-reply-for-antigravity.md](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/docs/g5-reply-for-antigravity.md) (§A, §B, §D; §C deferred to Step 7 as instructed; `k_dt` and `diff_kappa` unchanged; production crates `0` lines touched).
 
+### 1. A1 Fix — Filled-Plain Ditch Eliminated (`rivers.rs`, `valleys.rs`)
 
+- **Root cause confirmed:** Step 5 of `build_river_network_204` ([`rivers.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/rivers.rs)) sampled `delta204_cut` when the nearest `204 m` site was not marked `in_fill`; one sample at a filled-basin rim read the buried floor `10–21 m` too low and pulled the non-rising downstream `z_water` into a `~70 km` narrow ditch across `Dry`.
+- **Fix applied:** Dropped `in_fill` and `delta204_cut`; Step 5 now reads the exact pre-valley stored ground everywhere: `zg[i] = inputs.base(dir) + mesh204.eval_mls(&delta204_after, qx204, qy204, r_mls)`.
+- **Measured impact (MEASURED):**
+  - `Dry`: `below_min_pre (>5 m)` dropped **`5.04% → 0.05%`** (`>= 200 km²: 9.58% → 0.10%`, fill events `16 → 0`), valley cut mean/max dropped **`3.5 / 21.5 m → 1.3 / 14.0 m`** (`p50/p90/p99: 1.3/10.5/20.0 → 0.7/3.4/8.0 m`), and `A1 L6` improved **`0.028 → 0.018`**. Visual crop (`Dry_A1_ditch_before_after.png`) confirms the `70 km` ditch is completely gone.
+  - `M1b`: `W12` walls dropped **`1 → 0`**, `W1_net` improved `0.48% → 0.46%`, `W8 seg` `0.09%` (`point_W8 0.58% → 0.57%`).
+- **Cause of `M1b`'s `469` `below_min_pre (>5 m)` drop events (`11.78%` all / `15.37%` `>= 200 km²`, `max = 94.3 m`, MEASURED):**
+  1. **`bilinear_sag_102m` (`298`, `64%`) + `other` (`58`, `12%`):** Sub-cell V-canyon bilinear bridging. In `30–50°` alpine canyons, `rivers.rs` samples continuous `inputs.base(dir) + eval_mls(delta204_after)` every `51 m` down the V-bottom, whereas `measure_below_min_ground_pre_valley` bilinearly interpolates four `102 m` store cell centers that span across both canyon walls (`15–38 m` above the lowest corner, e.g. `(221,623)` `sag4 = 32.8 m`, `(233,620)` `sag4 = 28.2 m`). This is sampling geometry, not a ditch (`W8 seg = 0.09%`).
+  2. **`pt_base < cell_base` (`36`, `8%`):** Single-point `inputs.base(dir)` dipping `3–10 m` below the `2×2` cell-mean `base_102` in sharp folds (e.g. `(982,1057)`).
+  3. **`near_fill` (`35`, `7%`):** Inside filled alpine hollows (`(367,1309)` `below_min = 18.4 m, sag4 = 0.2 m`), `inputs.base(dir) - base204` is locally negative in the buried canyon floor under the Shepard-filled `F_102` surface.
+  4. **`join_ramp` (`28`, `6%`):** Legitimate Rule 31 `600 m` tributary join ramps.
+  5. **`lake_outlet` (`6`, `1%`):** Open lake outlets starting at `lake.level_m` below the steep `102 m` shore-cell mean (e.g. `(967,1376)` `-48.9 m`).
+  6. **`outside_entry` (`6`, `1%`):** Rivers entering from outside the core box already lower upstream (e.g. `(1535,751)` `-94.3 m`, `(1422,163)` `-38.1 m`).
 
+### 2. A2 Evaluation — Switchable Second `204 m` Erosion Pass (`--pass2-204`, `mesh_erosion.rs`)
 
+- **What was built:** `StageSwitches.second_204_pass` (`--pass2-204`, default OFF) calls `solve_tile_204_ground_pass2` per tile on the same `15 km`-overlapped `204 m` mesh: fresh `4×3` (`12`-step) erosion from `z204_start - drop_sill` holding kept lakes (`+0.25 m` 1-ring dry shore guard), filled hollow floors, and all final `>= 50 km²` rivers (`on_line` walk + `core_c = 0.90` on `>= 300 km²`, nearest-distance bed assignment, Rule 25 near-river floor fade) fixed without re-solving rivers, levels, or lakes.
+  - *Discarded variant:* Cumulative `+12` steps on top of `z204_after` (`24` total `204 m` steps) over-eroded `M1b` by `-107.6 m` mean (`W8 seg = 1.12%`, `under>5m = 14.31%`, `W2 = 1.21%`) and was replaced by the fresh `12`-step restart.
+- **Pass 2 OFF vs Pass 2 ON (Fresh `12`-step, same final binary, `margin = 320`, `4t`, MEASURED):**
 
+| Region | Pass 2 | Valley cut `p50 / p90 / p99 / max` (`m`) | `W1_net` (`>5m`) | `W2` `blk%` | D8 `up%` | `W8` `seg / pt` (`under>5m`) | `W10` | `W12` | `R2 / R10` (`m`) | Wall (`4t`) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **M1b** | OFF | `12.0 / 67.9 / 191.1 / 505.9` | `0.46%` | `0.71%` | `0.3%` | `0.09% / 0.57%` (`0.76%`) | `3` | `0` | `806.5 / 2555.2` | `73.5 s` |
+| **M1b** | ON | `11.3 / 62.2 / 178.2 / 505.9` | `0.32%` | **`1.11%` [FLAG]** | `12.1%` | `0.35% / 0.88%` (`3.40%`) | `0` | `0` | `808.6 / 2558.8` | `101.4 s` (`+27.9 s`) |
+| **Dry** | OFF | `0.7 / 3.4 / 8.0 / 14.0` | `0.00%` | `0.05%` | `0.0%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` | `13.9 / 40.3` | `72.1 s` |
+| **Dry** | ON | `0.5 / 2.4 / 5.7 / 10.8` | `0.00%` | `0.01%` | `0.0%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` | `13.9 / 40.3` | `101.9 s` (`+29.8 s`) |
+| **F1** | OFF | `0.9 / 3.9 / 7.4 / 9.8` | `0.00%` | `0.00%` | `0.0%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` | `18.6 / 48.3` | `72.7 s` |
+| **F1** | ON | `0.3 / 1.0 / 2.0 / 3.6` | `0.00%` | `0.00%` | `0.0%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` | `18.7 / 48.4` | `104.6 s` (`+31.9 s`) |
+| **n2** | OFF | `1.1 / 4.2 / 10.3 / 34.3` | `0.00%` | `0.34%` | `0.0%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` | `77.2 / 214.7` | `73.6 s` |
+| **n2** | ON | `0.8 / 3.8 / 9.1 / 28.2` | `0.00%` | `0.39%` | `0.0%` | `0.00% / 0.00%` (`0.02%`) | `0` | `0` | `77.5 / 215.2` | `111.7 s` (`+38.1 s`) |
+| **FootW** | OFF | `2.4 / 14.8 / 38.8 / 93.7` | `0.11%` | `0.67%` | `0.0%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` | `180.8 / 597.0` | `68.7 s` |
+| **FootW** | ON | `1.3 / 14.1 / 38.1 / 68.8` | `0.08%` | `0.61%` | `0.3%` | `0.00% / 0.00%` (`0.14%`) | `0` | **`2` [FLAG]** | `181.1 / 597.5` | `105.1 s` (`+36.4 s`) |
+
+- **`D2` Border proof WITH Pass 2 ON (`shift = 96 reg`, `15 km` inner guard, MEASURED):**
+  - **`M1b`:** **`in_max = 0.000 m`, `in_p99 = 0.000 m`, `in_rms = 0.000 m`, `riv_ok = 100.00%`**, `6,616 == 6,616` lake px (`0` mask diffs, `0.000 m` lake dz).
+  - **`FootW`:** **`in_max = 0.000 m`, `in_p99 = 0.000 m`, `in_rms = 0.000 m`, `riv_ok = 100.00%`**, `80,836 == 80,836` lake px (`241` seam lake px `0.000 m`, `0` mask diffs; Control `21.000 m`).
+- **Assessment & recommendation (INFERRED from measured table + crops `M1b_pass2_tl_540_840.png` & `M1b_pass2_tl_900_1300.png`):**
+  - Pass 2 adds **`+28..38 s` (`+40–52%`)** per tile and trims `M1b` cut depth by only `6–8%` (`p90: 67.9 → 62.2 m`), with negligible visual gain on `M1b (540,840)` and `(900,1300)`.
+  - Because rivers, water levels, lakes, and fills remain locked to Pass 1 while Pass 2 shifts neighboring slopes independently, it introduces **material regressions**: `M1b W2` crosses the `1.0%` mark (`0.71% → 1.11%`), `M1b D8 up%` jumps `0.3% → 12.1%`, `M1b W8 seg` rises `4×` (`0.09% → 0.35%`, `under>5m: 0.76% → 3.40%`), `M1b` lake `(967,1376)` outlet barrier worsens `+10.9 m → +41.3 m`, and `FootW` regresses to **`W12 = 2` (`1.02 km`)** and **`5` `B2 HIGH_DAM` lakes** (`shore_raise: 20 → 28 px`).
+  - **Recommendation:** Keep `--pass2-204` **OFF (or drop it from the spec/chain)** unless the owner wants to re-solve lakes/fills after Pass 2.
+
+### 3. B1–B4 Reporting Items
+
+- **B1 — `W8` planted-fault proof on `M1b` (`valleys.rs::prove_w8_store_planted_fault`, MEASURED):**
+  - Raised `4.00%` of `>= 200 km²` in-core non-lake river length by `+40 m`:
+    - Legacy `point_W8` (discrete `i % 2 == 0` samples, skips `|sj - i| <= 2` = `±100 m`): **`0.57% → 4.57%` (`Δ = +4.00%`)**.
+    - Exact continuous-segment `seg_W8` (`eval_w8_exact_segments`): **`0.09% → 4.10%` (`Δ = +4.01%`)**.
+  - **Why old `point_W8` read `0.58%` vs lab's `0.07%`:** Skipping `|sj - i| <= 2` (`±100 m`) in steep `M1b` canyons caused downstream bed cells to be tested against the higher upstream sample `i` (`+0.48%` false positives). Continuous segment distance (`seg_W8 = 0.09%`) matches the lab (`0.07%`) and passes the `0.50%` mark across all 11 regions.
+- **B2 — `W3` store-side lake outlet tolerance raised `2 m → 5 m` (`lakes.rs`, MEASURED):**
+  - `Dry`: `13/13` PASS. `FootW`: `54/54` PASS (improved from `53/54`).
+  - `M1b`: `12/13` (improved from `9/13`); `FootEsouth`: `30/32` (improved from `27/32`).
+  - **Complete list of open lake outlets still `> 5 m` in the `102 m` store across all 11 regions (`3` total; all `3` pass `W3 204 m`):**
+    1. `M1b` lake `#17307024455510662801` at `spill=(967,1376)`: `A = 13.49 km²`, `lvl = 4684.7 m`, `Q_out = 2.78 m³/s` (`W = 12.0 m`), `store_barrier = +10.9 m`.
+    2. `FootEsouth` lake `#11880980431407772665` at `spill=(124,475)`: `A = 22.07 km²`, `lvl = 31.9 m`, `Q_out = 4.32 m³/s` (`W = 15.0 m`), `store_barrier = +10.9 m`.
+    3. `FootEsouth` lake `#10965728058811760216` at `spill=(363,1219)`: `A = 7.44 km²`, `lvl = 537.5 m`, `Q_out = 2.85 m³/s` (`W = 12.2 m`), `store_barrier = +7.8 m`.
+- **B3 — Frame time (OPEN / DEFERRED):** The prototype has no close view / runtime renderer yet; Gate G5 frame-time verification is recorded as **open and deferred to Gate G7 (Step 8)**.
+- **B4 — Valley wall formula (RECORDED FOR STEP 8):** Step 8 close view must reuse the exact `C²` quadratic-steepening wall formula `valleys::smooth_wall_offset` (`0.45 * lr + 0.0035 * lr²`, `r_reach = 800 m`, Rule 33).
+
+### 4. Full 11-Region Gate G5 v2 Table (A1 Fix, Pass 2 OFF, `margin = 320`, `08_final_bl`, MEASURED)
+
+Every value exceeding its Spec v18 Part 4 mark is explicitly flagged with **`[FLAG]`**.
+
+| Region | `A1_ditch` `below_min_pre` (`all / >=200`, `max`) | `W1_net` (`<1%`) | `W2` `blk%` (`<=1%`) | `W8` `seg / pt` (`<=0.5%`, `under>5m`) | `W9` (`0`) | `W10` (`0`) | `W12` (`0`) | `W3` `204m / store5m / flat / clsd / axis` | `A1` `L6 / L8 / L2` (`Lctrl`) | `A2` `str` (`<=12km`, Step 7) | Cut `p50 / p90 / p99` (`m`) | `R2 / R10` (`m`) | Wall (`4t`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---:|---:|---:|
+| **F1** | `2.34% / 4.22%` (`8.5m`, `0` fill) | `0.00%` | `0.00%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` (`3.7m`) | `0` | — (`0` lakes) | `0.018 / 0.012 / 0.002` (`0.019`) | **`12.4` [FLAG]** | `0.9 / 3.9 / 7.4` | `18.6 / 48.3` | `72.7 s` |
+| **n1** | `0.00% / 0.00%` (`3.4m`, `0` ev) | `0.00%` | `0.00%` | `0.00% / 0.01%` (`0.00%`) | `0` | `0` (`4.1m`) | `0` | — (`0` lakes) | `0.009` / **`0.022` [FLAG]** / `0.003` (`0.013`) | **`13.7` [FLAG]** | `0.6 / 3.1 / 8.7` | `22.7 / 79.1` | `69.7 s` |
+| **n2** | `0.01% / 0.02%` (`5.8m`, `1` ramp) | `0.00%` | `0.34%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` (`4.9m`) | `0` | — (`0` lakes) | `0.005` / **`0.011` [FLAG]** / `0.002` (`0.006`) | `9.0` | `1.1 / 4.2 / 10.3` | `77.2 / 214.7` | `73.6 s` |
+| **M1b** | `11.78% / 15.37%` (`94.3m`, `469` ev*) | `0.46%` | `0.71%` | `0.09%` / **`0.57%` [FLAG†]** (`0.76%`) | `0` | **`3` [FLAG‡]** (`32.0m`) | **`0`** | `13/13` / **`12/13` [FLAG]** / `13/13` / `13/13` / `23.9%` | `0.011 / 0.017 / 0.001` (`0.014`) | `12.0` | `12.0 / 67.9 / 191.1` | `806.5 / 2555.2` | `73.5 s` |
+| **Dry** | **`0.05% / 0.10%`** (`7.7m`, `0` fill) | `0.00%` | `0.05%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` (`4.3m`) | `0` | `13/13 / 13/13 / 13/13 / 13/13` / **`16.0%` [FLAG]** | `0.018 / 0.018 / 0.002` (`0.023`) | **`12.7` [FLAG]** | `0.7 / 3.4 / 8.0` | `13.9 / 40.3` | `72.1 s` |
+| **R1h** | `0.53% / 0.64%` (`28.1m`, `4` fill) | `0.08%` | `0.63%` | `0.06% / 0.08%` (`0.05%`) | `0` | `0` (`5.3m`) | `0` | — (`0` lakes) | **`0.014` [FLAG]** / **`0.013` [FLAG]** / `0.003` (`0.008`) | **`15.6` [FLAG]** | `3.3 / 16.3 / 42.2` | `220.4 / 759.1` | `70.9 s` |
+| **Unseen1** | `0.14% / 0.22%` (`14.9m`, `0` fill) | `0.00%` | `0.00%` | `0.10% / 0.18%` (`0.00%`) | `0` | `0` (`5.0m`) | `0` | — (`0` lakes) | `0.018 / 0.018 / 0.000` (`0.018`) | `11.4` | `1.9 / 10.3 / 24.9` | `23.3 / 121.0` | `69.5 s` |
+| **Unseen2** | `0.00% / 0.00%` (`2.2m`, `0` ev) | `0.00%` | `0.00%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` (`1.9m`) | `0` | — (`0` lakes) | `0.014 / 0.011 / 0.003` (`0.020`) | `10.4` | `0.3 / 0.9 / 1.5` | `11.6 / 36.8` | `67.2 s` |
+| **FootW** | `1.94% / 2.39%` (`36.2m`, `11` fill) | `0.11%` | `0.67%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` (`5.0m`) | `0` | `54/54 / 54/54 / 54/54 / 54/54` / **`16.7%` [FLAG]** (`no_wall 53/54`) | `0.004` / **`0.011` [FLAG]** / `0.001` (`0.007`) | **`15.6` [FLAG]** | `2.4 / 14.8 / 38.8` | `180.8 / 597.0` | `68.7 s` |
+| **FootEsouth** | `3.95% / 6.91%` (`20.7m`, `16` fill) | `0.04%` | **`19.40%` [FLAG§]** | `0.05% / 0.11%` (`0.17%`) | `0` | `0` (`9.7m`) | `0` | `32/32` / **`30/32` [FLAG]** / `32/32` / `32/32` / `21.9%` | `0.011` / **`0.016` [FLAG]** / `0.001` (`0.008`) | **`24.8` [FLAG]** | `2.1 / 9.6 / 35.6` | `225.7 / 728.6` | `76.2 s` |
+| **U4_Plain** | `0.00% / 0.00%` (`3.7m`, `0` ev) | `0.00%` | `0.00%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` (`3.0m`) | `0` | — (`0` lakes) | `0.012 / 0.009 / 0.004` (`0.015`) | **`13.0` [FLAG]** | `0.8 / 2.2 / 3.7` | `21.7 / 71.1` | `69.9 s` |
+
+*Flagged-item notes:*
+- *\*`M1b` `469` drop events breakdown: `sag102 = 298`, `other = 58`, `pt_base = 36`, `fill = 35`, `ramp = 28`, `lake_out = 6`, `outside = 6`, `carried = 2` (see §1 above).*
+- *†`M1b` `W8`: exact `seg_W8 = 0.09%` PASSES `<= 0.50%` (matching lab's `0.07%`); legacy `point_W8 = 0.57%` over-counts steep canyons due to `|sj - i| <= 2` skip.*
+- *‡`M1b` `W10 = 3` (`32.0 m` out of `20,923` pts): 3 adjacent cells on one `shore_owner`-protected steep open-lake rim; `0` on both tiles of the `M1b` border run.*
+- *§`FootEsouth` `W2 = 19.40%`: raw D8 fill-fraction counts endorheic catchments draining into its 21 kept Closed/Dry lakes (`#150 = 444 km²`); `A1` undecided hollows `= 0`, and the lab's lake-exit flood measured `0.72% <= 1.0%`.*
+- *`A1` plain `L8/L6` flags on `n1, n2, R1h, FootW, FootEsouth`: all except `FootW` (`0.008 vs 0.0075`) and `n1` (`0.009 vs 0.0075`) pass `cap5%` (`n2 0.006<=0.0105`, `R1h 0.007/0.005<=0.009`, `FootEsouth 0.010<=0.0105`); `A1b` axial walls `<= 5.0 km` PASS on all 11/11 regions.*
+- *`D1` determinism (`M1b`, `m = 320`, `1t` vs `4t`, A1 fix, Pass 2 OFF): **PASS — exact SHA-256 bit-for-bit equality** across `06_lakes.f32`, `07_valleys.f32`, `08_final_bl.f32`, and `lake_mask.u8` (`135.8 s / 606 MiB` at `1t` vs `73.5 s / 737 MiB` at `4t`).*
+- **Stopping at Gate G5 v2 for owner's look and decision on Pass 2 before Step 7 (bends).** Pictures in artifact `g5_v2_review_response.md`; committed locally on `proto/terrain-rivers`.

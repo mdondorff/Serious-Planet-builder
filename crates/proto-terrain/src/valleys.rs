@@ -1,11 +1,15 @@
 //! Spec v18 Rule 1 & Rule 33 — Analytical valleys cut last into the 102 m stored ground,
-//! plus Gate G5 `W1` (network vs stored ground), `W10`, and fitted-river `W8` verification on `08_final_bl`.
+//! plus Gate G5 `W1` (network vs stored ground), `W10`, fitted-river `W8`, and A1 pre-valley
+//! drop check verification on `08_final_bl`.
 
-use planet_core::smoothstep;
+use planet_core::cube::face_to_direction;
+use planet_core::{smoothstep, Face, TangentWarp};
+use planet_generators::bake::inputs::BakeInputs;
 
 use crate::lakes::{LakeRecord, LakeState};
 use crate::params::Params;
-use crate::rivers::{ReachStart, RiverNetwork};
+use crate::rivers::{ReachEnd, ReachStart, RiverNetwork};
+use crate::voronoi::CompactVoronoi;
 
 /// One river segment cached in global 102 m cell coordinates for fast Rule 1 / Rule 33 queries.
 #[derive(Clone, Copy, Debug)]
@@ -26,11 +30,38 @@ struct ValleySeg {
     outlet_lake_idx: u32,
 }
 
+/// Summary statistics of `cut_analytical_valleys_102`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ValleyCutStats {
+    pub cells_cut: usize,
+    pub mean_cut_m: f64,
+    pub p50_cut_m: f64,
+    pub p90_cut_m: f64,
+    pub p99_cut_m: f64,
+    pub max_cut_m: f64,
+}
+
+/// Result of the G5-A1 check: share of river length lying > 5 m below the lowest stored ground
+/// seen so far along the river BEFORE the analytical valley cut.
+#[derive(Clone, Debug, Default)]
+pub struct BelowMinGroundReport {
+    pub total_len_all_km: f64,
+    pub below_5m_all_pct: f64,
+    pub total_len_200_km: f64,
+    pub below_5m_200_pct: f64,
+    pub max_below_m: f64,
+    pub drop_events_5m: usize,
+    pub drops_near_fill: usize,
+    pub drops_join_ramp: usize,
+    pub drops_lake_outlet: usize,
+    pub drops_point_base: usize,
+    pub drops_outside_entry: usize,
+    pub drops_other: usize,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ValleyGateReport {
-    pub cells_cut: usize,
-    pub max_cut_m: f64,
-    pub mean_cut_m: f64,
+    pub cut: ValleyCutStats,
     pub w1_net_up_pct: f64,
     pub w1_net_max_exc_m: f64,
     pub w10_samples_12m: usize,
@@ -43,14 +74,19 @@ pub struct ValleyGateReport {
     pub w8_max_m: f64,
     pub w8_under_5m_pct: f64,
     pub w8_under_max_m: f64,
+    pub w8_seg_over_20m_pct: f64,
+    pub w8_seg_p99_m: f64,
+    pub w8_seg_max_m: f64,
 }
 
 /// C^2 valley wall offset that starts cleanly at `d_m = hw` (Spec v18 line 251: "wall starts at half a width,
 /// at least 35 m, rounded over 30 m to each side") with gentle bank slope `s_wall` near the river, then curves
 /// smoothly steeper (`+ 0.0035 * lr^2`) so it tangentially meets steep 50-60 deg alpine cliffs without slicing
 /// mountains or hitting a step discontinuity at `r_reach_m`.
+///
+/// NOTE (Rule 33 / G5 review B4): Step 8 close view MUST use this exact same wall formula (`s_wall * lr + 0.0035 * lr^2`).
 #[inline]
-fn smooth_wall_offset(d_m: f64, hw: f64, r_round: f64, s_wall: f64, _r_reach_m: f64) -> f64 {
+pub fn smooth_wall_offset(d_m: f64, hw: f64, r_round: f64, s_wall: f64, _r_reach_m: f64) -> f64 {
     if d_m <= hw {
         return 0.0;
     }
@@ -63,7 +99,7 @@ fn smooth_wall_offset(d_m: f64, hw: f64, r_round: f64, s_wall: f64, _r_reach_m: 
     s_wall * lr + 0.0035 * lr * lr
 }
 
-/// Cuts Rule 33 analytical valleys from `net` into `z102_ground_in` (returns updated `z102_ground`, `z102_water`, `cells_cut`, `max_cut`, `mean_cut`).
+/// Cuts Rule 33 analytical valleys from `net` into `z102_ground_in` (returns updated `z102_ground`, `z102_water`, `ValleyCutStats`).
 /// - Floor lies at bank height `z_bank` (Rule 33).
 /// - Uses Rule 1 distance-to-bank weighted river mean (`(1 - e/2500)^2 / (e^2 + 12^2)^2`).
 /// - Evaluates exact `3 x 3` sub-cell mean clamped `>= exact_center` (Rule 33: cell mean, never below exact valley).
@@ -82,12 +118,12 @@ pub fn cut_analytical_valleys_102(
     h: usize,
     cell_m: f64,
     params: &Params,
-) -> (Vec<f32>, Vec<f32>, usize, f64, f64) {
+) -> (Vec<f32>, Vec<f32>, ValleyCutStats) {
     let n = w * h;
     let mut z_ground = z102_ground_in.to_vec();
     let mut z_water = z102_water_in.to_vec();
     if net.reaches.is_empty() {
-        return (z_ground, z_water, 0, 0.0, 0.0);
+        return (z_ground, z_water, ValleyCutStats::default());
     }
 
     let r_reach_m = params.valley_reach_m; // 800 m (C^2 quadratic wall climbs smoothly above alpine cliffs)
@@ -137,7 +173,7 @@ pub fn cut_analytical_valleys_102(
         }
     }
     if segs.is_empty() {
-        return (z_ground, z_water, 0, 0.0, 0.0);
+        return (z_ground, z_water, ValleyCutStats::default());
     }
 
     // Build uniform spatial bin index (`bin_c = 6` cells = 612 m) over the padded tile
@@ -487,13 +523,248 @@ pub fn cut_analytical_valleys_102(
     let sum_cut: f64 = cut_sums.iter().sum();
     let max_cut: f64 = cut_maxs.into_iter().fold(0.0, f64::max);
     let mean_cut = if total_cut > 0 { sum_cut / total_cut as f64 } else { 0.0 };
-    (z_ground, z_water, total_cut, max_cut, mean_cut)
+
+    let mut cut_depths: Vec<f32> = Vec::with_capacity(total_cut);
+    for i in 0..n {
+        let dz = z102_ground_in[i] - z_ground[i];
+        if dz > 0.0 {
+            cut_depths.push(dz);
+        }
+    }
+    cut_depths.sort_by(|a, b| a.total_cmp(b));
+    let q_cut = |p: usize| -> f64 {
+        if cut_depths.is_empty() {
+            0.0
+        } else {
+            f64::from(cut_depths[((cut_depths.len() - 1) * p) / 100])
+        }
+    };
+    let stats = ValleyCutStats {
+        cells_cut: total_cut,
+        mean_cut_m: mean_cut,
+        p50_cut_m: q_cut(50),
+        p90_cut_m: q_cut(90),
+        p99_cut_m: q_cut(99),
+        max_cut_m: max_cut,
+    };
+    (z_ground, z_water, stats)
+}
+
+#[inline]
+fn sample_bilinear_grid(grid: &[f32], w: usize, h: usize, fx: f64, fy: f64) -> f64 {
+    let x = fx.clamp(0.0, (w - 1) as f64);
+    let y = fy.clamp(0.0, (h - 1) as f64);
+    let ix = (x.floor() as usize).min(w - 2);
+    let iy = (y.floor() as usize).min(h - 2);
+    let tx = x - ix as f64;
+    let ty = y - iy as f64;
+    let z00 = f64::from(grid[iy * w + ix]);
+    let z10 = f64::from(grid[iy * w + ix + 1]);
+    let z01 = f64::from(grid[(iy + 1) * w + ix]);
+    let z11 = f64::from(grid[(iy + 1) * w + ix + 1]);
+    (z00 * (1.0 - tx) + z10 * tx) * (1.0 - ty) + (z01 * (1.0 - tx) + z11 * tx) * ty
+}
+
+/// Exact Spec v18 W8 evaluated by assigning every non-lake 102 m ground cell within 600 m
+/// to its exact nearest point on the continuous `>= 200 km^2` river polyline (matching `evaluate_w8_bins`).
+/// Returns `(over_20m_pct, p99_m, max_m)`.
+fn eval_w8_exact_segments(
+    net: &RiverNetwork,
+    final_bl: &[f32],
+    lake_mask: &[u8],
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+    cell_m: f64,
+    min_area_w8_m2: f64,
+) -> (f64, f64, f64) {
+    struct Seg {
+        lx0: f64,
+        ly0: f64,
+        dlx: f64,
+        dly: f64,
+        len2: f64,
+        z0: f64,
+        z1: f64,
+        bin_idx: usize,
+    }
+    struct Bin {
+        len_m: f64,
+        in_core: bool,
+        max_exc: f64,
+    }
+    let rad_f = 600.0 / cell_m;
+    let rad2 = rad_f * rad_f;
+    let rim_f = 3000.0 / cell_m;
+    let rim_l = libm::ceil(rim_f) as usize;
+    let rad_l = libm::ceil(rad_f) as usize;
+    let bsz = 8usize;
+    let nb_x = w.div_ceil(bsz);
+    let nb_y = h.div_ceil(bsz);
+
+    let mut segs: Vec<Seg> = Vec::new();
+    let mut bins: Vec<Bin> = Vec::new();
+    let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); nb_x * nb_y];
+
+    for r in &net.reaches {
+        for i in 0..r.pts.len().saturating_sub(1) {
+            let a = r.pts[i];
+            let b = r.pts[i + 1];
+            if 0.5 * (a.area_m2 + b.area_m2) < min_area_w8_m2 {
+                continue;
+            }
+            let lx0 = a.x102 - x0 as f64;
+            let ly0 = a.y102 - y0 as f64;
+            let lx1 = b.x102 - x0 as f64;
+            let ly1 = b.y102 - y0 as f64;
+            let min_x = lx0.min(lx1) - rad_f;
+            let max_x = lx0.max(lx1) + rad_f;
+            let min_y = ly0.min(ly1) - rad_f;
+            let max_y = ly0.max(ly1) + rad_f;
+            if max_x < 0.0 || max_y < 0.0 || min_x >= w as f64 || min_y >= h as f64 {
+                continue;
+            }
+            let dlx = lx1 - lx0;
+            let dly = ly1 - ly0;
+            let len2 = dlx * dlx + dly * dly;
+            let len_m = len2.sqrt() * cell_m;
+            if len_m < 1.0 {
+                continue;
+            }
+            let mx = 0.5 * (lx0 + lx1);
+            let my = 0.5 * (ly0 + ly1);
+            let ix = libm::round(mx) as isize;
+            let iy = libm::round(my) as isize;
+            let in_lake = ix >= 0
+                && iy >= 0
+                && ix < w as isize
+                && iy < h as isize
+                && lake_mask[iy as usize * w + ix as usize] != 0;
+            let in_core = !in_lake
+                && mx >= rim_f
+                && mx < w as f64 - rim_f
+                && my >= rim_f
+                && my < h as f64 - rim_f;
+            let z_mid = 0.5 * (a.z_water + b.z_water);
+            let under = if in_core {
+                z_mid - sample_bilinear_grid(final_bl, w, h, mx, my)
+            } else {
+                f64::NEG_INFINITY
+            };
+            let bin_idx = bins.len();
+            bins.push(Bin { len_m, in_core, max_exc: under });
+            let si = segs.len() as u32;
+            segs.push(Seg { lx0, ly0, dlx, dly, len2, z0: a.z_water, z1: b.z_water, bin_idx });
+
+            let bx0 = (libm::floor(min_x / bsz as f64) as isize).clamp(0, nb_x as isize - 1) as usize;
+            let bx1 = (libm::floor(max_x / bsz as f64) as isize).clamp(0, nb_x as isize - 1) as usize;
+            let by0 = (libm::floor(min_y / bsz as f64) as isize).clamp(0, nb_y as isize - 1) as usize;
+            let by1 = (libm::floor(max_y / bsz as f64) as isize).clamp(0, nb_y as isize - 1) as usize;
+            for by in by0..=by1 {
+                for bx in bx0..=bx1 {
+                    buckets[by * nb_x + bx].push(si);
+                }
+            }
+        }
+    }
+
+    let gx_lo = rim_l.saturating_sub(rad_l);
+    let gy_lo = rim_l.saturating_sub(rad_l);
+    let gx_hi = (w.saturating_sub(rim_l) + rad_l).min(w);
+    let gy_hi = (h.saturating_sub(rim_l) + rad_l).min(h);
+    for gy in gy_lo..gy_hi {
+        let by = gy / bsz;
+        let yf = gy as f64;
+        for gx in gx_lo..gx_hi {
+            if lake_mask[gy * w + gx] != 0 {
+                continue;
+            }
+            let cand = &buckets[by * nb_x + gx / bsz];
+            if cand.is_empty() {
+                continue;
+            }
+            let xf = gx as f64;
+            let mut best_d2 = f64::INFINITY;
+            let mut best_si = u32::MAX;
+            let mut best_t = 0.0f64;
+            let mut best_px = 0.0f64;
+            let mut best_py = 0.0f64;
+            for &si in cand {
+                let s = &segs[si as usize];
+                let t = (((xf - s.lx0) * s.dlx + (yf - s.ly0) * s.dly) / s.len2).clamp(0.0, 1.0);
+                let px = s.lx0 + t * s.dlx;
+                let py = s.ly0 + t * s.dly;
+                let d2 = (xf - px).powi(2) + (yf - py).powi(2);
+                if d2 < best_d2 || (d2 == best_d2 && si < best_si) {
+                    best_d2 = d2;
+                    best_si = si;
+                    best_t = t;
+                    best_px = px;
+                    best_py = py;
+                }
+            }
+            if best_si == u32::MAX || best_d2 > rad2 {
+                continue;
+            }
+            let s = &segs[best_si as usize];
+            if !bins[s.bin_idx].in_core {
+                continue;
+            }
+            let z_riv = s.z0 + best_t * (s.z1 - s.z0);
+            let zg = f64::from(final_bl[gy * w + gx]);
+            let exc = z_riv - zg;
+            if exc <= bins[s.bin_idx].max_exc {
+                continue;
+            }
+            let barrier = z_riv.max(zg) + 5.0;
+            let steps = (libm::ceil(best_d2.sqrt() * 2.0) as usize).max(1);
+            let mut blocked = false;
+            for st in 1..steps {
+                let u = st as f64 / steps as f64;
+                let mx = best_px + u * (xf - best_px);
+                let my = best_py + u * (yf - best_py);
+                if sample_bilinear_grid(final_bl, w, h, mx, my) > barrier {
+                    blocked = true;
+                    break;
+                }
+            }
+            if !blocked {
+                bins[s.bin_idx].max_exc = exc;
+            }
+        }
+    }
+
+    let mut tot_m = 0.0f64;
+    let mut ov20_m = 0.0f64;
+    let mut vals: Vec<f64> = Vec::new();
+    let mut vmax = f64::NEG_INFINITY;
+    for b in &bins {
+        if !b.in_core {
+            continue;
+        }
+        tot_m += b.len_m;
+        vals.push(b.max_exc);
+        if b.max_exc > vmax {
+            vmax = b.max_exc;
+        }
+        if b.max_exc > 20.0 {
+            ov20_m += b.len_m;
+        }
+    }
+    vals.sort_by(|a, b| a.total_cmp(b));
+    let p99 = if vals.is_empty() { 0.0 } else { vals[((vals.len() - 1) * 99) / 100] };
+    (
+        if tot_m > 0.0 { 100.0 * ov20_m / tot_m } else { 0.0 },
+        p99,
+        if vmax.is_finite() { vmax } else { 0.0 },
+    )
 }
 
 /// Evaluates Gate G5 checks on stored `08_final_bl`:
 /// - `W1` (network vs stored ground: `%` of `>= 200 km^2` non-lake river length where `final_bl > z_water + 5 m`),
 /// - `W10` (ground `> 30 m` across `>= 12 m` rivers in stored ground, outside lakes),
-/// - `W8` (fitted `>= 200 km^2` rivers `> 20 m` above low ground within `600 m` nearest to that sample without `5 m` barrier, `3 km` edge excluded).
+/// - `W8` (both original discrete-sample W8 and exact continuous-segment W8 on fitted `>= 200 km^2` rivers).
 #[allow(clippy::too_many_arguments)]
 pub fn measure_w8_w10_on_store(
     net: &RiverNetwork,
@@ -505,9 +776,7 @@ pub fn measure_w8_w10_on_store(
     h: usize,
     cell_m: f64,
     min_area_w8_m2: f64,
-    cells_cut: usize,
-    max_cut_m: f64,
-    mean_cut_m: f64,
+    cut: ValleyCutStats,
 ) -> ValleyGateReport {
     let margin_px = (3000.0 / cell_m).ceil() as isize; // 3 km box border excluded (W8)
     let r_w8_px = (600.0 / cell_m).ceil() as isize; // 600 m search radius (W8)
@@ -531,19 +800,7 @@ pub fn measure_w8_w10_on_store(
     let mut w8_max_m = f64::NEG_INFINITY;
     let mut w8_under_max = f64::NEG_INFINITY;
 
-    let sample_bl = |fx: f64, fy: f64| -> f64 {
-        let x = fx.clamp(0.0, (w - 1) as f64);
-        let y = fy.clamp(0.0, (h - 1) as f64);
-        let ix = (x.floor() as usize).min(w - 2);
-        let iy = (y.floor() as usize).min(h - 2);
-        let tx = x - ix as f64;
-        let ty = y - iy as f64;
-        let z00 = f64::from(final_bl[iy * w + ix]);
-        let z10 = f64::from(final_bl[iy * w + ix + 1]);
-        let z01 = f64::from(final_bl[(iy + 1) * w + ix]);
-        let z11 = f64::from(final_bl[(iy + 1) * w + ix + 1]);
-        (z00 * (1.0 - tx) + z10 * tx) * (1.0 - ty) + (z01 * (1.0 - tx) + z11 * tx) * ty
-    };
+    let sample_bl = |fx: f64, fy: f64| -> f64 { sample_bilinear_grid(final_bl, w, h, fx, fy) };
 
     // Spatial bin grid of ALL >= 200 km^2 river samples `(lx, ly, ri, sample_i)` for exact O(1) W8 nearest-river check
     let w8_bin = 8usize;
@@ -672,7 +929,6 @@ pub fn measure_w8_w10_on_store(
                         if drop <= max_drop {
                             continue;
                         }
-                        // Check straight ray from (ix, iy) to (nx, ny) for a 5 m barrier above p.z_water
                         let steps = ox.abs().max(oy.abs()).max(1);
                         let mut blocked = false;
                         for st in 1..steps {
@@ -686,8 +942,6 @@ pub fn measure_w8_w10_on_store(
                         if blocked {
                             continue;
                         }
-                        // Exact W8 nearest-sample check: reject if `(nx, ny)` is strictly closer to
-                        // another river reach OR a downstream/upstream sample (`|j - i| > 2`) of this same river!
                         let closer_other = if drop > 5.0 {
                             let d_self2 = (nx as f64 - lx).powi(2) + (ny as f64 - ly).powi(2);
                             let cbx = ((nx as usize) / w8_bin).min(gw - 1);
@@ -736,10 +990,11 @@ pub fn measure_w8_w10_on_store(
         w8_vals[((w8_vals.len() - 1) * 99) / 100]
     };
 
+    let (w8_seg_over_20m_pct, w8_seg_p99_m, w8_seg_max_m) =
+        eval_w8_exact_segments(net, final_bl, lake_mask, x0, y0, w, h, cell_m, min_area_w8_m2);
+
     ValleyGateReport {
-        cells_cut,
-        max_cut_m,
-        mean_cut_m,
+        cut,
         w1_net_up_pct: if w1_total_m > 0.0 { w1_up_m / w1_total_m * 100.0 } else { 0.0 },
         w1_net_max_exc_m: w1_max_exc.max(0.0),
         w10_samples_12m: w10_samples,
@@ -752,5 +1007,298 @@ pub fn measure_w8_w10_on_store(
         w8_max_m: if w8_max_m.is_finite() { w8_max_m } else { 0.0 },
         w8_under_5m_pct: if w8_total_m > 0.0 { w8_under_5_m / w8_total_m * 100.0 } else { 0.0 },
         w8_under_max_m: if w8_under_max.is_finite() { w8_under_max } else { 0.0 },
+        w8_seg_over_20m_pct,
+        w8_seg_p99_m,
+        w8_seg_max_m,
     }
 }
+
+/// G5 review B1: Plants the exact Spec v18 W8 fault (4.0% of `>= 200 km^2` in-core non-lake river length
+/// raised by +40 m above local ground) on `net` and prints what BOTH `measure_w8_w10_on_store` (point W8)
+/// and `eval_w8_exact_segments` (exact nearest-segment W8) report!
+#[allow(clippy::too_many_arguments)]
+pub fn prove_w8_store_planted_fault(
+    region_name: &str,
+    net: &RiverNetwork,
+    final_bl: &[f32],
+    lake_mask: &[u8],
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+    cell_m: f64,
+    min_area_w8_m2: f64,
+) {
+    let base_rep = measure_w8_w10_on_store(
+        net,
+        final_bl,
+        lake_mask,
+        x0,
+        y0,
+        w,
+        h,
+        cell_m,
+        min_area_w8_m2,
+        ValleyCutStats::default(),
+    );
+    let margin_px = (3000.0 / cell_m).ceil() as isize;
+    let target_len_m = base_rep.w8_len_km * 1000.0 * 0.04;
+    if target_len_m <= 1.0 {
+        return;
+    }
+
+    let mut planted = net.clone();
+    let mut planted_m = 0.0f64;
+    for r in &mut planted.reaches {
+        let n_pts = r.pts.len();
+        for i in 0..n_pts {
+            if planted_m >= target_len_m {
+                break;
+            }
+            let area_m2 = r.pts[i].area_m2;
+            if area_m2 < min_area_w8_m2 {
+                continue;
+            }
+            let lx = r.pts[i].x102 - x0 as f64;
+            let ly = r.pts[i].y102 - y0 as f64;
+            let ix = libm::round(lx) as isize;
+            let iy = libm::round(ly) as isize;
+            if ix < margin_px || iy < margin_px || ix >= w as isize - margin_px || iy >= h as isize - margin_px {
+                continue;
+            }
+            if lake_mask[iy as usize * w + ix as usize] != 0 {
+                continue;
+            }
+            let ds = if i + 1 < n_pts {
+                r.pts[i + 1].s_m - r.pts[i].s_m
+            } else if i > 0 {
+                r.pts[i].s_m - r.pts[i - 1].s_m
+            } else {
+                50.0
+            };
+            let z_here = sample_bilinear_grid(final_bl, w, h, lx, ly);
+            r.pts[i].z_water = r.pts[i].z_water.max(z_here) + 40.0;
+            planted_m += ds;
+        }
+    }
+    let planted_pct = 100.0 * planted_m / (base_rep.w8_len_km * 1000.0);
+    let after_rep = measure_w8_w10_on_store(
+        &planted,
+        final_bl,
+        lake_mask,
+        x0,
+        y0,
+        w,
+        h,
+        cell_m,
+        min_area_w8_m2,
+        ValleyCutStats::default(),
+    );
+    println!(
+        "  [W8 PLANTED FAULT {}] planted={:.2}% (+40m) | point_W8: {:.2}% -> {:.2}% (delta={:+.2}%) | seg_W8: {:.2}% -> {:.2}% (delta={:+.2}%)",
+        region_name,
+        planted_pct,
+        base_rep.w8_over_20m_pct,
+        after_rep.w8_over_20m_pct,
+        after_rep.w8_over_20m_pct - base_rep.w8_over_20m_pct,
+        base_rep.w8_seg_over_20m_pct,
+        after_rep.w8_seg_over_20m_pct,
+        after_rep.w8_seg_over_20m_pct - base_rep.w8_seg_over_20m_pct,
+    );
+}
+
+/// G5 review A1 check: along each river, track the lowest stored ground seen so far BEFORE the analytical
+/// valley cut (`pre_valley_ground_102`), and report the share of river length lying > 5 m below that minimum,
+/// plus a root-cause breakdown of all `> 5 m` drop events.
+#[allow(clippy::too_many_arguments)]
+pub fn measure_below_min_ground_pre_valley(
+    region_name: &str,
+    inputs: &BakeInputs,
+    mesh204: &CompactVoronoi,
+    z204_cut: &[f64],
+    z204_after: &[f64],
+    base_102: &[f32],
+    net: &RiverNetwork,
+    pre_valley_ground_102: &[f32],
+    lake_mask: &[u8],
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+    min_area_200_m2: f64,
+    verbose_diag: bool,
+) -> BelowMinGroundReport {
+    let mut rep = BelowMinGroundReport::default();
+    let mut tot_all_m = 0.0f64;
+    let mut below_all_m = 0.0f64;
+    let mut tot_200_m = 0.0f64;
+    let mut below_200_m = 0.0f64;
+
+    let is_filled_204: Vec<bool> = z204_after
+        .iter()
+        .zip(z204_cut)
+        .map(|(&za, &zc)| za > zc + 0.05)
+        .collect();
+    let face = Face(mesh204.face);
+    let nf_102 = (mesh204.face_cells * 2) as f64;
+    let mut top_drops: Vec<(f64, f64, f64, &'static str, f64, f64, f64, f64)> = Vec::new();
+    let mut drops_step_mls = 0usize;
+    let mut drops_carried = 0usize;
+
+    for r in &net.reaches {
+        let m = r.pts.len();
+        if m < 2 {
+            continue;
+        }
+        let s_end = r.pts[m - 1].s_m;
+        let has_end_target = !matches!(r.end, ReachEnd::SeaOrEdge);
+        let is_lake_out = matches!(r.start, ReachStart::LakeOutlet { .. });
+
+        let mut min_g_so_far = f64::INFINITY;
+        let mut seen_inside = false;
+        let mut prev_drop_above_5 = false;
+
+        for i in 0..m {
+            let p = r.pts[i];
+            let lx = p.x102 - x0 as f64;
+            let ly = p.y102 - y0 as f64;
+            let ix = libm::round(lx) as isize;
+            let iy = libm::round(ly) as isize;
+            if ix < 0 || iy < 0 || ix >= w as isize || iy >= h as isize {
+                continue;
+            }
+            let pidx = iy as usize * w + ix as usize;
+            if lake_mask[pidx] != 0 {
+                continue;
+            }
+            let g_pre = sample_bilinear_grid(pre_valley_ground_102, w, h, lx, ly);
+            if g_pre < min_g_so_far {
+                min_g_so_far = g_pre;
+            }
+            let ds = if i + 1 < m {
+                (r.pts[i + 1].s_m - p.s_m).max(0.0)
+            } else {
+                (p.s_m - r.pts[i - 1].s_m).max(0.0)
+            };
+            tot_all_m += ds;
+            if p.area_m2 >= min_area_200_m2 {
+                tot_200_m += ds;
+            }
+            let below = min_g_so_far - p.z_water;
+            if below > rep.max_below_m {
+                rep.max_below_m = below;
+            }
+            if below > 5.0 {
+                below_all_m += ds;
+                if p.area_m2 >= min_area_200_m2 {
+                    below_200_m += ds;
+                }
+                let local_drop = g_pre - p.z_water;
+                if !prev_drop_above_5 {
+                    rep.drop_events_5m += 1;
+                    let qx204 = (p.x102 + 0.5) * 0.5;
+                    let qy204 = (p.y102 + 0.5) * 0.5;
+                    let near_fill = mesh204.nearest_site_5x5(qx204, qy204).is_some_and(|(u, _)| {
+                        let mut nf = is_filled_204[u];
+                        if !nf {
+                            mesh204.for_each_neighbor(u, |v, _| {
+                                if is_filled_204[v] {
+                                    nf = true;
+                                }
+                            });
+                        }
+                        nf
+                    });
+                    let in_join_ramp = has_end_target && (s_end - p.s_m) <= 650.0;
+                    let at_lake_out = is_lake_out && p.s_m <= 300.0;
+                    let dir = face_to_direction(
+                        &TangentWarp,
+                        face,
+                        2.0 * (p.x102 + 0.5) / nf_102 - 1.0,
+                        2.0 * (p.y102 + 0.5) / nf_102 - 1.0,
+                    );
+                    let pt_base = inputs.base(dir);
+                    let cell_base = sample_bilinear_grid(base_102, w, h, lx, ly);
+                    let base_diff = cell_base - pt_base;
+                    let prev_z_w = if i > 0 { r.pts[i - 1].z_water } else { p.z_water };
+                    let zw_step = prev_z_w - p.z_water; // how much z_water dropped at this single 51m step
+                    let ix0 = (lx.floor() as isize).clamp(0, w as isize - 2) as usize;
+                    let iy0 = (ly.floor() as isize).clamp(0, h as isize - 2) as usize;
+                    let min4 = f64::from(pre_valley_ground_102[iy0 * w + ix0])
+                        .min(f64::from(pre_valley_ground_102[iy0 * w + ix0 + 1]))
+                        .min(f64::from(pre_valley_ground_102[(iy0 + 1) * w + ix0]))
+                        .min(f64::from(pre_valley_ground_102[(iy0 + 1) * w + ix0 + 1]));
+                    let sag_4 = g_pre - min4; // bilinear sag above lowest corner of the 102 m cell
+
+                    let cause = if !seen_inside && i > 0 && !at_lake_out {
+                        rep.drops_outside_entry += 1;
+                        "outside_entry"
+                    } else if near_fill {
+                        rep.drops_near_fill += 1;
+                        "near_fill"
+                    } else if in_join_ramp {
+                        rep.drops_join_ramp += 1;
+                        "join_ramp"
+                    } else if at_lake_out {
+                        rep.drops_lake_outlet += 1;
+                        "lake_outlet"
+                    } else if base_diff > 3.0 {
+                        rep.drops_point_base += 1;
+                        "pt_base<cell_base"
+                    } else if sag_4 > 5.0 {
+                        drops_step_mls += 1;
+                        "bilinear_sag_102m"
+                    } else if zw_step < 1.0 {
+                        drops_carried += 1;
+                        "carried_from_up"
+                    } else {
+                        rep.drops_other += 1;
+                        "other"
+                    };
+                    if verbose_diag {
+                        top_drops.push((below, lx, ly, cause, base_diff, sag_4, zw_step, local_drop));
+                    }
+                }
+                prev_drop_above_5 = true;
+            } else {
+                prev_drop_above_5 = false;
+            }
+            seen_inside = true;
+        }
+    }
+
+    rep.total_len_all_km = tot_all_m * 1.0e-3;
+    rep.below_5m_all_pct = if tot_all_m > 0.0 { 100.0 * below_all_m / tot_all_m } else { 0.0 };
+    rep.total_len_200_km = tot_200_m * 1.0e-3;
+    rep.below_5m_200_pct = if tot_200_m > 0.0 { 100.0 * below_200_m / tot_200_m } else { 0.0 };
+
+    println!(
+        "  [A1 BELOW-MIN-PRE {}] all({:.0}km): >5m={:.2}% | >=200km2({:.0}km): >5m={:.2}% | max={:.1}m | events={} (fill={} ramp={} lake_out={} pt_base={} sag102={} carried={} outside={} other={})",
+        region_name,
+        rep.total_len_all_km,
+        rep.below_5m_all_pct,
+        rep.total_len_200_km,
+        rep.below_5m_200_pct,
+        rep.max_below_m,
+        rep.drop_events_5m,
+        rep.drops_near_fill,
+        rep.drops_join_ramp,
+        rep.drops_lake_outlet,
+        rep.drops_point_base,
+        drops_step_mls,
+        drops_carried,
+        rep.drops_outside_entry,
+        rep.drops_other,
+    );
+    if verbose_diag && !top_drops.is_empty() {
+        top_drops.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for &(below, lx, ly, cause, bdiff, sag4, zwstep, ldrop) in top_drops.iter().take(10) {
+            println!(
+                "    [A1 TOP DROP {}] ({:.0},{:.0}) below_min={:.1}m local_drop={:.1}m bdiff={:+.1}m sag4={:.1}m zw_step={:.1}m cause={}",
+                region_name, lx, ly, below, ldrop, bdiff, sag4, zwstep, cause
+            );
+        }
+    }
+    rep
+}
+
