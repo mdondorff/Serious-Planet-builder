@@ -517,8 +517,18 @@ fn the_mean_rain_of_a_far_tile_draws_a_narrow_range_as_a_line_and_changes_less_w
     for level in [3u8, 4] {
         let (point, mean) = (along(FarRain::Point, level), along(FarRain::Mean, level));
         assert!(point.0 > 0.6, "level {level}: the case shows the dots of point samples: a spread of {:.2}", point.0);
-        assert!(mean.0 < 0.5 * point.0, "level {level}: the spread along the crest is {:.2} with the mean, {:.2} with points", mean.0, point.0);
-        assert!(mean.1 < point.1, "level {level}: the change to the next level is {:.0} mm with the mean, {:.0} mm with points", mean.1, point.1);
+        assert!(
+            mean.0 < 0.5 * point.0,
+            "level {level}: the spread along the crest is {:.2} with the mean, {:.2} with points",
+            mean.0,
+            point.0
+        );
+        assert!(
+            mean.1 < point.1,
+            "level {level}: the change to the next level is {:.0} mm with the mean, {:.0} mm with points",
+            mean.1,
+            point.1
+        );
     }
 }
 
@@ -577,5 +587,46 @@ fn tiles_of_one_level_share_the_mean_rain_of_their_border_texels_also_across_a_f
             }
         }
         assert!(shared > 100 && across > 20, "level {level}: {shared} shared texels, {across} across a face edge");
+    }
+}
+
+// spec: GEN-021, GEN-020
+#[test]
+fn the_mean_rain_of_a_gathered_source_is_the_direct_reads_and_holds_at_the_poles_and_a_cube_corner() {
+    use planet_generators::global::{gather_cells, GlobalSample, LatticeSource, ReadError};
+    struct Blocky;
+    impl LatticeSource for Blocky {
+        fn res(&self) -> u32 {
+            Range.res()
+        }
+        fn at(&self, face: Face, i: u32, j: u32) -> Result<GlobalSample, ReadError> {
+            Range.at(face, i, j)
+        }
+        fn block_cells(&self) -> u32 {
+            64
+        }
+    }
+    let v = planet_core::Vec3::new;
+    let near = [v(0.0, 0.0, 1.0), v(0.0, 0.0, -1.0), v(1.0, 1.0, 1.0).normalized()];
+    for level in [3u8, 5] {
+        for d in near {
+            let t = TileId::from_direction(&TangentWarp, d, level);
+            let mut tiles = t.neighbors8();
+            tiles.push(t);
+            for t in tiles {
+                let direct = climate_tile_direct_with(&Range, t, FarRain::Mean).unwrap();
+                let table = gather_cells(&Blocky, &|g| {
+                    let _ = climate_tile_direct_with(g, t, FarRain::Mean);
+                })
+                .expect("a source with blocks is gathered");
+                assert_eq!(climate_tile_direct_with(&table, t, FarRain::Mean).unwrap(), direct, "{t:?}: the gathered read differs");
+                for b in 0..CLIMATE_EDGE {
+                    for a in 0..CLIMATE_EDGE {
+                        let mm = direct.texel(a, b).1;
+                        assert!((199.0..=3001.0).contains(&mm), "{t:?} ({a}, {b}): {mm} mm is outside the source's range");
+                    }
+                }
+            }
+        }
     }
 }

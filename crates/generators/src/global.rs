@@ -966,7 +966,7 @@ pub fn read_tile_sample(src: &dyn LatticeSource, tile: TileId, cells: u32, k: i6
 /// function of `dir` (the same direction bits, the same value), which is what a direction-based height field needs: shared
 /// border samples of tiles, also across faces, have identical direction bits (COORD-007) and so identical heights. Unlike
 /// [`read_tile_sample`] its weights are not exact dyadic fractions and it is not bit-equal to a lattice read of the same
-/// sample; a field uses one or the other, never both (ADR 0028).
+/// sample; a field uses one or the other, never both (ADR 0028), except the mean rain of a far tile ([`crate::climate::FarRain::Mean`]), which averages many reads.
 pub fn read_direction(src: &dyn LatticeSource, map: &dyn FaceMapping, dir: Vec3) -> Result<GlobalSample, ReadError> {
     let at = locate_direction(src.res(), map, dir)?;
     blend_cell(src, at.face, at.i, at.j, at.wu, at.wv)

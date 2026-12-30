@@ -6,6 +6,7 @@ Where it shows: level 3 is drawn beyond about 6,100 km from the tile, level 4 be
 ## What Changes
 - GEN-021: a second form of the rain of a far tile, `FarRain::Mean`, the mean over the texel's footprint at levels 3 to 5. The block's layout, the slot and the shader do not change.
 - It lands switched off (ADR 0118 point 2, routing rule 6): `FAR_RAIN` stays `Point`; no value, key, golden or store changes.
+- The code is in the product crate before the look is decided because the owner asked for a draft PR with before and after pictures (owner, 2026-12-30; routing rule 5).
 - The owner picks the form from the pictures (`spikes/far-tile-rain/results/results.md`). The averages are the only form that needs no new format, not the best looking one. More points or one rain map for the planet is a change of its own.
 
 ## Measured
@@ -22,7 +23,7 @@ Where it shows: level 3 is drawn beyond about 6,100 km from the tile, level 4 be
 | Format | - | none; climate version | slot, pack, shader | slot, pack, shader | a texture, shader |
 
 - Pairs are seed 14 / seed 1, today's rain (`MonsoonLand::Lattice`), 115,000 random land points. "Error" is against the climate's own lattice (512 cells a face edge).
-- 17 x 17 and 33 x 33: the memory is for the rain alone (`f16`); the temperature is smooth and stays at 9 x 9. The last three columns are computed sizes, no code exists.
+- 17 x 17 and 33 x 33: the memory is for the rain alone (`f16`); the temperature is smooth and stays at 9 x 9. The rows "Memory" and "Format" of the last three columns are computed, no product code exists; their errors, steps and read times are measured in the lab build. The last column is the reference itself.
 - Build time of the whole tile through a block source: 17 / 18 / 15 ms at levels 3 / 4 / 5 with points, 21 / 20 / 19 ms with averages; level 6, where nothing changes, 14.0 / 14.4 ms. The in-memory runs scatter by up to 25 %, more than the difference. All tiles of levels 3 to 5 (8,064) cost about 7 s (in memory) to 35 s (block source) more of one thread, once.
 - The averages read no more blocks of the bake than the heights of the tile do (16, 9 and 4 blocks at levels 3, 4 and 5; the same count with points).
 
@@ -32,5 +33,5 @@ Where it shows: level 3 is drawn beyond about 6,100 km from the tile, level 4 be
 - Look, goldens, stores: none while it is off.
 
 ## Not covered
-- Switching it on: `CLIMATE_VERSION` 3, new known answers, the goldens of far views, every stored tile's key.
+- Switching it on: `CLIMATE_VERSION` 3 (the mean also reads `read_direction` and `coarsehorizon::geographic_frame`), known answers of the mean (GEN-021), the goldens of far views, every stored tile's key.
 - `analytic_climate` and `height_climate` (fields without a bake): their rain is smooth and stays at points.

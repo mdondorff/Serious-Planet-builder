@@ -8,6 +8,7 @@
 //! consumer): texel `(a, b)` of the tile is the bake's value at tile sample `(a, b)` of a tile grid of 8 cells per edge, so
 //! the 9 x 9 points sit on the tile square including its border and two neighbouring tiles agree on their shared border texels
 //! (the reader is face-edge symmetric; its halo rule is never needed because every position is inside the tile). The reader's
+//! The rain of the far levels has a second form, off today: the mean over the texel's footprint ([`FarRain`]).
 //! [`READER_VERSION`] and [`GLOBAL_VERSION`] enter the field's version word ([`climate_version_word`]) and so every mesh key.
 //! A field without a bake (the reference generator, synthetic test fields) takes the analytic global-coarse function of its seed
 //! at the same directions ([`analytic_climate`]), a pure function of `(seed, direction)`.

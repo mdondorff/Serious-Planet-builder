@@ -5,7 +5,7 @@ Asked by the owner, 2026-12-30. Change: `openspec/changes/far-tile-rain/`.
 ## Answer
 1. **Visible from orbit, not from 300 km.** Dots along mountain ranges, clearest in deserts, and other dots after a level switch. The new rain (`MonsoonLand::Heat`) is calmer, so the dots stand out more.
 2. **Averages against more points:** averages turn the dots into soft lines and cut the change at a level switch by about a third, but do not make the rain more accurate (level 5: slightly worse) and pale the ranges. 17 x 17 points keep the ranges and cut the error by about 40 %, for 416 B a tile and a new format. One rain map for the planet, read by the shader, is exact at every level for 3.2 MB.
-3. **The blocks at 300 km are the old rain, not the far tiles.** Picture 5: the tiles' rain and the full map give the same blocks; the new rain has none. On 2026-11-29 the default ground colour read the slope and the rain only (`MaterialParams::EARTH`), so an edge of baked against neutral drivers could not colour it. Not compared with the owner's own picture, which is not in the repository.
+3. **The blocks at 300 km are the old rain, not the far tiles.** Picture 5: the tiles' rain and the full map give the same blocks; the new rain has none. On 2026-11-29 the default ground colour read no soil or moisture (rain, temperature, slope and height only), so an edge of baked against neutral drivers could not colour it. Not compared with the owner's own picture, which is not in the repository.
 4. **The coarse shadow map draws nothing.** The renderer lost it in #1109 (2026-11-03, ADR 0085); its fade REND-043 is deprecated. Drawn on the CPU it does show rounded blots and block edges of about 20 km (picture 6). `horizonworld` still loads it, and the code and the stored channel (53 MB) remain.
 
 ## Pictures
@@ -41,7 +41,7 @@ Sun 4 degrees up from azimuth 300 degrees, 900 km across, bake before erosion.
 | Format | - | none; climate version | slot, pack, shader | slot, pack, shader | a texture, shader |
 
 - Pairs are seed 14 / seed 1, today's rain (`MonsoonLand::Lattice`), 115,000 random land points. "Error" is against the climate's own lattice (512 cells a face edge).
-- 17 x 17 and 33 x 33: the memory is for the rain alone (`f16`); the temperature is smooth and stays at 9 x 9. The last three columns are computed sizes, no code exists.
+- 17 x 17 and 33 x 33: the memory is for the rain alone (`f16`); the temperature is smooth and stays at 9 x 9. The rows "Memory" and "Format" of the last three columns are computed, no product code exists; their errors, steps and read times are measured in the lab build. The last column is the reference itself.
 - Build time of the whole tile through a block source: 17 / 18 / 15 ms at levels 3 / 4 / 5 with points, 21 / 20 / 19 ms with averages; level 6, where nothing changes, 14.0 / 14.4 ms. The in-memory runs scatter by up to 25 %, more than the difference. All tiles of levels 3 to 5 (8,064) cost about 7 s (in memory) to 35 s (block source) more of one thread, once.
 - The averages read no more blocks of the bake than the heights of the tile do (16, 9 and 4 blocks at levels 3, 4 and 5; the same count with points).
 
