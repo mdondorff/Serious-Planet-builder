@@ -10,6 +10,7 @@ use crate::global::{
     fbm, hill_octave_signals, hill_octaves_with, ridge_at, terrain, Terrain, MAX_ELEVATION_M, MIN_ELEVATION_M, SEA_LEVEL_C,
 };
 use crate::height::{layer_noise_t, turned_noise};
+use crate::orography::{MonsoonLand, MONSOON_LAND};
 use crate::shelf::ShelfProfile;
 use planet_core::cube::{direction_to_face, face_to_direction, TangentWarp};
 use planet_core::par::{self, Par};
@@ -56,6 +57,13 @@ const GRADIENT_STEP: f64 = 0.004;
 const COAST_LINE_DEPTH: f64 = 0.10;
 /// The belt term's amplitude in metres (GEN-096; 5500 m in the first start values, raised because the belts are now cut into segments of lower height).
 const BELT_AMPLITUDE_M: f64 = 7800.0;
+/// The rounded foot of a belt (GEN-094): the share of its half-width over which the core's slope rises from 0, to each side of the foot.
+pub const BELT_FOOT_ROUNDED: f64 = 0.3;
+/// The foot of the default source: hard (0) with the rain of [`MonsoonLand::Lattice`], rounded with the heat's. One switch for both, [`MONSOON_LAND`]: the rain follows the slope, and a hard foot is a step in it.
+pub const BELT_FOOT: f64 = match MONSOON_LAND {
+    MonsoonLand::Lattice => 0.0,
+    MonsoonLand::Heat => BELT_FOOT_ROUNDED,
+};
 /// The plateau field's uplift in metres (GEN-096).
 const PLATEAU_UPLIFT_M: f64 = 600.0;
 /// The base elevation of the land far from the coast and the land depth over which it is reached (GEN-096).
@@ -190,6 +198,17 @@ type CoastMemo = Vec<(String, std::sync::Arc<CoastLattice>)>;
 
 static COAST_MEMO: std::sync::OnceLock<std::sync::Mutex<CoastMemo>> = std::sync::OnceLock::new();
 
+/// `max(t, 0)` with the corner at 0 rounded by a parabola from `-foot` to `foot`: the slope starts at 0, and `t` from `foot` on keeps its bits. A `foot` of 0 is the corner itself.
+pub fn footed(t: f64, foot: f64) -> f64 {
+    if t >= foot {
+        t
+    } else if t <= -foot {
+        0.0
+    } else {
+        (t + foot) * (t + foot) / (4.0 * foot)
+    }
+}
+
 /// The default class source of one seed (GEN-094, GEN-095): the plates, and the land share of each for the back-arc.
 pub struct ClassSource {
     seed: u64,
@@ -204,6 +223,8 @@ pub struct ClassSource {
     coast: std::sync::OnceLock<std::sync::Arc<CoastLattice>>,
     /// The threads the coast lattice is built on (0: the machine's, at most 16); the bytes do not depend on it.
     coast_threads: usize,
+    /// The rounding of the belts' foot (GEN-094): [`BELT_FOOT`] by default.
+    belt_foot: f64,
 }
 
 impl ClassSource {
@@ -225,6 +246,7 @@ impl ClassSource {
                 shelf: ShelfProfile::earth(),
                 coast: std::sync::OnceLock::new(),
                 coast_threads: 0,
+                belt_foot: BELT_FOOT,
             };
             let score =
                 points.iter().zip(&land).filter(|(_, &l)| l).map(|(&d, _)| source.convergent_margin_near(d)).sum::<f64>() / land_count;
@@ -241,6 +263,13 @@ impl ClassSource {
     pub fn with_shelf(mut self, shelf: ShelfProfile) -> ClassSource {
         self.shelf = ShelfProfile::new(shelf);
         self.coast = std::sync::OnceLock::new();
+        self
+    }
+
+    /// The source with another rounding of the belts' foot: a share of the half-width from 0 (hard) to 0.5.
+    pub fn with_belt_foot(mut self, foot: f64) -> ClassSource {
+        assert!((0.0..=0.5).contains(&foot), "the foot's rounding is a share from 0 to 0.5, not {foot}");
+        self.belt_foot = foot;
         self
     }
 
@@ -495,13 +524,13 @@ impl ClassSource {
             let (cx, cy) = (self.continental(idx[x]), self.continental(idx[y]));
             let one_oceanic = cx * (1.0 - cy) + cy * (1.0 - cx);
             let near = 1.0 - smoothstep(250.0, 500.0, dist_km);
-            let term = |w: f64| {
-                let belt = conv_gate * (1.0 - libm::fabs(across_km - bend_km) / w).max(0.0);
-                let coast = arc * one_oceanic * near * conv_gate * (1.0 - libm::fabs(line_km - bend_km) / (0.8 * w)).max(0.0);
+            let term = |w: f64, foot: f64| {
+                let belt = conv_gate * footed(1.0 - libm::fabs(across_km - bend_km) / w, foot);
+                let coast = arc * one_oceanic * near * conv_gate * footed(1.0 - libm::fabs(line_km - bend_km) / (0.8 * w), foot);
                 belt.max(coast)
             };
-            core = core.max(term(belt_km));
-            flank = flank.max(term(3.0 * belt_km));
+            core = core.max(term(belt_km, self.belt_foot));
+            flank = flank.max(term(3.0 * belt_km, 0.0));
             old_margin = old_margin.max(pair_weight[n] * (1.0 - smoothstep(-0.05, 0.15, conv)) * (1.0 - dist_km / 300.0).max(0.0));
             if x == 0 {
                 // The back-arc lies behind the margin, on the plate of the pair with the larger land share (a smooth preference), and starts 0 at the margin.

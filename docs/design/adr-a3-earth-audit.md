@@ -76,6 +76,7 @@ Category per `ADR 0108` Decision 4: `Earth state`, `calibration`, `class thresho
 | File:line | Symbol / Expression | Default & Unit | Category | Parameter Group |
 |---|---|---|---|---|
 | `classes.rs:973,975,977` | `RIDGED_WAVELENGTHS_M`, `HILL_WAVELENGTHS_M`, `SLOPE_STEP_M` | `[16,8,4,2,1]` km, `[8,4,2]` km, `3000.0` m (scales by `self.radius_m`, which is hardcoded Earth at `:219`) | `calibration` | `classes` |
+| `classes.rs` | `BELT_FOOT_ROUNDED` (GEN-094, 2026-12-29) | 0.3 of a belt's half-width | `calibration` | `classes` |
 | `shelf.rs:41-51` | `ShelfProfile::earth()` updated (`passive_width_km: 80.0`, `coast_lattice_cells: 512`, `coast_ramp: 0.01`, `min_sea_m: 5.0`, `min_sea_ramp: 0.01`) | km, cells, m (struct exists; hardcoded in `classes.rs:223`) | `Earth state` / `calibration` | `shelf` / `ocean` |
 | `coast.rs:14` | `MIN_BUCKET_RAD` | `0.02` rad (~130 km on Earth) | `calibration` | `shelf` |
 | `ice.rs:39-45,84` | `IceParams::earth()` (`lgm_cooling_c: 6.0`, `ela_dry_temp_c: -10.0`, `ela_dry_precip_mm: 300.0`, `ela_temp_per_decade_c: 10.0`, `ela_temp_range_c: (-12.0, 2.0)`, `cover_ramp_m: 200.0`, `land_ramp_m: 50.0`) | °C, mm/yr, m (struct exists; not in `WorldDefinition`; `:84` assumes `0.0` m sea) | `Earth state` / `calibration` | `climate` / `ice` |
@@ -99,7 +100,7 @@ Category per `ADR 0108` Decision 4: `Earth state`, `calibration`, `class thresho
 | `body` / `ocean` | `WorldDefinition` (`radius_m`, `relief_scale`, `sea.level_m`, `sea.min_area_fraction`), `ShelfProfile::earth()` | `EARTH_RADIUS_M` (6 sites), `YEAR_S` (2 sites), `SEA_LEVEL_C` (`0.1`), `MIN/MAX_ELEVATION_M` (`±9000` m), hardcoded `0.0` m sea checks |
 | `continents` | None | `LAND_FRACTION` (`0.29`), `SIZES`, `MASSES`, `LARGEST`, `1e6` km² mass cutoff (`continents.rs:19-59,259`) |
 | `classes` / `tectonics` / `arid` | `AridParams::default()` | `PLATES` (`14`), `CLASS_K`, `CLASS_CARVE`, `BELT_AMPLITUDE_M` (`7800` m), `PLATEAU_UPLIFT_M` (`600` m), `RIDGED/HILL_WAVELENGTHS_M`, `HILL_BAND_*` (`classes.rs`, `global.rs`, `relief_channels.rs`) |
-| `climate` / `ice` | `IceParams::earth()` | Zonal temperature/lapse/rain bands (`global.rs:416-446`), wind cells, seasonal shift (`12°`/`5°`), monsoon, moisture column & PET regression (`orography.rs:53-96,195-198,360`), `drivers.rs:141` (`23.45°`, `365 d`) |
+| `climate` / `ice` | `IceParams::earth()` | Zonal temperature/lapse/rain bands (`global.rs:416-446`), wind cells, seasonal shift (`12°`/`5°`), monsoon and the land's heat (`HEAT_RADIUS_M`, `HEAT_REACH_M`, `HEAT_HEIGHT_M`, `HEAT_MAX`, GEN-117, 2026-12-29), moisture column & PET regression (`orography.rs:53-96,195-198,360`), `drivers.rs:141` (`23.45°`, `365 d`) |
 | `lithology` / `uplift` | None (`ROCK_K_SCALE = 1.16` hashed) | Band thickness/hardness/offsets (`lithology.rs:27-46,93-97,239-282,325`), `U_CRATON..U_BELT` (`2..70`, `uplift.rs:17-24`) |
 | `erosion` / `hydrology` | `CarveParams`, `ThermalParams`, `Pass2Params`, `HydroParams`, `PreBreach`, `WidthLaw`, `DriverParams` | `runoff.rs:9-19` (Budyko `n=2.6`, `RUNOFF_REF_MM=300`, `VEG_PEAK_MM=300`), `COAST_FADE_M` (`3.0` m), `CreaseBand` (`101.8` m), `erosion.rs:124-156`, `water_halo.rs:18-22` |
 

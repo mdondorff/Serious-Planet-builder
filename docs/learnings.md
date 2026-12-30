@@ -184,3 +184,7 @@ Scope: viewer (VIEW-006, VIEW-070)
 ## 2026-12-27 The clipmap planner finds no tile in an unordered list
 Scope: renderer tests (REND-046)
 - `gpu_shadow_frame` gave the planner its tiles in draw order. The plan was empty without an error, and the marches crossed a texture never written, so the test passed without ground. The planner takes resident tiles in ascending order; a test that builds a clipmap asserts that it has ground.
+
+## 2026-12-29 A derivative of a coarse field is a pattern of its own
+Scope: climate (GEN-117)
+- The rain's blocks come from the wind's convergence, a second derivative of the bilinear land share; a finer lattice makes them stronger, and one smooth average draws a ribbon along coasts instead. Test the shape of the derivative that is read: a round continent, and a profile inland.
