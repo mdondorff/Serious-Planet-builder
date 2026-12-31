@@ -328,6 +328,11 @@ fn the_parameters_of_the_dry_basins_are_validated() {
         DryFloor { bench_weight: 1.5, ..earth },
         DryFloor { hills: 2.0, ..earth },
         DryFloor { rolling: 3.0, ..earth },
+        DryFloor { rolling_km: [70.0, 30.0, 0.0, 6.0], ..earth },
+        DryFloor { hills_km: [90.0, f64::INFINITY, 8.0], ..earth },
+        DryFloor { hard_km: -110.0, ..earth },
+        DryFloor { puddle_m: 431.0, ..earth },
+        DryFloor { puddle_depth: 0.0, ..earth },
         DryFloor { ocean_min_area_fraction: 1.5, ..earth },
     ] {
         let profile = ShelfProfile { dry: bad, ..ShelfProfile::earth() };

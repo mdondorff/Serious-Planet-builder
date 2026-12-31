@@ -145,6 +145,15 @@ pub struct DryFloor {
     pub bench_weight: f64,
     /// The height of the hills as a share of the depth under them (0: none). Calibration.
     pub hills: f64,
+    /// The wavelengths of the rolling ground in km, the longest first. Look.
+    pub rolling_km: [f64; 4],
+    /// The wavelengths of the hills in km, the longest first. Look.
+    pub hills_km: [f64; 3],
+    /// The wavelength in km of the places where hard beds hold the ground up in benches. Look.
+    pub hard_km: f64,
+    /// The greatest depth in metres of ground too small for a sample of the coast, and the field depth over which it falls to it. Numerical.
+    pub puddle_m: f64,
+    pub puddle_depth: f64,
 }
 
 impl DryFloor {
@@ -164,15 +173,32 @@ impl DryFloor {
             benches: 5.0,
             bench_weight: 0.7,
             hills: 1.0,
+            rolling_km: [70.0, 30.0, 13.0, 6.0],
+            hills_km: [90.0, 22.0, 8.0],
+            hard_km: 110.0,
+            puddle_m: 20.0,
+            puddle_depth: 0.02,
         }
     }
 
     fn check(&self) {
-        let positive = [self.depth_m, self.least_depth_m, self.depth_per_km, self.shift_km, self.pan_share, self.scarp_depth, self.benches];
+        let positive = [
+            self.depth_m,
+            self.least_depth_m,
+            self.depth_per_km,
+            self.shift_km,
+            self.pan_share,
+            self.scarp_depth,
+            self.benches,
+            self.hard_km,
+            self.puddle_m,
+            self.puddle_depth,
+        ];
         assert!(
-            positive.iter().all(|v| v.is_finite() && *v > 0.0),
+            positive.iter().chain(&self.rolling_km).chain(&self.hills_km).all(|v| v.is_finite() && *v > 0.0),
             "the dry basins' lengths, shares and depths are positive and finite: {self:?}"
         );
+        assert!(self.puddle_m <= self.depth_m, "ground too small for a sample is not deeper than the deepest basin: {self:?}");
         assert!(self.least_depth_m <= self.depth_m, "the shallowest basin is not deeper than the deepest: {self:?}");
         let shares = [self.ocean_min_area_fraction, self.shift_share, self.far_side, self.pan_share, self.bench_weight, self.hills];
         assert!(shares.iter().all(|v| (0.0..=1.0).contains(v)), "the dry basins' shares lie between 0 and 1: {self:?}");

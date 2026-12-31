@@ -1045,7 +1045,15 @@ impl EditRuntime {
     /// Turns the level-1 preview on (`--preview-l1`, VIEW-068): a thread builds the base of an H0 grid of `n` cells a face edge from the default class source at its first ask. Off, nothing runs.
     pub fn enable_preview(&mut self, n: usize, seed: u64) {
         let threads = std::thread::available_parallelism().map_or(1, |k| k.get());
-        self.enable_preview_with(Box::new(move || planet_generators::bake::preview::PreviewBase::from_class_source(n, seed, threads)));
+        let least_ocean = self
+            .session
+            .editor()
+            .definition()
+            .sea(BodyId::PLANET)
+            .map_or(planet_world_def::EARTH_OCEAN_MIN_AREA_FRACTION, |s| s.min_area_fraction);
+        self.enable_preview_with(Box::new(move || {
+            planet_generators::bake::preview::PreviewBase::from_class_source(n, seed, least_ocean, threads)
+        }));
     }
 
     /// [`enable_preview`](EditRuntime::enable_preview) with the base built by `source` (tests).

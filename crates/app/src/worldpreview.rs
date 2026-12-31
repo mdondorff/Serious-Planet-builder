@@ -177,7 +177,7 @@ impl WorldPreviewWorker {
             std::thread::Builder::new()
                 .name("world preview".into())
                 .spawn(move || {
-                    let mut cached: Option<((u64, u64), ClassSource)> = None;
+                    let mut cached: Option<(u64, ClassSource)> = None;
                     while let Ok(mut ask) = rx.recv() {
                         // Drain queued asks so only the newest draft is evaluated.
                         while let Ok(newer) = rx.try_recv() {
@@ -187,12 +187,12 @@ impl WorldPreviewWorker {
                         let answer = match ask.draft.validate() {
                             Err(err) => Err(err),
                             Ok(()) => {
-                                let key = (ask.draft.seed, ask.draft.sea_min_area_fraction.to_bits());
+                                let seed = ask.draft.seed;
                                 let source = match &mut cached {
-                                    Some((cached_key, src)) if *cached_key == key => src,
+                                    Some((cached_seed, src)) if *cached_seed == seed => src,
                                     slot_cache => {
-                                        let built = ClassSource::new(key.0).with_least_ocean(ask.draft.sea_min_area_fraction);
-                                        &slot_cache.insert((key, built)).1
+                                        let built = ClassSource::new(seed);
+                                        &slot_cache.insert((seed, built)).1
                                     }
                                 };
                                 evaluate_preview_with(&ask, source)

@@ -13,14 +13,12 @@ use planet_core::{smoothstep, Vec3};
 /// The layers of the basins' own draws and of the floor's noise.
 const LAYER_DRAW: u64 = 0x5348_0010;
 const LAYER_DRY: u64 = 0x5348_0011;
-/// The rolling ground: octave, wavelength in km, stretch across the beds, share of the depth.
-const ROLLING: [(u32, f64, f64, f64); 4] = [(2, 70.0, 1.6, 0.16), (3, 30.0, 1.6, 0.10), (4, 13.0, 1.3, 0.055), (5, 6.0, 1.0, 0.03)];
-/// The hills: as [`ROLLING`], the last the weight of the octave.
-const HILLS: [(u32, f64, f64, f64); 3] = [(0, 90.0, 1.8, 1.0), (1, 22.0, 1.0, 0.22), (7, 8.0, 1.0, 0.1)];
-/// The octave and the wavelength in km of the places where the ground is held up in benches.
-const HARD: (u32, f64) = (6, 110.0);
-/// The field depth over which ground too small for a sample falls to its full depth, and that depth in metres.
-const PUDDLE: (f64, f64) = (0.02, 20.0);
+/// The shape of the rolling ground, by the wavelengths [`DryFloor::rolling_km`]: octave of the noise, stretch across the beds, share of the depth.
+const ROLLING: [(u32, f64, f64); 4] = [(2, 1.6, 0.16), (3, 1.6, 0.10), (4, 1.3, 0.055), (5, 1.0, 0.03)];
+/// The shape of the hills, by the wavelengths [`DryFloor::hills_km`]: as [`ROLLING`], the last the weight of the octave.
+const HILLS: [(u32, f64, f64); 3] = [(0, 1.8, 1.0), (1, 1.0, 0.22), (7, 1.0, 0.1)];
+/// The octave of the noise that holds the ground up in benches, at the wavelength [`DryFloor::hard_km`].
+const HARD: u32 = 6;
 
 /// The part of the axis along the surface under which the shift fades (about 17 degrees from the axis). Numerical.
 const NEAR_AXIS: f64 = 0.3;
@@ -71,7 +69,7 @@ pub fn floor_m(
 ) -> f64 {
     let sea = sea.max(0.0);
     if basin.size == 0.0 {
-        return -PUDDLE.1 * smoothstep(0.0, PUDDLE.0, sea);
+        return -p.puddle_m * smoothstep(0.0, p.puddle_depth, sea);
     }
     let axis = low_side(seed, basin, at);
     // Along the surface. In a basin wide enough to hold the axis itself the shift fades towards it, where no direction is the low one.
@@ -82,20 +80,20 @@ pub fn floor_m(
     let full = p.pan_share * basin.field_depth.max(p.scarp_depth);
     let t = (lee.max(p.far_side * own) / full).min(1.0);
     // The beds dip along the axis: the ground rolls in rises across it.
-    let noise = |(octave, km, stretch, weight): (u32, f64, f64, f64)| {
+    let noise = |km: f64, (octave, stretch, weight): (u32, f64, f64)| {
         let q = d * (2.0 * radius_km / km);
         weight * layer_noise_turned(seed, LAYER_DRY, octave, q + axis * (q.dot(axis) * (stretch - 1.0)))
     };
-    let rolling = p.rolling * ROLLING.iter().map(|o| noise(*o)).sum::<f64>();
+    let rolling = p.rolling * ROLLING.iter().zip(p.rolling_km).map(|(o, km)| noise(km, *o)).sum::<f64>();
     let pan = smoothstep(0.75, 1.0, t + 0.5 * rolling);
     let ramp = 1.0 - (1.0 - t) * (1.0 - t) + rolling * (1.0 - 0.92 * pan);
     // Hard beds hold the ground up in benches, more in one place than in another.
     let q = ramp.clamp(0.0, 1.0) * p.benches;
     let bench = (libm::floor(q) + smoothstep(0.55, 1.0, q - libm::floor(q))) / p.benches;
-    let hard = p.bench_weight * smoothstep(-0.2, 0.5, noise((HARD.0, HARD.1, 1.0, 1.0)));
+    let hard = p.bench_weight * smoothstep(-0.2, 0.5, noise(p.hard_km, (HARD, 1.0, 1.0)));
     let ramp = ramp + (bench - ramp) * hard * (1.0 - pan);
-    let hills =
-        p.hills * smoothstep(0.42, 0.95, HILLS.iter().map(|o| noise(*o)).sum::<f64>()) * smoothstep(0.35, 0.65, draw(seed, basin, 4));
+    let high = HILLS.iter().zip(p.hills_km).map(|(o, km)| noise(km, *o)).sum::<f64>();
+    let hills = p.hills * smoothstep(0.42, 0.95, high) * smoothstep(0.35, 0.65, draw(seed, basin, 4));
     // From the shore the ground falls within a few km, in bays and spurs.
     let scarp = smoothstep(0.0, p.scarp_depth, sea) * (0.35 + 0.65 * smoothstep(0.0, 2.5 * p.scarp_depth, own));
     -deepest_m(p, seed, basin, radius_km) * (ramp * scarp * (1.0 - hills)).clamp(0.0, 1.0)
@@ -173,9 +171,29 @@ mod tests {
 
     // spec: GEN-118
     #[test]
+    fn the_wavelengths_of_the_dry_floor_are_parameters() {
+        let earth = DryFloor::earth();
+        let c = Vec3::new(-0.3, 0.2, 0.9).normalized();
+        let cuts = |p: &DryFloor| (0..8).flat_map(|cell| cut(p, cell, c, 0.7)).collect::<Vec<f64>>();
+        let here = cuts(&earth);
+        for other in [
+            DryFloor { rolling_km: [70.0, 30.0, 13.0, 9.0], ..earth },
+            DryFloor { hills_km: [140.0, 22.0, 8.0], ..earth },
+            DryFloor { hard_km: 60.0, ..earth },
+        ] {
+            let most = cuts(&other).iter().zip(&here).map(|(a, b)| libm::fabs(a - b)).fold(0.0, f64::max);
+            assert!(most > 1.0, "{other:?} moves the floor by {most} m");
+        }
+        let small = |p: &DryFloor| floor_m(p, 7, R_KM, &basin(3, 0.0), c, c, c, 0.05, &|_| 0.05);
+        assert_eq!((small(&earth), small(&DryFloor { puddle_m: 7.0, ..earth })), (-20.0, -7.0));
+    }
+
+    // spec: GEN-118
+    #[test]
     fn a_basin_wide_enough_to_hold_its_axis_has_no_step_there() {
         let p = DryFloor::earth();
-        let depth = |d: Vec3| 0.4 + 0.1 * libm::sin(9.0 * d.x) * libm::cos(7.0 * d.y);
+        // Deep enough for the ramp, not for the pan: there the shift would not show.
+        let depth = |d: Vec3| 0.15 + 0.1 * libm::sin(9.0 * d.x) * libm::cos(7.0 * d.y);
         for cell in 0..30 {
             let b = Basin { size: 0.3, field_depth: 0.5, cell };
             let axis = low_side(7, &b, Vec3::new(0.0, 0.0, 1.0));

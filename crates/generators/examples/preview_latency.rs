@@ -98,7 +98,7 @@ fn main() {
     println!("preview_latency: n {n} ({} cells), {threads} threads, seed {seed}; {label}", 6 * n * n);
 
     let t0 = Instant::now();
-    let base = PreviewBase::from_class_source(n, seed, threads);
+    let base = PreviewBase::from_class_source(n, seed, planet_world_def::EARTH_OCEAN_MIN_AREA_FRACTION, threads);
     let base_s = t0.elapsed().as_secs_f64();
     let (z0, p_mm) = (base.heights(), base.rainfall());
     let land = z0.iter().filter(|z| **z > SEA_LEVEL).count();

@@ -35,7 +35,7 @@ pub(crate) struct Enclosed {
 pub struct Basin {
     /// Its share of the sphere.
     pub size: f64,
-    /// The greatest depth of the field at the corners of its cells.
+    /// The greatest depth of the field at the corners of the cells it has to itself (0 without such a cell).
     pub field_depth: f64,
     /// Its first cell: names the basin.
     pub cell: u32,
