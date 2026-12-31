@@ -100,7 +100,7 @@ fn the_summary_payload_round_trips_and_a_hostile_payload_is_refused_without_allo
     assert!(matches!(decode_summary(&forged).unwrap_err(), BlockCodecError::Summary(m) if m.contains("flag")));
 }
 
-const KNOWN_SUMMARY_KEY: &str = "281bc6508e4ccb3344131a90a47ae5c6";
+const KNOWN_SUMMARY_KEY: &str = "b03e477848a917a44f58c0829e7c514f"; // moved with GLOBAL_VERSION 10 (the shelf by island size, GEN-118); was 281bc6508e4ccb3344131a90a47ae5c6 under 9
 
 // spec: STRM-025
 #[test]

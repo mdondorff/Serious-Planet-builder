@@ -236,7 +236,7 @@ fn the_climate_is_bit_identical_across_thread_counts_and_matches_the_known_answe
 }
 
 const KNOWN_CLIMATE: [u64; 4] = [0xa462d5f57fe8be1f, 0x1663987a8850ef8f, 0x38fd3b761178af5b, 0xc3c831a71b7ed474]; // CLIMATE_VERSION 2 (GEN-220: T0); the first tile is all sea, so its hash is the one of version 1
-const KNOWN_VERSION_WORD: u64 = 0x9547c08c1977f0a5; // moved with CLIMATE_VERSION 2 (GEN-220; was 0x0eba4547b0a350d4 under 1); earlier with GLOBAL_VERSION 9 (the shelf's coast lattice, GEN-136; was 0xbe72ef1acd37fcd8 under 8); then GLOBAL_VERSION 8 (the shelf profile, GEN-118; was 0x04c6bc3b08350c89 under 7); then GLOBAL_VERSION 7 (the orographic climate, GEN-117; was 0x2097a6a7c9a9271c under 6)
+const KNOWN_VERSION_WORD: u64 = 0x0fd17f57ea5fd0dc; // moved with GLOBAL_VERSION 10 (the shelf by island size, GEN-118); was 0x9547c08c1977f0a5 under 9; earlier with CLIMATE_VERSION 2 (GEN-220; was 0x0eba4547b0a350d4 under 1); earlier with GLOBAL_VERSION 9 (the shelf's coast lattice, GEN-136; was 0xbe72ef1acd37fcd8 under 8); then GLOBAL_VERSION 8 (the shelf profile, GEN-118; was 0x04c6bc3b08350c89 under 7); then GLOBAL_VERSION 7 (the orographic climate, GEN-117; was 0x2097a6a7c9a9271c under 6)
 
 // spec: GEN-021
 #[test]

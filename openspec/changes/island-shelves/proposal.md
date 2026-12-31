@@ -95,6 +95,9 @@ Validated fields of `ShelfProfile::dry` (`DryFloor::earth`), and constants of `g
 | edges of the smooth steps in `dry_basin::floor_m`: pan 0.75 to 1 with half the rolling, 0.92 of it off in the pan; bench 0.55 to 1; hard ground -0.2 to 0.5; hills 0.42 to 0.95 and in basins with a draw over 0.35 to 0.65; scarp 0.35 and 2.5 times its depth; low side 30 degrees off the vertical, fading under 0.3 of its part along the surface; layers `0x5348_0010`, `_0011` | as named | - | look, shape of the curves |
 | `BLOCK` (constant) | 4 | cells | numerical |
 
+Expected golden changes:
+- lit_default_world_alpine_30m_lowsun: the test bakes its world with cells of about 150 km; two sea vertices beside the site get another depth, which tilts the interpolated ground under the camera. At full resolution the ground of the site is the same to the bit.
+
 ## Not covered
 - Erosion under the sea and planets without a sea: `docs/parking.md`, landform-erosion O11 (#2181).
 - Water in enclosed basins: K5 to K7 take ground at or under sea level as an outlet, so rivers end at the basin's edge and no lake forms. For the rivers work: `CoastPoints::basin` tells such ground from the ocean on the whole planet; a test against the edge of a solved box takes a basin wider than the box for the ocean.

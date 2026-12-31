@@ -393,7 +393,7 @@ fn another_body_or_a_missing_node_is_refused_and_the_radius_is_in_the_key_but_no
 
 // Both keys moved with GLOBAL_VERSION 4 (the ocean channel; 3 was the latitude from the +z pole): the stage key names the bake version.
 const KNOWN_STAGE_KEY: &str = "30f89886e372a5ef8354fe23d6985e75";
-const KNOWN_BLOCK_KEY: &str = "983f66fa51bcc9195cb7023aff4888f6";
+const KNOWN_BLOCK_KEY: &str = "d029204ff758e32f4df859aa4c12bee2"; // moved with GLOBAL_VERSION 10 (the shelf by island size, GEN-118); was 983f66fa51bcc9195cb7023aff4888f6 under 9
 const KNOWN_NODE_SET_ID: &str = "92572f1974620d913454c89a22aca7be";
 
 // spec: STRM-023
@@ -602,7 +602,7 @@ fn a_wrong_or_damaged_ocean_block_is_reported_by_verify_with_its_vertex() {
     // The damaged ocean block also keeps the wet floor (once) from being recomputed (the summary reads the floor blocks, not the ocean ones): unreadable, naming the ocean block.
     assert_eq!(r.unreadable.len(), 2, "{r:?}");
     assert!(
-        r.unreadable[1].contains("wet floor") && r.unreadable[1].contains("ocean block") && r.unreadable[1].contains("version 10"),
+        r.unreadable[1].contains("wet floor") && r.unreadable[1].contains("ocean block") && r.unreadable[1].contains("version 9"),
         "{}",
         r.unreadable[1]
     );
@@ -611,7 +611,7 @@ fn a_wrong_or_damaged_ocean_block_is_reported_by_verify_with_its_vertex() {
         "{}",
         r.mismatches[0].detail
     );
-    assert!(r.unreadable[0].contains("ocean block") && r.unreadable[0].contains("version 10"), "{}", r.unreadable[0]);
+    assert!(r.unreadable[0].contains("ocean block") && r.unreadable[0].contains("version 9"), "{}", r.unreadable[0]);
     assert!(!r.passed());
     // Another threshold's channel is stale for this world.
     let other = world(7).with_ocean_area_fraction(0.0);
@@ -649,7 +649,7 @@ fn the_ocean_channel_needs_the_blocks_and_names_the_missing_one() {
     assert!(ocean_table_of_store(&TileStore::open(d.path(), w.params()).unwrap(), &w, 8, 2).is_ok());
 }
 
-const KNOWN_OCEAN_KEY: &str = "31192efd2f311968e196d7330fee3649";
+const KNOWN_OCEAN_KEY: &str = "f5e9a1366cd4ae180204b59023fe530a"; // moved with GLOBAL_VERSION 10 (the shelf by island size, GEN-118); was 31192efd2f311968e196d7330fee3649 under 9
 
 // spec: STRM-023
 // spec: STRM-013
