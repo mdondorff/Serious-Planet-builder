@@ -23,7 +23,7 @@ flowchart LR
   I -->|filed in| WC["world-def cell, about 40 km"]
   WC -->|hashed into| SN["summary nodes"]
   N -->|seed| GB["global bake: lattice on 6 faces"]
-  GB -->|channels| CH["continent, elevation, climate, ocean, wet floor, water summary"]
+  GB -->|channels| CH["continent, elevation, climate, ocean, wet floor, water summary, rain map"]
   GB -->|stored as blocks in| ST["store and tile pack"]
   GC["global coupled run: drainage and river network on the bake lattice"] -->|stored beside| ST
   BF["base field: erosion field"] -->|reads| GB
@@ -114,6 +114,7 @@ A tile is what the camera sees and changes with distance; a fixed grid (CON-08's
 | erosion bake | passes 1 and 2 of M9's offline erosion (ADR 0088); writes the erosion layer | generators | accepted |
 | pre-fill | the world-build stage that writes coarse tiles into the store before the first flight | cache | accepted |
 | wet floor | per lattice vertex, the lowest level the ocean reaches it at over any path (GEN-031) | generators | accepted |
+| rain map | the bake's precipitation on at most 512 cells a face edge, read by the shader for tiles of levels 0 to 5 (GEN-243) | generators | proposed |
 | global coupled run | drainage and the river network over time on the bake lattice, stored beside the bake (ADR 0077) | generators | accepted |
 | hill band | a ridged three-octave band (8, 4 and 2 km wavelengths) the bake adds to land elevation, 0 at the coast, at most 1,000 m (GEN-064) | generators | accepted |
 | landform driver | a 0..1 value per bake direction that sets how much fine relief the hill band and the detail octaves get (GEN-062, GEN-064) | generators | accepted |

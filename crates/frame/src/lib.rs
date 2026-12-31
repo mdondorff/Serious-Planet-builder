@@ -28,6 +28,7 @@ pub mod pool;
 pub mod popcheck;
 pub mod prefetch;
 pub mod preview;
+pub mod rain_map;
 pub mod regions;
 pub mod repro;
 pub mod reserve;

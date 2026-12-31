@@ -111,6 +111,8 @@ pub struct TileDriverRanges {
     pub insolation: Iv,
     pub fill_m: Iv,
     pub erosion_m: Iv,
+    /// The fingerprint of the rain a tile up to [`planet_generators::rain_map::RAIN_MAP_MAX_LEVEL`] stores (REND-097); 0 for a finer tile.
+    pub rain: u64,
 }
 
 impl TileDriverRanges {
@@ -193,6 +195,11 @@ impl TileDriverRanges {
             }
         }
         let lapse = |h: f64| planet_generators::global::lapse_c(h);
+        let rain = if t.id.level() <= planet_generators::rain_map::RAIN_MAP_MAX_LEVEL {
+            planet_generators::rain_map::rain_fingerprint(&climate.precipitation)
+        } else {
+            0
+        };
         // `tile_climate` subtracts `lapse_c(max(in.height, 0))` (datum height, independent of water level).
         let temp_c = Iv(temp_t0.0 - lapse(height_m.1), temp_t0.1 - lapse(height_m.0));
         let params = DriverParams::default();
@@ -207,7 +214,7 @@ impl TileDriverRanges {
             fill_m.add(decode_depth(ch[0]));
             erosion_m.add(decode_depth(ch[1]));
         }
-        TileDriverRanges { slope_cos, height_m, temp_c, prec_mm, soil_m, moisture, insolation, fill_m, erosion_m }
+        TileDriverRanges { slope_cos, height_m, temp_c, prec_mm, soil_m, moisture, insolation, fill_m, erosion_m, rain }
     }
 }
 

@@ -158,6 +158,8 @@ mod orography;
 mod pipeline;
 #[path = "pipeline_catalog.rs"]
 mod pipeline_catalog;
+#[path = "rain_map.rs"]
+mod rain_map;
 #[path = "reads_contract.rs"]
 mod reads_contract;
 #[path = "region_mask.rs"]

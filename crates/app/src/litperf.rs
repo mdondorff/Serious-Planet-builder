@@ -272,6 +272,7 @@ impl LitSetup {
             &self.look.surface_material,
             field,
             world.radius_m(),
+            world.rain_map().as_ref(),
             plan,
         )
     }
@@ -695,7 +696,8 @@ pub fn perf_lit(o: &Options, ctx: &GpuContext, out: &mut dyn Write) -> Result<()
         crate::riverperf::check_options(o)?;
     }
     let from_store = o.store.is_some();
-    let world = if river { crate::riverperf::open_world(out)? } else { crate::streamperf::open_world(o, false)? }.bounding_water();
+    let world = if river { crate::riverperf::open_world(out)?.with_rain_map(o.rain_map) } else { crate::streamperf::open_world(o, false)? }
+        .bounding_water();
     if !world.has_water() {
         return Err("the lit scenes measure the water pass, but this world has no ocean channel (a store made before GLOBAL_VERSION 4?): regenerate it with `generate --global-dir`".into());
     }
@@ -1160,7 +1162,7 @@ pub fn capture_river_frames(o: &Options, ctx: &GpuContext, out: &mut dyn Write) 
     let gpack = crate::ground_pack(o)?;
     let dir = o.out_dir.clone().ok_or("river-frames needs --out-dir")?;
     crate::riverperf::check_options(o)?;
-    let world = crate::riverperf::open_world(out)?.bounding_water();
+    let world = crate::riverperf::open_world(out)?.with_rain_map(o.rain_map).bounding_water();
     let field = crate::framestep::timed_field(&world)?;
     let radius_m = world.radius_m();
     let size = o.size.unwrap_or((2560, 1440));

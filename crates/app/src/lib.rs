@@ -92,6 +92,7 @@ modes:
     --view face|tile-id|level|morph|height|normals|depth|relief|morph-height   debug view (tiles scene: face, tile-id, height; a flight defaults to relief)
     --tile FACE,LEVEL,X,Y    tile to draw (repeatable; default: a tile and its east neighbour)
     --seed N --res N         generator seed and tile resolution (cells, power of two)
+    --rain-map on|off        the far tiles of a lit frame read the planet's rain map (REND-097; default on; also for `editor`); off: each tile reads its own 9 x 9 points
     --look <look.toml>       the presentation parameters per body (LOOK-001..005; exposure, scene units, histogram, tone curve; the file is outside the world definition and every cache key, so it never changes a tile): default the `<world stem>.look.toml` beside --world when it exists, else the Earth defaults; a bad file is refused naming the key and the value
     --world <definition.toml> [--global-res N]   terrain scene (a view, --stream, --bundle, --flight, --perf, --perf-smoke): the world's height field (world.height_field, default the eroded field) over an in-memory bake of N cells per face edge (default 256, at most 1024); without it a view, stream or bundle is the seed-only reference field and --perf is the default world of --seed; a bundle records the world, --repro reads it back
     --bundle <file>          write a repro bundle of the render
@@ -296,6 +297,8 @@ pub struct Options {
     pub rivers: bool,
     /// `--cover on|off`: draw the placed cover (rocks and grass of ADR 0145) through the instancing path in the lit frame (REND-096, S-Instancing-2 X2); off by default.
     pub cover: bool,
+    /// `--rain-map on|off` (on by default): the far tiles of a lit frame read the planet's rain map (REND-097); off, each tile reads its own 9 x 9 points.
+    pub rain_map: bool,
     /// `editor --editor-layout F`: the panel layout file (VIEW-018).
     pub editor_layout: Option<PathBuf>,
     /// `--marker LAT,LON[,RADIUS_M]` (repeatable): an item marker for the globe overview (VIEW-013).
@@ -497,6 +500,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         regions: None,
         rivers: planet_cache::regions_file::RIVERS_DEFAULT,
         cover: false,
+        rain_map: true,
         editor_layout: None,
         markers: Vec::new(),
         site: None,
@@ -590,6 +594,13 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
                     "on" => true,
                     "off" => false,
                     other => return Err(format!("--rivers takes on or off, not '{other}'")),
+                }
+            }
+            "--rain-map" => {
+                o.rain_map = match it.next().ok_or("--rain-map needs on or off")?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => return Err(format!("--rain-map takes on or off, not '{other}'")),
                 }
             }
             "--cover" => {
@@ -1700,7 +1711,7 @@ mod tests {
         let again = run_str(&args(&["--class-source"])).unwrap();
         assert!(again.contains("0 blocks written, 6 already stored"), "{again}");
         let ok = run_str(&["generate", "--verify-global", &store, "--seed", "3", "--class-source"]).unwrap();
-        assert!(ok.contains("checked 19 of 19 entries: 19 match") && ok.contains("0 differ"), "{ok}");
+        assert!(ok.contains("checked 20 of 20 entries: 20 match") && ok.contains("0 differ"), "{ok}");
         // The legacy world asks for other keys: the entries are stale and nothing is compared.
         let e = run_str(&["generate", "--verify-global", &store, "--seed", "3"]).unwrap_err();
         assert!(e.contains("compared nothing"), "{e}");
@@ -1747,9 +1758,12 @@ mod tests {
         assert!(built.contains("global water summary: written, "), "{built}");
         assert!(again.contains("global water summary: already stored under its current key, nothing recomputed"), "{again}");
         let ok = run_str(&["generate", "--verify-global", &store, "--seed", "3"]).unwrap();
-        assert!(ok.contains("checked 19 of 19 entries: 19 match"), "6 blocks, 6 ocean blocks, 6 floor blocks and the water summary: {ok}");
+        assert!(
+            ok.contains("checked 20 of 20 entries: 20 match"),
+            "6 blocks, 6 ocean blocks, 6 floor blocks, the water summary and the rain map: {ok}"
+        );
         let sampled = run_str(&["generate", "--verify-global", &store, "--seed", "3", "--sample", "5"]).unwrap();
-        assert!(sampled.contains("checked 5 of 19 entries: 5 match"), "{sampled}");
+        assert!(sampled.contains("checked 5 of 20 entries: 5 match"), "{sampled}");
         // Another seed: all stale, nothing compared.
         let e = run_str(&["generate", "--verify-global", &store, "--seed", "4"]).unwrap_err();
         assert!(e.contains("compared nothing") && e.contains("--allow-stale"), "{e}");
@@ -1818,8 +1832,8 @@ mod tests {
         // The bake still verifies; the tiles are another kind to it.
         let ok = run_str(&["generate", "--verify-global", &a, "--seed", "3"]).unwrap();
         assert!(
-            ok.contains("19 match") && ok.contains("384 of another kind"),
-            "6 blocks, 6 ocean blocks, 6 floor blocks and the summary match: {ok}"
+            ok.contains("20 match") && ok.contains("384 of another kind"),
+            "6 blocks, 6 ocean blocks, 6 floor blocks, the summary and the rain map match: {ok}"
         );
         // Into an existing bake, a deeper pre-fill adds the new level only; levels 0 disables.
         run_str(&[
@@ -2984,6 +2998,16 @@ pub(crate) fn cover_wanted_with(o: &Options, env: Option<&std::ffi::OsStr>) -> b
 #[cfg(test)]
 mod cover_switch_tests {
     use super::*;
+
+    // spec: REND-097
+    #[test]
+    fn the_rain_map_is_on_unless_switched_off() {
+        assert!(parse_args(&["editor".into()]).unwrap().rain_map);
+        assert!(parse_args(&["editor".into(), "--rain-map".into(), "on".into()]).unwrap().rain_map);
+        assert!(!parse_args(&["editor".into(), "--rain-map".into(), "off".into()]).unwrap().rain_map);
+        assert!(parse_args(&["editor".into(), "--rain-map".into(), "maybe".into()]).unwrap_err().contains("on or off"));
+        assert!(parse_args(&["editor".into(), "--rain-map".into()]).is_err());
+    }
 
     // spec: REND-096
     #[test]

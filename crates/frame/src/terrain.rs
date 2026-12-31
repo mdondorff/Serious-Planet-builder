@@ -188,6 +188,9 @@ pub struct TerrainPlan {
     /// The cover of this frame (ADR 0145 point 11, REND-096, lit path only): the resident placement cells to draw and their light; `None` draws none, and the plan's
     /// text and hash are what they were before the part existed.
     pub cover: Option<crate::cover::CoverPlan>,
+    /// The planet's rain map of this frame (REND-097, lit path only): the far tiles read their rain from it; `None` has every tile read its own 9 x 9 points, and the plan's text
+    /// and hash are what they were before the part existed.
+    pub rain: Option<crate::rain_map::RainMapPart>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -406,6 +409,7 @@ pub(crate) fn plan_terrain_keyed(
         rivers: None,
         channel_atlas: None,
         surface_material: None,
+        rain: None,
         cover: None,
     })
 }

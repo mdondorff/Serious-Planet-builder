@@ -16,7 +16,7 @@ use crate::terrain::{SHADER_HEAD, SHADER_TAIL};
 use planet_generators::compact::{NORMAL_SCALE, SLOT_CHANNEL_OFFSET, SLOT_CLIMATE_OFFSET, SLOT_DRIVER_OFFSET, SLOT_TEXEL_OFFSET};
 use planet_generators::global::LAPSE_C_PER_KM;
 
-/// Bytes of one tile reference: the slot's first texel in its block, reserved, slot index, reserved.
+/// Bytes of one tile reference: the first word of the slot in its block, the atlas slot word, the rain word (REND-097) and the surface material word.
 pub const REF_BYTES: u64 = 16;
 
 /// The compact pipeline's shader for tiles of `cells`: the product shader's header, fragment stage and helpers (shared with the
@@ -52,8 +52,8 @@ pub(crate) fn slot_access_wgsl(cells: u32) -> String {
 }
 
 pub(crate) const SLOT_ACCESS: &str = r#"
-// Compact tiles (REND-016, GEN-025). Group 1: the per-frame tile reference of each node (first word of its slot in the block, reserved, slot
-// index, reserved). Group 2: the block, read as words: the slot's header (nine control points as 27 f32, hr_min, hr_step,
+// Compact tiles (REND-016, GEN-025). Group 1: the per-frame tile reference of each node (first word of its slot in the block, atlas slot
+// word, rain word, surface material word). Group 2: the block, read as words: the slot's header (nine control points as 27 f32, hr_min, hr_step,
 // h_origin, skirt depth, the flags word), the climate block (81 words), the driver block (81 words), the channel block (81 words) and the texels (two words each).
 @group(2) @binding(0) var<storage, read> block: array<u32>;
 
@@ -255,6 +255,7 @@ fn preview_bump(p_rel: vec3<f32>, up: vec3<f32>, h0: f32, k0: u32) -> Bump {
 const COMPACT_VERTEX: &str = r#"@group(1) @binding(0) var<storage, read> tile_refs: array<vec4<u32>>;
 // The fine-channel atlas (STRM-090, binding 7 of the terrain group): slots of SLOT_W by SLOT_H texels in ATLAS_COLS columns, read with `textureLoad`. Lane y of a node's tile reference is its slot word.
 @group(0) @binding(7) var atlas: texture_2d<f32>;
+@group(0) @binding(16) var rain_map: texture_2d_array<f32>;
 const ATLAS_COLS: u32 = {ATLAS_COLS}u;
 const SLOT_W: i32 = {SLOT_W};
 const SLOT_H: i32 = {SLOT_H};
@@ -522,6 +523,25 @@ fn climate_texel(base: u32, idx: i32) -> vec2<f32> {
     return unpack2x16float(block[base + CLIMATE_WORD + u32(idx)]);
 }
 
+// The planet's rain map (REND-097, GEN-243): one layer a cube face, the precipitation at the nodes of the bake's rain lattice, read with `textureLoad`. A node's rain word (lane z of its tile
+// reference, `RainMapPart::word`) says whether its tile reads it: the tile's column and row (5 bits each), level (3), face (3), the read bit and the map's cells less one (9 bits). A tile's
+// coordinates are linear in the face's, so the position needs no direction; it is below 512 cells.
+fn rain_map_at(word: u32, aux: vec2<f32>) -> f32 {
+    let cells = ((word >> 17u) & 511u) + 1u;
+    let tile = vec2<f32>(f32(word & 31u), f32((word >> 5u) & 31u));
+    // 2^-level from its bits: a WGSL division need not be exact, and a tile's own points lie exactly on nodes.
+    let per_tile = f32(cells) * bitcast<f32>((127u - ((word >> 10u) & 7u)) << 23u);
+    let p = (tile + clamp(aux, vec2<f32>(0.0), vec2<f32>(1.0))) * per_tile;
+    let c = min(vec2<i32>(p), vec2<i32>(i32(cells) - 1));
+    let w = p - vec2<f32>(c);
+    let layer = i32((word >> 13u) & 7u);
+    let r00 = textureLoad(rain_map, c, layer, 0).r;
+    let r10 = textureLoad(rain_map, c + vec2<i32>(1, 0), layer, 0).r;
+    let r01 = textureLoad(rain_map, c + vec2<i32>(0, 1), layer, 0).r;
+    let r11 = textureLoad(rain_map, c + vec2<i32>(1, 1), layer, 0).r;
+    return mix(mix(r00, r10, w.x), mix(r01, r11, w.x), w.y);
+}
+
 // The climate at a fragment of a compact tile (presentation data): the bilinear interpolation of the tile's 9 x 9 texture at the
 // fragment's tile coordinates (`aux`, interpolated from the vertices). The f16 decode is exact. The texture holds the temperature at
 // sea level T0 (GEN-220): the fragment takes the lapse of its own height above the datum off it, `LAPSE_C_PER_M * max(h, 0)`. The datum is the reference
@@ -541,7 +561,12 @@ fn tile_climate(in: VsOut) -> vec2<f32> {
     let c01 = climate_texel(base, i00 + 9);
     let c11 = climate_texel(base, i00 + 10);
     let c = mix(mix(c00, c10, wx), mix(c01, c11, wx), wy);
-    return vec2<f32>(c.x - LAPSE_C_PER_M * max(in.height, 0.0), c.y);
+    // A far tile's own points are wider apart than the rain of a mountain range: it reads the planet's map.
+    var rain = c.y;
+    if ((tref.z & 65536u) != 0u) {
+        rain = rain_map_at(tref.z, in.aux);
+    }
+    return vec2<f32>(c.x - LAPSE_C_PER_M * max(in.height, 0.0), rain);
 }
 
 // The drivers at a fragment of a compact tile (presentation data): the bilinear interpolation of the tile's 9 x 9 driver block at the fragment's tile

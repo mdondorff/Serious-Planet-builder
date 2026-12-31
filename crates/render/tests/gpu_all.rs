@@ -54,6 +54,8 @@ mod gpu_preview;
 mod gpu_quad_split;
 #[path = "gpu_quadrants.rs"]
 mod gpu_quadrants;
+#[path = "gpu_rain_map.rs"]
+mod gpu_rain_map;
 #[path = "gpu_reference.rs"]
 mod gpu_reference;
 #[path = "gpu_relief_twin.rs"]

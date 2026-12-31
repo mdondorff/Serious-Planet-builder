@@ -324,6 +324,10 @@ pub struct WorldTerrain {
     /// The coarse level of W (ADR 0058): the summary of the stored bake, which answers the tiles that span more than one block.
     /// Made from the bake's own fields for an in-memory bake; `None` for a world without water.
     summary: Option<&'static planet_generators::water_summary::WaterSummary>,
+    /// Whether the lit frames draw the far tiles with the planet's rain map (REND-097; `--rain-map off`: each tile's own points).
+    rain_map_on: bool,
+    /// The rain map of the bake (GEN-243), read or made on the first call of [`WorldTerrain::rain_map`]; `None` inside when the world has none.
+    rain_map: std::sync::OnceLock<Option<Arc<planet_generators::rain_map::RainMap>>>,
     /// Whether the fields this world builds bound their tiles up to the sea level (the viewer's lit path: the water of a tile whose
     /// terrain the view culls must not be culled with it, `WaterBounded`). Off for every other run: plans and keys are unchanged.
     bound_water: bool,
@@ -517,6 +521,8 @@ impl WorldTerrain {
             ocean,
             floor,
             summary: summary_owned,
+            rain_map_on: true,
+            rain_map: Default::default(),
             bound_water: false,
             water_book: Default::default(),
             coupled: Default::default(),
@@ -631,6 +637,8 @@ impl WorldTerrain {
             ocean,
             floor,
             summary,
+            rain_map_on: true,
+            rain_map: Default::default(),
             bound_water: false,
             water_book: Default::default(),
             coupled: Default::default(),
@@ -677,6 +685,37 @@ impl WorldTerrain {
             None => default_world(o.seed, radius_m),
         };
         WorldTerrain::open(def, o.global_res)
+    }
+
+    /// This world with the rain map on or off (`--rain-map`).
+    pub fn with_rain_map(mut self, on: bool) -> WorldTerrain {
+        self.rain_map_on = on;
+        self
+    }
+
+    /// The planet's rain map (GEN-243): of the stored bake the record beside it (STRM-091), of a base in memory the map of the lattice the height field reads. `None` with the
+    /// map off, for a field that reads no bake, while the coupled lens is on (the climate then shows the run, GEN-043), and for a store without the record, which is reported once with the command that adds it.
+    pub fn rain_map(&self) -> Option<Arc<planet_generators::rain_map::RainMap>> {
+        if !self.rain_map_on || !self.has_bake || self.coupled_lens().is_some() {
+            return None;
+        }
+        self.rain_map
+            .get_or_init(|| {
+                let made = match (self.pack, self.store_world) {
+                    (Some(store), Some(world)) => planet_cache::global_store::load_rain_map(store, world, self.res),
+                    _ if planet_generators::rain_map::map_cells(self.src.res()).is_none() => Ok(None),
+                    _ => {
+                        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+                        planet_generators::rain_map::RainMap::of_lattice(self.src.as_ref(), &threads).map(Some)
+                    }
+                };
+                made.unwrap_or_else(|e| {
+                    eprintln!("note: far tiles draw their own rain, not the planet's rain map: {e}");
+                    None
+                })
+                .map(Arc::new)
+            })
+            .clone()
     }
 
     /// The same terrain with the pack's pre-filled coarse tiles ignored: every tile is generated on demand, as from an empty tile

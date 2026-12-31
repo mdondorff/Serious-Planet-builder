@@ -63,6 +63,7 @@ impl TerrainPlan {
             channel_atlas: _,
             surface_material: _,
             cover: _,
+            rain: _,
         } = self;
         let Camera { position: _, forward: _, up: _, fov_y_rad: _, aspect: _, near_m: _ } = self.camera;
         let c = &self.camera;
@@ -120,6 +121,11 @@ impl TerrainPlan {
         // The cover lines exist only for a plan with the cover part (REND-096).
         if let Some(cover) = &self.cover {
             s += &cover.to_text();
+            s.push('\n');
+        }
+        // The rain line exists only for a plan with the rain map (REND-097).
+        if let Some(rain) = &self.rain {
+            s += &rain.to_text();
             s.push('\n');
         }
         for n in &self.nodes {
@@ -183,6 +189,7 @@ impl TerrainPlan {
         let (mut size, mut view, mut cells, mut camera, mut vp, mut clear, mut range) = (None, None, None, None, None, None, None);
         let mut nodes = Vec::new();
         let mut lit = None;
+        let mut rain = None;
         let mut shore_ramp_per_m = 0.0f32;
         let mut water_lines: Vec<Vec<&str>> = Vec::new();
         let mut river_lines: Vec<Vec<&str>> = Vec::new();
@@ -220,6 +227,7 @@ impl TerrainPlan {
                 ["atlas", ..] | ["anode", ..] => atlas_lines.push(t.clone()),
                 ["smat", ..] | ["smatd", ..] | ["smatn", ..] => material_lines.push(t.clone()),
                 ["cover", ..] | ["cdraw", ..] => cover_lines.push(t.clone()),
+                ["rain", rest @ ..] => rain = Some(crate::rain_map::RainMapPart::from_tokens(rest)?),
                 ["node", id, "level", level, "origin", ox, oy, oz, "rel", rx, ry, rz, "morph", m, ms, me, "color", r, g, b, a, "mesh_key", key, tail @ ..] =>
                 {
                     // `shore_ramp <h32>` ended a node line from the first REND-030 until the ramp followed the fragment's distance: read
@@ -280,6 +288,7 @@ impl TerrainPlan {
                 Some(crate::surface_material::SurfaceMaterialPart::from_lines(&material_lines, node_count)?)
             },
             cover: if cover_lines.is_empty() { None } else { Some(crate::cover::CoverPlan::from_lines(&cover_lines)?) },
+            rain,
         })
     }
 

@@ -98,6 +98,7 @@ fn the_edge_masks_hold_the_vertices_of_an_edge_to_the_coarse_or_the_own_grid_and
         rivers: None,
         channel_atlas: None,
         surface_material: None,
+        rain: None,
         cover: None,
     };
     let tiles = [&cd, &fd];

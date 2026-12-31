@@ -920,6 +920,10 @@ fn generate_global(o: &Options, out: &mut dyn Write) -> Result<(), String> {
     } else {
         writeln!(out, "global wet floor: already stored under its current key, nothing recomputed").map_err(err)?;
     }
+    // The rain map (GEN-243, STRM-091) is part of the bake.
+    if report.rain_map_written {
+        writeln!(out, "global rain map: written, {:.1} s from the stored blocks", report.rain_map_seconds).map_err(err)?;
+    }
     // The coarse level of the water field (ADR 0058, STRM-025) is part of the bake.
     if report.summary_written {
         writeln!(

@@ -102,6 +102,8 @@ mod preview_brush;
 mod preview_drag;
 #[path = "preview_lines.rs"]
 mod preview_lines;
+#[path = "rain_map.rs"]
+mod rain_map;
 #[path = "regions.rs"]
 mod regions;
 #[path = "residency.rs"]

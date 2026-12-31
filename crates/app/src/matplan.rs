@@ -6,11 +6,13 @@ use planet_core::cube::TangentWarp;
 use planet_core::TileId;
 use planet_frame::look::file::SurfaceMaterialLook;
 use planet_frame::look::shading::ShadeView;
-use planet_frame::one_material::{apply_one_material_flags, AtlasCellRanges, TileDriverRanges};
+use planet_frame::one_material::{apply_one_material_flags, AtlasCellRanges, Iv, TileDriverRanges};
+use planet_frame::rain_map::RainMapPart;
 use planet_frame::surface_material::build_part;
 use planet_frame::TerrainPlan;
 use planet_generators::compact::compact_tile_field;
 use planet_generators::height::HeightField;
+use planet_generators::rain_map::{RainMap, RAIN_MAP_MAX_LEVEL};
 use planet_world_def::{BodyId, WorldDefinition};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -38,6 +40,8 @@ pub struct MaterialRules {
     bound_epoch: Option<u64>,
     /// Water nodes of the last part past the uniform's distinct levels (drawn with no liquid, never with another node's level).
     pub dropped: usize,
+    /// Far nodes of the last plan whose tile was built from other rain than the map's (REND-097): they read their own.
+    pub rain_stale: usize,
     /// Nodes flagged one-material on the last `attach_with_*` call (REND-094).
     pub one_material_flagged: usize,
 }
@@ -45,7 +49,41 @@ pub struct MaterialRules {
 /// The cache's tile count at which it starts over (a long flight visits more tiles than any frame draws).
 const MAX_TILES: usize = 65_536;
 
+/// Sets the rain map part of a lit plan (REND-097): the map, and the far nodes whose tile holds other rain than the map (`lookup` gives the tile's fingerprint; a tile it does not
+/// know is not stale). Without a map the part is `None`, and every tile reads its own rain.
+pub fn attach_rain(rain: Option<&Arc<RainMap>>, plan: &mut TerrainPlan, mut lookup: impl FnMut(TileId) -> Option<TileDriverRanges>) {
+    plan.rain = rain.filter(|_| plan.lit.is_some()).map(|map| {
+        let mut part = RainMapPart::new(map);
+        for (i, n) in plan.nodes.iter().enumerate().filter(|(_, n)| n.tile.level() <= RAIN_MAP_MAX_LEVEL) {
+            if lookup(n.tile).is_some_and(|r| map.agrees(n.tile, r.rain) == Some(false)) {
+                part.stale.push(i as u32);
+            }
+        }
+        part
+    });
+}
+
+/// The driver ranges of `tile` with the rain the map gives it, for the one-material flag (REND-094): the tile's own points do not bound what the map shows between them.
+fn with_map_rain(mut r: TileDriverRanges, rain: Option<&Arc<RainMap>>, tile: TileId) -> TileDriverRanges {
+    if let Some((lo, hi)) = rain.and_then(|m| m.range(tile)) {
+        r.prec_mm = r.prec_mm.union(Iv(f64::from(lo), f64::from(hi)));
+    }
+    r
+}
+
 impl MaterialRules {
+    /// Counts the stale far nodes of `plan` and reports the first of them when a plan has some after one that had none.
+    fn note_rain(&mut self, plan: &TerrainPlan) {
+        let before = self.rain_stale;
+        self.rain_stale = plan.rain.as_ref().map_or(0, |r| r.stale.len());
+        if let (0, Some(first)) = (before, plan.rain.as_ref().and_then(|r| r.stale.first())) {
+            eprintln!(
+                "warning: {} far tiles hold other rain than the planet's rain map and draw their own (REND-097), the first is {:?}: the map or the tiles were not made again after the rain changed",
+                self.rain_stale, plan.nodes[*first as usize].tile
+            );
+        }
+    }
+
     /// Names the geometry the next `attach*` calls read: a new definition with the same `epoch` differs in the surface-material table alone (the
     /// caller's promise, kept by `WorldTerrain::set_surface_material_only`), so the per-tile region types and ranges stay valid. Without a call the
     /// caches start over on every new definition, as before.
@@ -86,10 +124,6 @@ impl MaterialRules {
             plan.surface_material = None;
             return Ok(());
         };
-        if !wanted(look, view) {
-            plan.surface_material = None;
-            return Ok(());
-        }
         // The caches hold what the regions and the tiles' fields say, not the table: with a bound epoch they follow the epoch, else the definition.
         let first_fill = self.def.is_none();
         let same = match (self.geometry_epoch, self.bound_epoch) {
@@ -104,6 +138,10 @@ impl MaterialRules {
         }
         self.def = Some(Arc::clone(def));
         self.bound_epoch = self.geometry_epoch;
+        if !wanted(look, view) {
+            plan.surface_material = None;
+            return Ok(());
+        }
         let table = def.surface_material(body);
         let radius_m = def.body_radius(body).map_err(|e| e.to_string())?;
         if radius_m > planet_generators::surface_material::MAX_BREAKUP_RADIUS_M {
@@ -144,23 +182,33 @@ impl MaterialRules {
         def: &Arc<WorldDefinition>,
         body: BodyId,
         look: &SurfaceMaterialLook,
+        rain: Option<&Arc<RainMap>>,
         plan: &mut TerrainPlan,
-        lookup: impl FnMut(TileId) -> Option<TileDriverRanges>,
+        mut lookup: impl FnMut(TileId) -> Option<TileDriverRanges>,
     ) -> Result<(), String> {
         self.attach(def, body, look, plan)?;
+        attach_rain(rain, plan, &mut lookup);
+        self.note_rain(plan);
         if plan.surface_material.is_none() || !look.on {
             return Ok(());
         }
         self.record_atlas_ranges(plan);
         let table = def.surface_material(body);
         let atlas_ranges = &self.atlas_ranges;
-        let (flagged, _) = apply_one_material_flags(&table, plan, &self.last_types, lookup, |tile| atlas_ranges.get(&tile).copied());
+        let (flagged, _) = apply_one_material_flags(
+            &table,
+            plan,
+            &self.last_types,
+            |tile| lookup(tile).map(|r| with_map_rain(r, rain, tile)),
+            |tile| atlas_ranges.get(&tile).copied(),
+        );
         self.one_material_flagged = flagged;
         Ok(())
     }
 
     /// [`attach`](MaterialRules::attach) plus REND-094's per-tile one-material flag, computing and caching tile ranges on demand from `field`
     /// (for offscreen stills, perf scenes, and benches where tiles upload after planning).
+    #[allow(clippy::too_many_arguments)]
     pub fn attach_with_field(
         &mut self,
         def: &Arc<WorldDefinition>,
@@ -168,17 +216,27 @@ impl MaterialRules {
         look: &SurfaceMaterialLook,
         field: &dyn HeightField,
         radius_m: f64,
+        rain: Option<&Arc<RainMap>>,
         plan: &mut TerrainPlan,
     ) -> Result<(), String> {
         self.attach(def, body, look, plan)?;
-        if plan.surface_material.is_none() || !look.on {
-            return Ok(());
-        }
-        self.record_atlas_ranges(plan);
         let cells = plan.cells;
         if self.tile_ranges.len() > MAX_TILES {
             self.tile_ranges.clear();
         }
+        let tile_ranges = &mut self.tile_ranges;
+        let mut lookup = |tile: TileId| {
+            Some(*tile_ranges.entry((tile, cells)).or_insert_with(|| {
+                let ct = compact_tile_field(field, &TangentWarp, tile, cells, radius_m);
+                TileDriverRanges::from_compact_tile(&ct)
+            }))
+        };
+        attach_rain(rain, plan, &mut lookup);
+        self.note_rain(plan);
+        if plan.surface_material.is_none() || !look.on {
+            return Ok(());
+        }
+        self.record_atlas_ranges(plan);
         let table = def.surface_material(body);
         let tile_ranges = &mut self.tile_ranges;
         let atlas_ranges = &self.atlas_ranges;
@@ -191,6 +249,7 @@ impl MaterialRules {
                     let ct = compact_tile_field(field, &TangentWarp, tile, cells, radius_m);
                     TileDriverRanges::from_compact_tile(&ct)
                 }))
+                .map(|r| with_map_rain(r, rain, tile))
             },
             |tile| atlas_ranges.get(&tile).copied(),
         );

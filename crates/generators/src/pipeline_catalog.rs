@@ -633,7 +633,7 @@ pub fn stages() -> Vec<StageDef> {
             scope: StageScope::Global,
             summary: "Block-stored cube-sphere lattice (production 16,384 cells/face): `elevation_m`, `continent`, climate, ocean mask, water summary, relief `k`/`m`.",
             reads: &["world-definition", "continents-and-plates", "shelf-bathymetry", "orographic-climate", "arid-class-rules"],
-            outputs: &["GlobalGrid (cpu-global-coarse-v1)", "OceanLattice", "WaterSummary", "ReliefChannels (k, m)"],
+            outputs: &["GlobalGrid (cpu-global-coarse-v1)", "OceanLattice", "WaterSummary", "RainMap", "ReliefChannels (k, m)"],
             version_pins: &["global_bake", "reader_bilinear", "reader_c1", "climate", "relief_channels", "stage_key"],
             probe_hooks: &[],
             active_when: "height_field != cpu-ref-height-v2",

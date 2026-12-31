@@ -242,6 +242,8 @@ struct Extra {
     material: Option<Vec<u8>>,
     /// The node records (`terrain::node_record_bytes`), one per probe record for the probes that read their node; one zero record when absent.
     nodes: Option<Vec<u8>>,
+    /// The rain map (REND-097): its cells and its codes, uploaded as the renderer does; one zero node a face when absent.
+    rain: Option<(u32, Vec<u16>)>,
     /// SPIKE-161 (b): the module's `sm_mean` generated from this packed table.
     gen_table: Option<Vec<u8>>,
 }
@@ -306,6 +308,14 @@ fn run_with(
                     multisampled: false,
                 },
             ),
+            entry_layout(
+                16,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+            ),
             entry_layout(1, storage(true)),
             entry_layout(8, storage(true)),
             entry_layout(9, storage(false)),
@@ -357,6 +367,24 @@ fn run_with(
         &atlas_bytes,
     );
     let atlas_view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
+    let (rain_edge, rain_codes) = extra.rain.as_ref().map_or((1, vec![0u16; 6]), |(cells, codes)| (cells + 1, codes.clone()));
+    let rain = device.create_texture_with_data(
+        &ctx.queue,
+        &wgpu::TextureDescriptor {
+            label: Some("ground-probe-rain-map"),
+            size: wgpu::Extent3d { width: rain_edge, height: rain_edge, depth_or_array_layers: 6 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        &rain_codes.iter().flat_map(|c| c.to_le_bytes()).collect::<Vec<u8>>(),
+    );
+    let rain_view =
+        rain.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
     let material_bytes = extra.material.clone().unwrap_or_else(|| vec![0u8; crate::material::MATERIAL_TABLE_BYTES]);
     let material_buffer = init("ground-probe-material", &material_bytes, wgpu::BufferUsages::UNIFORM);
     let node_bytes = extra.nodes.clone().unwrap_or_else(|| vec![0u8; crate::terrain::NODE_BYTES as usize]);
@@ -368,6 +396,7 @@ fn run_with(
             wgpu::BindGroupEntry { binding: 0, resource: globals_buffer.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: nodes_buffer.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&atlas_view) },
+            wgpu::BindGroupEntry { binding: 16, resource: wgpu::BindingResource::TextureView(&rain_view) },
             wgpu::BindGroupEntry { binding: 8, resource: probes.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 9, resource: results.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 10, resource: material_buffer.as_entire_binding() },
@@ -459,6 +488,20 @@ pub fn probe_tile_climate(ctx: &GpuContext, words: &[u32; TEXELS], water_level_m
     let mut globals = vec![0u8; GLOBALS_BYTES as usize];
     globals[96..100].copy_from_slice(&water_level_m.to_le_bytes());
     run(ctx, "probe_climate", &globals, &block, &records, cases.len()).into_iter().map(|r| [r[0][0], r[0][1]]).collect()
+}
+
+/// Evaluate the shader's `tile_climate` for a node with the rain word `word` (REND-097, `RainMapPart::word`) over the map `map` and a slot whose climate block is zero, at each `(u, v)` of
+/// `cases`: the precipitation in millimetres a year.
+pub fn probe_rain_map(ctx: &GpuContext, map: &planet_generators::rain_map::RainMap, word: u32, cases: &[[f32; 2]]) -> Vec<f32> {
+    let block = vec![0u32; (SLOT_TEXEL_OFFSET / 4) as usize];
+    let mut records: Vec<f32> = Vec::with_capacity(cases.len() * RECORD);
+    for c in cases {
+        records.extend([c[0], c[1]]);
+        records.resize(records.len() + RECORD - 2, 0.0);
+    }
+    let extra = Extra { refs: vec![0, 0, word, 0], rain: Some((map.cells(), map.codes().to_vec())), ..Extra::default() };
+    let globals = vec![0u8; GLOBALS_BYTES as usize];
+    run_with(ctx, 32, "probe_climate", &globals, &block, &records, cases.len(), &extra).into_iter().map(|r| r[0][1]).collect()
 }
 
 /// One read of the fine-channel atlas (STRM-090): the slot word of the node (lane y of its tile reference), the tile coordinates and the morph factor.

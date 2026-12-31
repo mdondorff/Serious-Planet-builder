@@ -17,6 +17,8 @@ pub struct TileResource<'a> {
 
 #[derive(Debug, PartialEq)]
 pub enum ExecError {
+    /// The plan names a rain map (its key) that it does not carry and that is not resident (REND-097).
+    MissingRainMap(u64),
     MissingTile(TileId),
     BadResource {
         id: TileId,
@@ -144,6 +146,9 @@ impl fmt::Display for ExecError {
             }
             ExecError::MaskedNode(id) => {
                 write!(f, "the reference renderer cannot stitch edges, but the plan gives {id:?} edge masks (a capped neighbour, ADR 0074)")
+            }
+            ExecError::MissingRainMap(key) => {
+                write!(f, "the plan draws the rain map {key:016x}, which it does not carry and which is not resident")
             }
             ExecError::MissingTile(id) => write!(f, "the plan draws tile {id:?} but no resource for it was supplied"),
             ExecError::BadResource { id, expected, got } => write!(f, "tile {id:?}: expected {expected} height samples, got {got}"),

@@ -32,6 +32,7 @@ use planet_generators::ocean::{
     analyse_block, ocean_bits, parallel_map, BlockAnalysis, CubeIndex, OceanBits, OceanError, OceanLattice, OceanMerger, OceanTable,
     OCEAN_IMPLEMENTATION_ID,
 };
+use planet_generators::rain_map::{map_cells, rain_code, RainMap, RAIN_MAP_VERSION};
 use planet_generators::stage::{FieldGraph, FieldSpec, Scope, Stage};
 use planet_generators::water_summary::{summarize_block, SummaryCell, SummaryError, WaterSummary, SUMMARY_IMPLEMENTATION_ID};
 use planet_generators::wet_floor::{
@@ -71,6 +72,12 @@ pub const FLOOR_CODEC_VERSION: u8 = 1;
 
 /// The kind byte of the water summary of the global bake (ADR 0058): the coarse level of the water field.
 pub const KIND_GLOBAL_WATER_SUMMARY: u8 = Kind::GlobalWaterSummary as u8;
+
+/// The kind byte of the rain map of the global bake (GEN-243, STRM-091).
+pub const KIND_GLOBAL_RAIN_MAP: u8 = Kind::GlobalRainMap as u8;
+
+/// Version of the rain map payload layout. History: 1 = the bake's resolution, the f16 codes as a low-byte plane then a high-byte plane, LZ4 block.
+pub const RAIN_MAP_CODEC_VERSION: u8 = 1;
 
 /// Version of the summary payload layout. History: 1 = one flag byte per cell, then the band elevations as a byte-shuffled `f32`
 /// plane, LZ4 block. 2 (ADR 0071) = the same, then the lowest wet floor of each cell as a low-byte plane and a high-byte plane.
@@ -134,6 +141,10 @@ pub enum BlockCodecError {
     SummaryVersion(u8),
     /// A water summary that makes no grid, or whose cells are not what this version writes.
     Summary(String),
+    /// A rain map of another codec version.
+    RainMapVersion(u8),
+    /// A rain map that is none of a bake's.
+    RainMap(String),
 }
 
 impl std::fmt::Display for BlockCodecError {
@@ -159,6 +170,8 @@ impl std::fmt::Display for BlockCodecError {
             BlockCodecError::HorizonAzimuths(a) => write!(f, "{a} azimuths in a coarse horizon block: 1 to {MAX_AZIMUTHS}"),
             BlockCodecError::SummaryVersion(v) => write!(f, "water summary codec version {v}, this build reads {SUMMARY_CODEC_VERSION}"),
             BlockCodecError::Summary(why) => write!(f, "the water summary is not valid: {why}"),
+            BlockCodecError::RainMapVersion(v) => write!(f, "rain map codec version {v}, this build reads {RAIN_MAP_CODEC_VERSION}"),
+            BlockCodecError::RainMap(why) => write!(f, "the rain map is not valid: {why}"),
         }
     }
 }
@@ -408,6 +421,49 @@ pub fn decode_summary(bytes: &[u8]) -> Result<WaterSummary, BlockCodecError> {
         return Err(BlockCodecError::Summary("a cell has a flag bit this version does not know".into()));
     }
     Ok(out)
+}
+
+/// Bytes of the rain map payload's header.
+const RAIN_MAP_HEADER_LEN: usize = 9;
+
+/// Encode the rain map of a bake of `res` cells: `codec version (u8) | res (u32 LE) | raw length (u32 LE) | LZ4 block` of the `6 (cells + 1)^2` f16 codes as a plane of low bytes and a plane of high bytes.
+pub fn encode_rain_map(res: u32, map: &RainMap) -> Vec<u8> {
+    let codes = map.codes();
+    let mut raw = Vec::with_capacity(2 * codes.len());
+    raw.extend(codes.iter().map(|c| c.to_le_bytes()[0]));
+    raw.extend(codes.iter().map(|c| c.to_le_bytes()[1]));
+    let mut out = Vec::with_capacity(RAIN_MAP_HEADER_LEN + raw.len() / 2);
+    out.push(RAIN_MAP_CODEC_VERSION);
+    out.extend_from_slice(&res.to_le_bytes());
+    out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+    out.extend_from_slice(&lz4_flex::compress(&raw));
+    out
+}
+
+/// Decode a rain map payload into the bake's resolution and the map; it refuses what [`encode_rain_map`] would not write, the sizes before anything is allocated.
+pub fn decode_rain_map(bytes: &[u8]) -> Result<(u32, RainMap), BlockCodecError> {
+    if bytes.len() < RAIN_MAP_HEADER_LEN {
+        return Err(BlockCodecError::Short);
+    }
+    if bytes[0] != RAIN_MAP_CODEC_VERSION {
+        return Err(BlockCodecError::RainMapVersion(bytes[0]));
+    }
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes"));
+    let (res, claimed) = (word(1), word(5));
+    let cells = map_cells(res)
+        .filter(|_| u64::from(res) <= MAX_TILED_RES)
+        .ok_or_else(|| BlockCodecError::RainMap(format!("a bake of {res} cells holds no rain map")))?;
+    let n = 6 * (cells as usize + 1) * (cells as usize + 1);
+    let expected = 2 * n as u64;
+    if u64::from(claimed) != expected {
+        return Err(BlockCodecError::RawLength { claimed, expected });
+    }
+    let raw = lz4_flex::decompress(&bytes[RAIN_MAP_HEADER_LEN..], claimed as usize).map_err(|e| BlockCodecError::Lz4(e.to_string()))?;
+    if raw.len() as u64 != expected {
+        return Err(BlockCodecError::Truncated { got: raw.len(), expected });
+    }
+    let map = RainMap::from_codes(cells, (0..n).map(|i| u16::from_le_bytes([raw[i], raw[n + i]])).collect());
+    Ok((res, map.map_err(BlockCodecError::RainMap)?))
 }
 
 impl From<SummaryError> for BlockCodecError {
@@ -1184,6 +1240,44 @@ impl GlobalWorld {
         })
     }
 
+    /// The inputs of the content key of the rain map of the bake of `res` cells (GEN-243, STRM-091): kind 22, the root tile of face 0, the bake's stage key as its source (so a bake
+    /// with other rain has another map), `res` under tag 4, an empty read set.
+    pub fn rain_map_key_inputs(&self, res: u32) -> KeyInputs {
+        KeyInputs {
+            kind: Kind::GlobalRainMap,
+            hash_version: HASH_VERSION,
+            generator_version: GLOBAL_VERSION,
+            implementation_id: format!("rain-map-v{RAIN_MAP_VERSION}"),
+            face_mapping_id: TangentWarp.id().to_string(),
+            body: self.body,
+            body_params: self.body_params(),
+            tile: GlobalWorld::summary_tile(),
+            source: Some(self.stage_key(res)),
+            output_params: BTreeMap::from([(PARAM_GRID_RES, res.to_le_bytes().to_vec())]),
+            reads: Vec::new(),
+        }
+    }
+
+    pub fn rain_map_key(&self, res: u32) -> CacheKey {
+        cache_key(&self.rain_map_key_inputs(res))
+    }
+
+    /// The record of the rain map of the bake of `res` cells.
+    pub fn rain_map_record(&self, res: u32, map: &RainMap) -> Result<Record, BlockCodecError> {
+        if map_cells(res) != Some(map.cells()) {
+            return Err(BlockCodecError::RainMap(format!("a map of {} cells is not of a {res}-cell bake", map.cells())));
+        }
+        Ok(Record {
+            key: self.rain_map_key(res),
+            kind: KIND_GLOBAL_RAIN_MAP,
+            tile: GlobalWorld::summary_tile(),
+            generator_version: GLOBAL_VERSION,
+            hash_version: HASH_VERSION,
+            node_set_id: self.node_set_id,
+            payload: encode_rain_map(res, map),
+        })
+    }
+
     /// The record of a block of ocean bits.
     pub fn ocean_record(&self, tile: TileId, bits: &OceanBits) -> Result<Record, BlockCodecError> {
         channel_record::<OceanChannel>(self, tile, bits.cells, bits)
@@ -1196,6 +1290,7 @@ impl GlobalWorld {
             && record.kind != KIND_GLOBAL_OCEAN
             && record.kind != KIND_GLOBAL_WET_FLOOR
             && record.kind != KIND_GLOBAL_WATER_SUMMARY
+            && record.kind != KIND_GLOBAL_RAIN_MAP
             && record.kind != KIND_GLOBAL_RELIEF
             && record.kind != KIND_GLOBAL_CLASS_WEIGHTS
             && record.kind != Kind::LayerFace as u8
@@ -1618,6 +1713,9 @@ pub struct GlobalBuildReport {
     pub summary_written: bool,
     pub summary_seconds: f64,
     pub summary_bytes: usize,
+    /// Whether this run wrote the rain map (GEN-243; `false`: it was already stored under its current key, or the bake holds none), and the seconds that took.
+    pub rain_map_written: bool,
+    pub rain_map_seconds: f64,
     /// Floor blocks (the wet-floor channel, ADR 0071) written by this run, and the seconds the channel took.
     pub floor_written: usize,
     pub floor_seconds: f64,
@@ -1787,12 +1885,17 @@ pub fn build_global(
         summary_written: false,
         summary_seconds: 0.0,
         summary_bytes: 0,
+        rain_map_written: false,
+        rain_map_seconds: 0.0,
         floor_written: 0,
         floor_seconds: 0.0,
     };
     let Some(mut merger) = merger else {
         write_floors_if_missing(dir, world, res, threads, &mut writer, &mut report)?;
         write_summary_if_missing(dir, world, res, threads, &mut writer, &mut report)?;
+        if map_cells(res).is_some() {
+            write_rain_map_if_missing(dir, world, res, threads, &mut writer, &mut report)?;
+        }
         writer.finish()?;
         return Ok(report);
     };
@@ -1828,6 +1931,9 @@ pub fn build_global(
     report.ocean_seconds = started.elapsed().as_secs_f64();
     write_floors_if_missing(dir, world, res, threads, &mut writer, &mut report)?;
     write_summary_if_missing(dir, world, res, threads, &mut writer, &mut report)?;
+    if map_cells(res).is_some() {
+        write_rain_map_if_missing(dir, world, res, threads, &mut writer, &mut report)?;
+    }
     writer.finish()?;
     Ok(report)
 }
@@ -1930,6 +2036,82 @@ fn write_floors_if_missing(
         }
     }
     report.floor_seconds = started.elapsed().as_secs_f64();
+    Ok(())
+}
+
+/// The rain map of a stored bake, computed from its stored sample blocks (GEN-243): the known answer of a bake and the reference of [`verify_global`]. A pure function of the stored
+/// blocks, so the thread count changes nothing. An error for a bake whose lattice holds no map.
+pub fn rain_map_of_store(store: &TileStore, world: &GlobalWorld, res: u32, threads: usize) -> Result<RainMap, GlobalBuildError> {
+    let (level, cells) = world.layout(res)?;
+    let map = map_cells(res).ok_or_else(|| BlockCodecError::RainMap(format!("a bake of {res} cells holds no rain map")))?;
+    let (edge, step) = (map as usize + 1, res / map);
+    let total = 6usize << (2 * u32::from(level));
+    let mut codes = vec![0u16; 6 * edge * edge];
+    let batch_n = batch_blocks_of(cells, threads, OCEAN_READ_BYTES_PER_VERTEX);
+    let mut tiles = (0..total).map(|i| tile_at(level, i));
+    // The nodes of the map on the vertices of a block along one axis: (vertex, node).
+    let nodes = |b: u32| {
+        (0..=cells).filter(move |k| (b * cells + k).is_multiple_of(step)).map(move |k| (k as usize, ((b * cells + k) / step) as usize))
+    };
+    loop {
+        let batch: Vec<TileId> = tiles.by_ref().take(batch_n).collect();
+        if batch.is_empty() {
+            return RainMap::from_codes(map, codes).map_err(|e| BlockCodecError::RainMap(e).into());
+        }
+        let results = parallel_map(&batch, threads.min(batch_n), &|t| -> Result<Vec<(usize, u16)>, GlobalBuildError> {
+            let samples = stored_block(store, world, *t, cells)?;
+            let mut out = Vec::new();
+            for (l, j) in nodes(t.y()) {
+                for (k, i) in nodes(t.x()) {
+                    let s = &samples[l * (cells as usize + 1) + k];
+                    out.push(((t.face().0 as usize * edge + j) * edge + i, rain_code(s.precipitation_mm)));
+                }
+            }
+            Ok(out)
+        });
+        for r in results {
+            for (at, code) in r? {
+                codes[at] = code;
+            }
+        }
+    }
+}
+
+/// The stored rain map of the bake of `res` cells in `store`: `Ok(None)` when the bake holds none, an error naming the record and the command that adds it when it is missing or damaged.
+pub fn load_rain_map(store: &TileStore, world: &GlobalWorld, res: u32) -> Result<Option<RainMap>, ReadError> {
+    if map_cells(res).is_none() {
+        return Ok(None);
+    }
+    let key = world.rain_map_key(res);
+    let what = |why: String| ReadError::Source(format!("rain map (record kind {KIND_GLOBAL_RAIN_MAP}) key {key}: {why}"));
+    let rec = store.get(KIND_GLOBAL_RAIN_MAP, GlobalWorld::summary_tile(), key).map_err(|e| what(e.to_string()))?.ok_or_else(|| {
+        what("not stored under the current key (add it with `generate --global-dir DIR`, which writes only what is missing)".into())
+    })?;
+    let (of, map) = decode_rain_map(&rec.payload).map_err(|e| what(e.to_string()))?;
+    if of != res {
+        return Err(what(format!("it is of a {of}-cell bake, not of {res} cells")));
+    }
+    Ok(Some(map))
+}
+
+/// Write the rain map if the store does not hold it under its current key, as [`write_summary_if_missing`] does the summary.
+fn write_rain_map_if_missing(
+    dir: &Path,
+    world: &GlobalWorld,
+    res: u32,
+    threads: usize,
+    writer: &mut PackWriter,
+    report: &mut GlobalBuildReport,
+) -> Result<(), GlobalBuildError> {
+    writer.write_index()?;
+    let store = TileStore::open(dir, world.params())?;
+    if load_rain_map(&store, world, res).is_ok() {
+        return Ok(());
+    }
+    let started = Instant::now();
+    writer.append(&world.rain_map_record(res, &rain_map_of_store(&store, world, res, threads)?)?)?;
+    report.rain_map_seconds = started.elapsed().as_secs_f64();
+    report.rain_map_written = true;
     Ok(())
 }
 
@@ -2487,6 +2669,47 @@ fn verify_summary_record(store: &TileStore, world: &GlobalWorld, stored: &crate:
     }
 }
 
+/// The rule of [`verify_global`] for the rain map: under its key it carries the world's metadata and equals the map recomputed from the stored blocks.
+fn verify_rain_map_record(store: &TileStore, world: &GlobalWorld, stored: &crate::pack::Stored, report: &mut VerifyReport) {
+    let r = &stored.record;
+    let where_ = format!("{}: rain map key {} at offset {}", stored.pack, r.key, stored.offset);
+    let (res, kept) = match decode_rain_map(&r.payload) {
+        Ok(m) => m,
+        Err(e) => {
+            report.unreadable.push(format!("{where_}: {e}"));
+            return;
+        }
+    };
+    let metadata_current = r.generator_version == GLOBAL_VERSION && r.hash_version == HASH_VERSION && r.node_set_id == world.node_set_id;
+    if world.rain_map_key(res) != r.key || r.tile != GlobalWorld::summary_tile() {
+        if metadata_current {
+            report.unexplained_stale += 1;
+        } else {
+            report.stale += 1;
+        }
+        return;
+    }
+    let mismatch = |detail: String| Mismatch { tile: r.tile, key: r.key, pack: stored.pack.clone(), offset: stored.offset, detail };
+    if !metadata_current {
+        report.mismatches.push(mismatch(
+            "the key is the world's but the record disagrees with it in its versions or node set id: the record was written wrongly".into(),
+        ));
+        return;
+    }
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    match rain_map_of_store(store, world, res, threads) {
+        Err(e) => report.unreadable.push(format!("{where_}: the map cannot be recomputed from the stored blocks: {e}")),
+        Ok(fresh) => match fresh.codes().iter().zip(kept.codes()).position(|(a, b)| a != b) {
+            None => report.matching += 1,
+            Some(i) => report.mismatches.push(mismatch(format!(
+                "node {i}: stored code {:#06x}, recomputed {:#06x}: an input of the map is missing from its key",
+                kept.codes()[i],
+                fresh.codes()[i]
+            ))),
+        },
+    }
+}
+
 /// Verify `sample` evenly spaced block records of the store (all of them when `sample` is 0) against regeneration: the
 /// same rules as for height tiles (STRM-004): every record is decoded first; a record under the key the world gives must carry
 /// the world's metadata and equal its regeneration bit for bit; a record under another key is stale (explained when its
@@ -2517,6 +2740,10 @@ pub fn verify_global(store: &TileStore, world: &GlobalWorld, sample: usize) -> V
         }
         if r.kind == KIND_GLOBAL_WATER_SUMMARY {
             verify_summary_record(store, world, &stored, &mut report);
+            continue;
+        }
+        if r.kind == KIND_GLOBAL_RAIN_MAP {
+            verify_rain_map_record(store, world, &stored, &mut report);
             continue;
         }
         if r.kind != KIND_GLOBAL_BLOCK {
