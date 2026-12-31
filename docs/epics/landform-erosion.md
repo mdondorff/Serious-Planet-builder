@@ -25,7 +25,7 @@ Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes 
 | O9 | K2 drivers in the production bake; one bake path | K5 runs with `Drivers::default()` in `solve_region` (uniform K, U, runoff); legacy paths hid it | a K1-K8 audit finds no silent default; arid erodes less than humid; legacy paths removed | done (S-Erosion-8) |
 | O10 | Bake-side grid and valley causes | faults the O8 bake would store | no base pit or flat land shelf, graded valleys, no spill square or lake step, a seam rule | done (S-Erosion-9) |
 | O8 | Store schema, edit model, planet sign-off | disk stores are stale | schema final, edit ADR updated, 12 GB bake, 20-minute flight signed | open |
-| O11 | Hand over underwater erosion and sealess planets | erosion stops at the sea level | each done or in its own epic or sprint; this epic MUST NOT close before (owner) | open |
+| O11 | Hand over underwater erosion and sealess planets | erosion stops at the sea level | both are done or have their own epic or sprint; until then this epic MUST NOT close (owner) | open |
 
 ## Open tensions and guardrails
 - O3 judged at 400 m-1 km slant range; viewer frame time unchanged.
