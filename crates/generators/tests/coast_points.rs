@@ -35,17 +35,31 @@ fn island(radius_km: f64) -> (impl Fn(Vec3) -> f64 + Sync, impl Fn(f64) -> Vec3)
     (field, off)
 }
 
-/// The distance in km from the beach at which the floor reaches the break depth.
+/// The width in km of the shelf of a round island of `radius_km`.
 fn shelf_km(radius_km: f64) -> f64 {
-    shelf_at(radius_km, 0.0, 1.0)
+    let (field, off) = island(radius_km);
+    let points = CoastPoints::build(&field, &|_| 0.0, ShelfProfile::earth(), R_KM, 7, 2);
+    assert!(!points.is_empty(), "the island of {radius_km} km is found");
+    break_km(&points, &off, 1.0)
+}
+
+/// Earth's profile without the wandering and the rounding of the seams: the widths alone.
+fn sharp() -> ShelfProfile {
+    let islands = IslandShelf { wander_share: 0.0, seam_km: 0.0, ..IslandShelf::earth() };
+    ShelfProfile { islands, ..ShelfProfile::earth() }
+}
+
+/// The distance in km from the beach at which the floor reaches the break depth, in a sea of `share` of the usual depth.
+fn break_km(points: &CoastPoints, off: &dyn Fn(f64) -> Vec3, share: f64) -> f64 {
+    (1..2000).map(|k| f64::from(k) * 0.1).find(|&km| points.floor_m(off(km), share * depth(km)) <= -130.0).expect("the shelf ends")
 }
 
 /// The same for a margin `activity` and a sea of `share` of the usual depth.
 fn shelf_at(radius_km: f64, activity: f64, share: f64) -> f64 {
     let (field, off) = island(radius_km);
-    let points = CoastPoints::build(&field, &|_| activity, ShelfProfile::earth(), R_KM, 2);
+    let points = CoastPoints::build(&field, &|_| activity, sharp(), R_KM, 7, 2);
     assert!(!points.is_empty(), "the island of {radius_km} km is found");
-    (1..2000).map(|k| f64::from(k) * 0.1).find(|&km| points.floor_m(off(km), share * depth(km)) <= -130.0).expect("the shelf ends")
+    break_km(&points, &off, share)
 }
 
 // spec: GEN-118
@@ -82,6 +96,12 @@ fn the_parameters_of_the_island_shelf_are_validated() {
         IslandShelf { variation: (1.2, 1.6), ..earth },
         IslandShelf { variation: (0.5, f64::INFINITY), ..earth },
         IslandShelf { cone_depth: -0.04, ..earth },
+        IslandShelf { basin_depth_m: 100.0, ..earth },
+        IslandShelf { basin_depth_m: 5000.0, ..earth },
+        IslandShelf { basin_range: (0.2, 0.2), ..earth },
+        IslandShelf { wander_share: 0.5, ..earth },
+        IslandShelf { wander_km: 0.0, ..earth },
+        IslandShelf { seam_km: -1.0, ..earth },
     ] {
         let profile = ShelfProfile { islands: bad, ..ShelfProfile::earth() };
         assert!(std::panic::catch_unwind(|| ShelfProfile::new(profile)).is_err(), "{bad:?} is refused");
@@ -92,7 +112,7 @@ fn the_parameters_of_the_island_shelf_are_validated() {
 #[test]
 fn an_island_between_the_nodes_of_the_lattice_has_no_wall_at_its_beach() {
     let (field, off) = island(4.0);
-    let points = CoastPoints::build(&field, &|_| 0.0, ShelfProfile::earth(), R_KM, 2);
+    let points = CoastPoints::build(&field, &|_| 0.0, ShelfProfile::earth(), R_KM, 7, 2);
     let lattice = planet_generators::coast::CoastLattice::build(&field, &|_| 0.0, 512, 170.0, R_KM, 2);
     assert_eq!(lattice.read(off(2.0)).0, 170.0, "the 20 km lattice does not see this island: the case the points are for");
     let mut last = 0.0;
@@ -109,7 +129,7 @@ fn an_island_between_the_nodes_of_the_lattice_has_no_wall_at_its_beach() {
 #[test]
 fn an_island_that_no_sample_hits_still_stands_on_a_slope() {
     // No point at all: the field nearly surfaces, or its island is smaller than the samples.
-    let points = CoastPoints::build(&|_| -1.0, &|_| 0.0, ShelfProfile { coast_lattice_cells: 16, ..ShelfProfile::earth() }, R_KM, 2);
+    let points = CoastPoints::build(&|_| -1.0, &|_| 0.0, ShelfProfile { coast_lattice_cells: 16, ..ShelfProfile::earth() }, R_KM, 7, 2);
     assert!(points.is_empty());
     let d = off_node();
     assert_eq!(points.floor_m(d, 0.0), 0.0, "the floor meets the land at sea level");
@@ -184,7 +204,7 @@ fn the_floor_of_the_field_is_continuous_and_meets_the_land() {
 fn the_floor_is_the_same_bits_on_any_thread_count() {
     let (field, _) = island(40.0);
     let shelf = ShelfProfile { coast_lattice_cells: 64, ..ShelfProfile::earth() };
-    let build = |threads| CoastPoints::build(&field, &|d: Vec3| d.y.clamp(0.0, 1.0), shelf, R_KM, threads);
+    let build = |threads| CoastPoints::build(&field, &|d: Vec3| d.y.clamp(0.0, 1.0), shelf, R_KM, 7, threads);
     let (one, five) = (build(1), build(5));
     assert_eq!((one.len(), one.bytes()), (five.len(), five.bytes()));
     let c = off_node();
@@ -193,4 +213,98 @@ fn the_floor_is_the_same_bits_on_any_thread_count() {
         let sea = -field(d);
         assert_eq!(one.floor_m(d, sea).to_bits(), five.floor_m(d, sea).to_bits(), "point {i}");
     }
+}
+
+// spec: GEN-118
+#[test]
+fn a_bay_widens_its_shelf() {
+    // A round sea of 120 km radius in land all around: its coast sees more land than a straight one.
+    let c = off_node();
+    let east = Vec3::new(0.0, 0.0, 1.0).cross(c).normalized();
+    let field = |d: Vec3| -depth(120.0 - libm::acos(d.dot(c).clamp(-1.0, 1.0)) * R_KM);
+    let off = |km: f64| c * libm::cos((120.0 - km) / R_KM) + east * libm::sin((120.0 - km) / R_KM);
+    let width = |bay_widening: f64| {
+        let islands = IslandShelf { bay_widening, ..sharp().islands };
+        break_km(&CoastPoints::build(&field, &|_| 0.0, ShelfProfile { islands, ..sharp() }, R_KM, 7, 2), &off, 1.0)
+    };
+    let (plain, widened) = (width(0.0), width(0.4));
+    println!("SHELF of a round bay: {plain:.1} km without the widening, {widened:.1} km with it");
+    assert!(widened > 1.04 * plain && widened < 1.4 * plain, "a bay's shelf is wider: {plain} to {widened} km");
+}
+
+// spec: GEN-118
+#[test]
+fn a_smaller_planet_keeps_the_widths_in_km() {
+    let small = 3000.0;
+    let c = off_node();
+    let east = Vec3::new(0.0, 0.0, 1.0).cross(c).normalized();
+    // The continent value follows the angle: the same distance in km is a deeper sea.
+    let at = |km: f64| depth(km * R_KM / small);
+    let field = |d: Vec3| -at(libm::acos(d.dot(c).clamp(-1.0, 1.0)) * small - 30.0);
+    let points = CoastPoints::build(&field, &|_| 0.0, sharp(), small, 7, 2);
+    let off = |km: f64| c * libm::cos((30.0 + km) / small) + east * libm::sin((30.0 + km) / small);
+    let km = (1..2000).map(|k| f64::from(k) * 0.1).find(|&km| points.floor_m(off(km), at(km)) <= -130.0).expect("the shelf ends");
+    let earth = shelf_at(30.0, 0.0, 1.0);
+    println!("SHELF of an island of 30 km radius: {earth:.1} km on Earth's radius, {km:.1} km on a radius of {small} km");
+    assert!((km / earth - 1.0).abs() < 0.08, "the width is a length, not an angle: {earth} and {km} km");
+}
+
+// spec: GEN-118
+#[test]
+fn the_floor_beyond_the_slopes_follows_the_continent_value() {
+    let points = CoastPoints::build(&|_| -1.0, &|_| 0.0, ShelfProfile { coast_lattice_cells: 16, ..ShelfProfile::earth() }, R_KM, 7, 2);
+    let at = |sea: f64| points.floor_m(off_node(), sea);
+    assert!((at(0.045) + 1500.0).abs() < 200.0, "a shallow field is a basin of 1,500 m: {}", at(0.045));
+    assert_eq!(at(0.25), -4500.0, "a deep one is the abyss");
+    assert!((5..25).all(|k| at(f64::from(k + 1) * 0.01) <= at(f64::from(k) * 0.01)), "deeper in the field is no shallower ground");
+}
+
+// spec: GEN-118
+#[test]
+fn the_line_where_two_shelves_meet_is_rounded_and_wanders() {
+    // Two islands 90 km apart: their slopes meet between them. The sea's depth is one value, so that the points alone shape the ground.
+    let c = off_node();
+    let east = Vec3::new(0.0, 0.0, 1.0).cross(c).normalized();
+    let north = c.cross(east);
+    let place = |x: f64, y: f64| (c + east * (x / R_KM) + north * (y / R_KM)).normalized();
+    let (a, b) = (place(-45.0, 0.0), place(45.0, 0.0));
+    let near = |d: Vec3, p: Vec3| libm::acos(d.dot(p).clamp(-1.0, 1.0)) * R_KM - 12.0;
+    let field = |d: Vec3| -depth(near(d, a).min(near(d, b)));
+    let build = |islands: IslandShelf, seed: u64| {
+        CoastPoints::build(&field, &|_| 0.0, ShelfProfile { islands, ..ShelfProfile::earth() }, R_KM, seed, 2)
+    };
+    let sea = 0.06;
+    // The strongest change of slope over 1 km across the line, and where the line lies, at a distance `y` along it.
+    let bend = |p: &CoastPoints, y: f64| {
+        let h = |x: f64| p.floor_m(place(x, y), sea) / 1000.0;
+        (-150..=150)
+            .map(|k| f64::from(k) * 0.1)
+            .map(|x| (h(x + 1.0) + h(x - 1.0) - 2.0 * h(x), x))
+            .max_by(|p, q| p.0.total_cmp(&q.0))
+            .expect("a line")
+    };
+    let earth = IslandShelf::earth();
+    let ruled = build(IslandShelf { wander_share: 0.0, seam_km: 0.0, ..earth }, 7);
+    let made = build(earth, 7);
+    let along: Vec<f64> = (-8..=8).map(|k| f64::from(k) * 2.5).collect();
+    let worst = |p: &CoastPoints| along.iter().map(|&y| bend(p, y).0).fold(0.0, f64::max);
+    let spread = |p: &CoastPoints| {
+        let x: Vec<f64> = along.iter().map(|&y| bend(p, y).1).collect();
+        x.iter().copied().fold(f64::NEG_INFINITY, f64::max) - x.iter().copied().fold(f64::INFINITY, f64::min)
+    };
+    let (sharp, soft) = (worst(&ruled), worst(&made));
+    println!(
+        "SEAM change of slope over 1 km: {sharp:.4} sharp, {soft:.4} rounded; the line's spread {:.1} and {:.1} km",
+        spread(&ruled),
+        spread(&made)
+    );
+    assert!(soft < 0.4 * sharp, "the seam is rounded: {sharp} to {soft}");
+    assert!(
+        spread(&ruled) < 1.0 && spread(&made) > 1.5,
+        "a ruled line becomes a wandering one: {} and {} km",
+        spread(&ruled),
+        spread(&made)
+    );
+    let other = build(earth, 8);
+    assert!(along.iter().any(|&y| made.floor_m(place(3.0, y), sea) != other.floor_m(place(3.0, y), sea)), "the wandering follows the seed");
 }

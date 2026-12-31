@@ -11,8 +11,10 @@ Detail:
 - `Lattice`: the statement above.
 - `Points`: every coast point (GEN-136) carries its own profile, and the floor is the shallowest of them at the direction. No distance is stored on a lattice.
 - `Points`, width: with `s` twice the share of land around the point (weight `(1 - (r / 150 km)^2)^2`; 1 at a long straight coast, near 0 at a small island), the shelf width is the margin's width times `sqrt(min(s, 1)) (1 + 0.4 max(s - 1, 0))`, at least 0.5 km, and the slope width the preset's times `0.35 + 0.65 sqrt(min(s, 1))`.
-- `Points`, variation: the distance `x` km to a point counts as `x / f`, `f = sqrt(0.0038 u^(3/4) / depth)` held to 0.5 to 1.6, `u` the distance scaled to Earth's radius, at least 0.5 km, `depth` the sea's depth in the continent value: ground that nearly surfaces widens a shelf, deep ground narrows it.
-- `Points`, shoals: the floor does not lie under the abyssal depth times `smoothstep(0, 0.04, depth)`. This replaces the coast ramp; the minimum of water stays.
+- `Points`, variation: the distance `x` km to a point counts as `x / f`. `f` is `sqrt(0.0038 u^(3/4) / depth)`, `depth` the sea's depth in the continent value and `u` the distance scaled to Earth's radius (`sqrt(u^2 + 0.25)`); it levels off towards 0.5 and 1.6 without a corner. Ground that nearly surfaces widens a shelf, deep ground narrows it.
+- `Points`, basins: the floor beyond the slopes, and the end of every slope, is `1,500 + (abyssal - 1,500) smoothstep(0.02, 0.2, depth)` m deep: shallower between islands, the abyss in the open sea.
+- `Points`, shoals: the floor does not lie under that depth times `smoothstep(0, 0.04, depth)`. This replaces the coast ramp; the minimum of water stays.
+- `Points`, seams: a line where two shelves meet has no ruled course and no edge. The floor is read at a direction displaced by a noise (4 octaves from 48 km, each 0.06 of its wavelength, by the world's seed), as the mean of 12 reads of the formula spread over 4 km. Both fade to 0 at the coast by `depth / (depth + 0.01)`. The rounding stays under the finest wavelength of the continent value (31 km). No stored result is smoothed.
 
 The Earth preset of `ShelfProfile`:
 
@@ -27,6 +29,8 @@ The Earth preset of `ShelfProfile`:
 | land reach, least shelf, least slope share, bay widening (`Points`) | 150 km, 0.5 km, 0.35, 0.4 | calibration |
 | typical depth at 1 km (`Points`) | 0.0038 | measured on the continent value of seeds 14 and 1 |
 | variation, cone depth (`Points`) | 0.5 to 1.6, 0.04 | calibration |
+| basin depth and its range (`Points`) | 1,500 m, 0.02 to 0.2 | calibration on ETOPO1: Bahamas, Bohol Sea, basins off California |
+| wandering, its share, rounding (`Points`) | 48 km, 0.06, 4 km | calibration |
 
 #### Scenario: Profile
 - **WHEN** the profile is read at 0 km, at the shelf width, at the foot of the slope and beyond, and along a walk of quarter-km steps
@@ -42,7 +46,7 @@ The Earth preset of `ShelfProfile`:
 
 #### Scenario: Parameters
 - **WHEN** a parameter set has a non-positive or non-finite depth or width, a break not above the abyssal plain, a ramp with equal or reversed edges, or cells that are not a power of two
-- **THEN** construction refuses it, and so it does for the `Points` parameters: a length, share or depth that is not positive and finite, a slope share over 1, a negative bay widening, or a variation whose range does not hold 1
+- **THEN** construction refuses it, and so it does for the `Points` parameters: a length, share or depth that is not positive and finite, a slope share over 1, a negative bay widening, a variation whose limits do not lie on both sides of 1, a basin above the shelf break or under the abyssal plain, a basin range without two ordered edges, a wandering share over 0.2, or a negative rounding
 
 #### Scenario: The preview
 - **WHEN** `generate --shelf-preview DIR [--seed N | --world F] [--km N]` is run, and combined with another generate command or with `--world` and `--seed`
@@ -55,6 +59,14 @@ The Earth preset of `ShelfProfile`:
 #### Scenario: Margin and variation
 - **WHEN** the shelf of an island of 60 km radius is read with `Points` at an active margin, over a shoal of 0.6 and over ground of 1.8 times the usual depth
 - **THEN** the active shelf has the ratio of the active to the passive width, the shoal widens the shelf by over 20 % and the deep ground narrows it by over 20 %
+
+#### Scenario: Bays, basins and other radii
+- **WHEN** the shelf of a round sea of 120 km radius is read with and without the bay widening, the floor without a coast over the field's depth, and an island of 30 km radius on a planet of 3,000 km radius
+- **THEN** the widening makes the shelf wider by 4 to 40 %, the floor falls from about 1,500 m to the abyss with the field and never rises, and the island's shelf is within 8 % of its width on Earth's radius
+
+#### Scenario: Seams
+- **WHEN** the slopes of two islands meet, with and without the wandering and the rounding
+- **THEN** the change of slope over 1 km across the line is under 0.4 of the unrounded one, the line leaves its straight course by over 1.5 km within 40 km, and another seed gives another line
 
 #### Scenario: The switch
 - **WHEN** a source with `Points` is compared with the default source over the sphere
@@ -69,7 +81,7 @@ Source: planner inbox #84, #89, GEN-118, ADR 0107, ADR 0108
 
 Detail:
 - With `SeaFloor::Points` (GEN-118, switched off) the coast is a set of points instead: a cell of the lattice with a corner within 0.06 of sea level in the continent value, or with land and sea among its corners, is sampled 8 times finer, and every sign change on an edge between two samples is a coast point.
-- An index over the lattice's cells lists the points that can decide the floor in a cell. It SHALL drop only points that never decide: the floor has the bits of a read over every point.
+- An index over the lattice's cells lists the points that can decide the floor in a cell. It SHALL drop only points that never decide: a read has the bits of one over every point. It marks the cells no point reaches even from a displaced direction; there the floor is the open sea's.
 
 #### Scenario: Exactness
 - **WHEN** the field is a circular island and the lattice is read at points within the cap
@@ -92,5 +104,5 @@ Detail:
 - **THEN** the floor of `Points` leaves the beach without a step over 60 m in 100 m and is shelf 2 km out, and without a point it meets sea level at depth 0 and leaves it gently
 
 #### Scenario: The index of the points
-- **WHEN** the floor of `Points` is read over islands of unlike size close together, and from a lone coast point beyond a cell's tip at every cube corner, through the index and over every point, and a build on 1 and 5 threads is compared
-- **THEN** the bits are the same
+- **WHEN** the floor of `Points` is read over islands of unlike size close together, and from a lone coast point beyond a cell's tip at every cube corner, through the index and over every point, a cell marked as open sea is read with and without its mark, and a build on 1 and 5 threads is compared
+- **THEN** the bits are the same, those of the mark to 1e-9 m

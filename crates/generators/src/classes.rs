@@ -348,6 +348,7 @@ impl ClassSource {
                     &|d| self.margin_activity(d),
                     self.shelf,
                     self.radius_m / 1000.0,
+                    self.seed,
                     self.build_threads(),
                 )
             })

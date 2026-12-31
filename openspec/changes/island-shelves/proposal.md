@@ -10,6 +10,8 @@ The same fade that hides the lattice's error at the coast raises needles of 4,50
 - The width follows the land within 150 km of the point: small at an islet, the margin's width at a continent, wider in a bay. The margin type (active, passive) stays.
 - The variation comes from the depth of the continent value, a field the source already evaluates: shoals widen a shelf, deep ground narrows it.
 - A cone of the same depth replaces the fade: a shoal or an islet under the samples stands on a slope.
+- Where two shelves meet, the line wanders and is rounded (owner, 2026-12-31): a fault of the base stays visible, because nothing after the base works on the sea floor (`erosion_layer::coast_fade`), and enclosed basins under the ocean's area threshold can lie dry. The rounding is a mean over reads of the formula, not a filter of a stored result; the relief by width is the same with 3 and 6 km.
+- The floor beyond the slopes follows the depth of the continent value, 1,500 m to the abyss, as between islands on Earth.
 - It lands switched off (ADR 0118 point 2, routing rule 6): `SEA_FLOOR` stays `Lattice`; the output and the versions do not change.
 - A separate change switches it on after the owner's look, with `CLASS_SOURCE_VERSION` and `GLOBAL_VERSION` raised, new pinned values and the goldens it moves, folds the kind into the bake's identity if a bake can choose it, rewrites the statements of GEN-118 and GEN-136, and removes the lattice where nothing else reads it (`--shelf-preview` reads its distances today).
 
@@ -22,14 +24,23 @@ Production cells (512), base before erosion, 3 million directions, `Lattice` / `
 
 | Seed | Sea 5 to 15 km from a coast deeper than 1,000 m | Ocean shallower than 200 m (Earth 7 to 9 %) | Floor moved by over 500 m | Coast points | Memory |
 |---|---|---|---|---|---|
-| 14 | 0.27 / 0.03 % | 11.5 / 9.3 % | 8.0 % of the sea | 476,030 | 83 MB |
-| 1 | 0.36 / 0.07 % | 10.9 / 8.7 % | 7.4 % of the sea | 433,544 | 74 MB |
+| 14 | 0.27 / 0.00 % | 11.5 / 9.5 % | 13.6 % of the sea | 476,030 | 84 MB |
+| 1 | 0.36 / 0.01 % | 10.9 / 8.9 % | 12.5 % of the sea | 433,544 | 76 MB |
 
 | Radius of a lone round island, km | 4 | 10 | 30 | 400 |
 |---|---|---|---|---|
-| Shelf width with `Points`, km | 5.4 | 12.8 | 37.4 | 78.5 |
+| Shelf width with `Points`, km | 6.2 | 12.7 | 37.3 | 77.0 |
 
-- Build: 25 to 28 s for a world on 2 cores, once a process and world. Read: about 0.2 us a sea point.
+Against ETOPO1 (NOAA), means over five hand-picked regions of 700 to 800 km each, 2.7 km cells; Earth's depths are read from grey-scale maps in steps of 20 m:
+
+| | Earth | `Lattice` | `Points` |
+|---|---|---|---|
+| Slope on the margins, median and 90 % | 2.9, 7.5 deg | 3.3, 4.1 deg | 3.0, 6.0 deg |
+| Relief of about 7, 15, 30 km width (rms) | 83, 146, 205 m | 30, 71, 182 m | 63, 135, 217 m |
+| Share of the sea 1,000 to 4,000 m deep | 41 % | 14 % | 33 % |
+
+- Build: 25 to 29 s for a world on 2 cores, once a process and world.
+- Read of a sea point by the class source: 4.3 us with `Lattice`, 8.0 us with `Points`; at the bake's 1.1 billion sea vertices about one hour of processor time more. Land costs nothing more.
 - These numbers come from a lab build with stand-ins for the third-party crates (`libm` among them) on Linux arm64 and Rust 1.100.1, not the pinned toolchain.
 
 ## Impact
@@ -49,9 +60,14 @@ Validated fields of `ShelfProfile::islands` (`IslandShelf::earth`), numerical on
 | `typical_depth` | 0.0038 | land depth | measured on the continent value of seeds 14 and 1, with the exponent 3/4 of the distance (fixed in the kernel) |
 | `variation` | 0.5 to 1.6 | - | calibration, start value |
 | `cone_depth` | 0.04 | land depth | calibration, start value |
+| `basin_depth_m`, `basin_range` | 1,500, 0.02 to 0.2 | m, land depth | calibration: Tongue of the Ocean 1,200, Exuma Sound 1,850, Bohol Sea 1,470, basins off California 1,260 to 1,970 m (ETOPO1) |
+| `wander_km`, `wander_share` | 48, 0.06 | km, - | calibration, start values |
+| `seam_km` | 4 | km | calibration; under the finest wavelength of the continent value |
 
 ## Not covered
-- Tests of the bay widening and of a radius other than Earth's.
+- Erosion under the sea and planets without a sea: `docs/parking.md`, landform-erosion O11 (#2181).
+- The depth of enclosed dry basins (up to 4,500 m, today too).
+- The whole ocean stays about 77 % deeper than 4,000 m: no mid-ocean ridges.
 - The effect on climate, bake and renderer with the switch on.
 - Islands and slopes keep no memory of volcanoes, reefs or sediment: the width reads land, margin and continent value only. Sediment from rivers would be a further driver.
-- Deep holes can stay inside island groups (seed 1, 2 N, 179 E).
+- Wide channels between islands can still reach the abyss (seed 1, 26 N, 32 W), as the Sulu Sea does.

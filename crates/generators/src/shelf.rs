@@ -49,10 +49,20 @@ pub struct IslandShelf {
     pub bay_widening: f64,
     /// The median depth of the sea in the continent value at 1 km from the coast on Earth's radius; it grows with the distance to the power 3/4. Measured on the field of seeds 14 and 1.
     pub typical_depth: f64,
-    /// The range of the variation: the factor on a shelf's reach, the square root of the typical over the actual depth. Calibration.
+    /// The limits of the variation: the factor on a shelf's reach, the square root of the typical over the actual depth, levels off towards them. Calibration.
     pub variation: (f64, f64),
     /// The depth in the continent value at which the cone under a shoal reaches the abyss: that of a usual coast about 23 km out. Calibration.
     pub cone_depth: f64,
+    /// The depth in metres of the floor beyond the slopes where the continent value is shallow (a sea between islands or an arm of the sea). Calibration: 1,200 to 2,000 m in the Bahamas, the
+    /// Bohol Sea and the basins off California (ETOPO1).
+    pub basin_depth_m: f64,
+    /// The depths in the continent value over which that floor falls from `basin_depth_m` to the abyssal depth. Calibration.
+    pub basin_range: (f64, f64),
+    /// The longest wavelength in km and the amplitude, as a share of each wavelength, of the noise that displaces the coast as the floor sees it: the lines where two shelves meet wander. Calibration.
+    pub wander_km: f64,
+    pub wander_share: f64,
+    /// The radius in km over which the lines where two shelves meet are rounded: under the finest wavelength of the continent value (31 km), so that it takes no relief. Calibration.
+    pub seam_km: f64,
 }
 
 impl IslandShelf {
@@ -66,11 +76,25 @@ impl IslandShelf {
             typical_depth: 0.0038,
             variation: (0.5, 1.6),
             cone_depth: 0.04,
+            basin_depth_m: 1500.0,
+            basin_range: (0.02, 0.2),
+            wander_km: 48.0,
+            wander_share: 0.06,
+            seam_km: 4.0,
         }
     }
 
     fn check(&self) {
-        let positive = [self.land_reach_km, self.min_shelf_km, self.min_slope_share, self.typical_depth, self.variation.0, self.cone_depth];
+        let positive = [
+            self.land_reach_km,
+            self.min_shelf_km,
+            self.min_slope_share,
+            self.typical_depth,
+            self.variation.0,
+            self.cone_depth,
+            self.basin_depth_m,
+            self.wander_km,
+        ];
         assert!(
             positive.iter().all(|v| v.is_finite() && *v > 0.0),
             "the island shelf's lengths, shares and depths are positive and finite: {self:?}"
@@ -78,9 +102,13 @@ impl IslandShelf {
         assert!(self.min_slope_share <= 1.0, "the least slope is a share: {self:?}");
         assert!(self.bay_widening.is_finite() && self.bay_widening >= 0.0, "a bay does not narrow its shelf: {self:?}");
         assert!(
-            self.variation.0 <= 1.0 && self.variation.1 >= 1.0 && self.variation.1.is_finite(),
-            "the variation's range holds 1: {self:?}"
+            self.variation.0 < 1.0 && self.variation.1 > 1.0 && self.variation.1.is_finite(),
+            "the variation's limits lie on both sides of 1: {self:?}"
         );
+        assert!((0.0..=0.2).contains(&self.wander_share), "the seams wander by at most a fifth of a wavelength: {self:?}");
+        assert!(self.seam_km.is_finite() && self.seam_km >= 0.0, "the rounding of a seam is a length: {self:?}");
+        let (b0, b1) = self.basin_range;
+        assert!(b0.is_finite() && b1.is_finite() && b0 < b1, "the basins' range has two ordered edges: {self:?}");
     }
 }
 
@@ -119,6 +147,10 @@ impl ShelfProfile {
         assert!(positive.iter().all(|v| v.is_finite() && *v > 0.0), "the shelf's depths and widths are positive and finite: {p:?}");
         p.islands.check();
         assert!(p.break_depth_m < p.abyssal_depth_m, "the shelf break lies above the abyssal plain: {p:?}");
+        assert!(
+            p.break_depth_m < p.islands.basin_depth_m && p.islands.basin_depth_m <= p.abyssal_depth_m,
+            "a basin between islands lies between the shelf break and the abyssal plain: {p:?}"
+        );
         assert!(
             p.coast_lattice_cells.is_power_of_two() && (4..=4096).contains(&p.coast_lattice_cells),
             "the coast lattice has a power of two cells per face edge: {p:?}"

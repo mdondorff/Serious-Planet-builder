@@ -3,11 +3,14 @@
 //!
 //! - **Points:** the coast lattice's cells near sea level are sampled [`SUBCELLS`] times finer; a sign change on a sample edge is a coast point.
 //! - **Width:** the shelf and the slope scale with the land around the point within [`crate::shelf::IslandShelf::land_reach_km`], so that a small island gets a small shelf and a bay a wide one.
+//! - **Seams:** where two shelves meet, the shallower one wins. The line wanders (a noise displaces the direction) and is rounded over a few km (a mean over [`SEAM_POINTS`] displaced reads of the formula).
+//! - **Basins:** the floor beyond the slopes is shallower where the continent value is shallow, as between islands.
 //! - **Variation:** a sea shallower in the continent field than the usual one at its distance from the coast counts as nearer to it, a deeper one as farther ([`crate::shelf::IslandShelf::typical_depth`]).
 //! - **Shoals:** the floor never lies under a cone of the field's own depth ([`crate::shelf::IslandShelf::cone_depth`]): it meets the land at 0, and an island too small for the samples stands on a slope instead of a wall.
 //!
 //! GPU-free, `libm`, integer indices: the same bytes for any thread count (CON-14).
 
+use crate::height::layer_noise_turned;
 use crate::shelf::ShelfProfile;
 use planet_core::cube::{direction_to_face, face_to_direction, TangentWarp};
 use planet_core::par::{self, Par};
@@ -21,6 +24,14 @@ const FIELD_REACH: f64 = 0.06;
 const RATIO_EXPONENT: f64 = 1.6;
 /// Half the diagonal of an index cell is at most this share of a quarter circle over the cells of an edge: sqrt(2/3) at a cube corner, where the cells of the tangent warp are rhombi, and 0.71 at a face centre.
 const HALF_DIAGONAL: f64 = 0.82;
+/// The layers of the noise that displaces a direction, one a component, and its octaves (the finest is an eighth of the longest wavelength).
+const LAYER_WANDER: [u64; 3] = [0x5348_0001, 0x5348_0002, 0x5348_0003];
+const WANDER_OCTAVES: u32 = 4;
+/// The depth in the continent value at which half of the displacement and the rounding acts: both fade to 0 at the coast, where the floor meets the land.
+const OFFSHORE_DEPTH: f64 = 0.01;
+/// The reads a seam is rounded over: points of a spiral over the unit sphere, their parts along the surface. Along any line of the surface they lie nearly evenly, so that no two reads cross a
+/// seam together, and the set does not depend on a tangent basis.
+pub const SEAM_POINTS: usize = 12;
 /// Coast points handled as one piece of parallel work.
 const CHUNK: usize = 256;
 
@@ -37,10 +48,21 @@ struct CoastPoint {
 pub struct CoastPoints {
     points: Vec<CoastPoint>,
     cells: usize,
-    start: Vec<u32>,
-    ids: Vec<u32>,
+    index: Index,
     profile: ShelfProfile,
     radius_km: f64,
+    seed: u64,
+    /// The points of [`SEAM_POINTS`].
+    around: [Vec3; SEAM_POINTS],
+}
+
+/// Per cell of the cube faces the coast points that can give the floor there ([`CoastPoints::index`]).
+#[derive(Debug, PartialEq)]
+struct Index {
+    start: Vec<u32>,
+    ids: Vec<u32>,
+    /// Whether no point reaches the cell even from a displaced direction: the floor is the open sea's.
+    open: Vec<bool>,
 }
 
 /// Points in cubic cells at least `reach` wide: everything within `reach` (a chord) of a point lies in the 27 cells around it.
@@ -174,6 +196,8 @@ fn crossings(signed: &(dyn Fn(Vec3) -> f64 + Sync), n: usize, par: &dyn Par) -> 
 }
 
 impl CoastPoints {
+    /// `seed` drives the noise of the seams.
+    ///
     /// The coast points of the field `signed` (land at 0 and above, sea below) on a planet of `radius_km` with the widths of `profile`, the margin activity read from `activity` at every point, on
     /// `threads` threads (the bytes do not depend on the count).
     pub fn build(
@@ -181,6 +205,7 @@ impl CoastPoints {
         activity: &(dyn Fn(Vec3) -> f64 + Sync),
         profile: ShelfProfile,
         radius_km: f64,
+        seed: u64,
         threads: usize,
     ) -> CoastPoints {
         assert!(radius_km > 0.0 && radius_km.is_finite(), "the radius is positive");
@@ -189,8 +214,8 @@ impl CoastPoints {
         let par: &dyn Par = &threads;
         let (coast, land) = crossings(signed, n, par);
         let points = Self::with_widths(&coast, &land, activity, &profile, radius_km, par);
-        let (start, ids) = Self::index(&points, n, profile.islands.variation.1 / radius_km, par);
-        CoastPoints { points, cells: n, start, ids, profile, radius_km }
+        let index = Self::index(&points, n, profile.islands.variation.1 / radius_km, displacement(&profile) / radius_km, par);
+        CoastPoints { points, cells: n, index, profile, radius_km, seed, around: spiral() }
     }
 
     /// Every coast point with its widths: from the margin's activity and the land around it.
@@ -240,16 +265,16 @@ impl CoastPoints {
         chunks.into_iter().flatten().collect()
     }
 
-    /// Per index cell the points that can give the floor somewhere in it. `farthest` is the reach in radians of a km of profile width, with the variation at its most.
+    /// Per index cell the points that can give the floor somewhere in it. `farthest` is the reach in radians of a km of profile width, with the variation at its most, `displacement` how far in radians the floor is read from the asked direction.
     ///
     /// A point `q` rules out `p` in a cell when `|x - q| <= z |x - p|` at the cell's four corners, with `z <= 1` such that `q`'s wider or narrower profile is then nowhere the deeper one. On the unit
     /// sphere the directions that meet the inequality are a cap of at most a hemisphere, and a cell's edges are great circles: what holds at the corners holds in the cell. So the lists drop only points
     /// that never decide, and the floor does not depend on the index.
-    fn index(points: &[CoastPoint], n: usize, farthest: f64, par: &dyn Par) -> (Vec<u32>, Vec<u32>) {
+    fn index(points: &[CoastPoint], n: usize, farthest: f64, displacement: f64, par: &dyn Par) -> Index {
         let reach = |p: &CoastPoint| (p.shelf_km + p.slope_km) * farthest;
         let widest = points.iter().map(&reach).fold(0.0, f64::max);
         let half_diagonal = core::f64::consts::FRAC_PI_2 / n as f64 * HALF_DIAGONAL;
-        let buckets = Buckets::new(&points.iter().map(|p| p.at).collect::<Vec<_>>(), widest + half_diagonal);
+        let buckets = Buckets::new(&points.iter().map(|p| p.at).collect::<Vec<_>>(), widest + half_diagonal + displacement);
         let rows = par::map(par, 6 * n, &|r| {
             let (f, j) = (r / n, r % n);
             let mut row = Vec::with_capacity(n);
@@ -260,9 +285,11 @@ impl CoastPoints {
                 let cell = corners.iter().map(|c| arc(chord2(centre, *c))).fold(0.0, f64::max) * (1.0 + 1e-9);
                 debug_assert!(cell <= half_diagonal, "a cell of {cell} rad, over the bound {half_diagonal}");
                 near.clear();
+                let mut open = true;
                 buckets.around(centre, |q| {
                     let p = &points[q as usize];
                     let d = arc(chord2(centre, p.at));
+                    open &= d - cell - displacement >= reach(p);
                     if d - cell < reach(p) {
                         near.push(((d + cell) / p.shelf_km, q));
                     }
@@ -290,16 +317,17 @@ impl CoastPoints {
                 let mut list: Vec<u32> =
                     (0..kept.len()).filter(|&e| !kept[e + 1..].iter().any(|k| rules_out(k, &kept[e]))).map(|e| kept[e].1).collect();
                 list.sort_unstable();
-                row.push(list);
+                row.push((list, open));
             }
             row
         });
-        let (mut start, mut ids) = (vec![0u32], Vec::new());
-        for list in rows.into_iter().flatten() {
-            ids.extend(list);
-            start.push(u32::try_from(ids.len()).expect("the index fits u32"));
+        let mut index = Index { start: vec![0u32], ids: Vec::new(), open: Vec::with_capacity(6 * n * n) };
+        for (list, open) in rows.into_iter().flatten() {
+            index.ids.extend(list);
+            index.start.push(u32::try_from(index.ids.len()).expect("the index fits u32"));
+            index.open.push(open);
         }
-        (start, ids)
+        index
     }
 
     /// The number of coast points.
@@ -314,35 +342,112 @@ impl CoastPoints {
 
     /// The heap bytes of the points and the index.
     pub fn bytes(&self) -> usize {
-        std::mem::size_of_val(&self.points[..]) + 4 * (self.start.len() + self.ids.len())
+        std::mem::size_of_val(&self.points[..]) + 4 * (self.index.start.len() + self.index.ids.len()) + self.index.open.len()
     }
 
-    /// The sea floor in metres (at most 0) at the unit direction `d` of field depth `sea` (positive in the sea): the shallowest profile of the coast points, not under the cone of `sea`.
+    /// The sea floor in metres (at most 0) at the unit direction `d` of field depth `sea` (positive in the sea): the shallowest profile of the coast points, not under the cone of `sea`, with the
+    /// lines between two shelves wandering and rounded.
     pub fn floor_m(&self, d: Vec3, sea: f64) -> f64 {
+        let sea = sea.max(0.0);
+        if self.index.open[self.cell(d)] {
+            return self.shallowest([].into_iter(), d, sea);
+        }
+        let offshore = sea / (sea + OFFSHORE_DEPTH);
+        let d = self.wander(d, offshore);
+        let r = self.profile.islands.seam_km / self.radius_km * offshore;
+        if r == 0.0 {
+            return self.sharp_floor_m(d, sea);
+        }
+        let sum: f64 = self.around.iter().map(|&c| self.sharp_floor_m((d + (c - d * c.dot(d)) * r).normalized(), sea)).sum();
+        sum / SEAM_POINTS as f64
+    }
+
+    /// `d` displaced along the surface by the noise of the seams, `share` of it.
+    fn wander(&self, d: Vec3, share: f64) -> Vec3 {
+        let p = &self.profile.islands;
+        let amplitude = p.wander_share * share;
+        if amplitude == 0.0 {
+            return d;
+        }
+        let (mut o, mut km) = (Vec3::new(0.0, 0.0, 0.0), p.wander_km);
+        for octave in 0..WANDER_OCTAVES {
+            // A cell of the noise is half a wavelength.
+            let at = d * (2.0 * self.radius_km / km);
+            let n = |k: usize| layer_noise_turned(self.seed, LAYER_WANDER[k], octave, at);
+            o = o + Vec3::new(n(0), n(1), n(2)) * (2.0 * amplitude * km / self.radius_km);
+            km *= 0.5;
+        }
+        (d + o - d * o.dot(d)).normalized()
+    }
+
+    /// The index cell of `d`.
+    fn cell(&self, d: Vec3) -> usize {
         let (face, s, t) = direction_to_face(&TangentWarp, d);
         let at = |s: f64| (((s + 1.0) * 0.5 * self.cells as f64).max(0.0) as usize).min(self.cells - 1);
-        let cell = (face.0 as usize * self.cells + at(t)) * self.cells + at(s);
-        let ids = &self.ids[self.start[cell] as usize..self.start[cell + 1] as usize];
+        (face.0 as usize * self.cells + at(t)) * self.cells + at(s)
+    }
+
+    /// The shallowest profile at `d` itself, through the index.
+    fn sharp_floor_m(&self, d: Vec3, sea: f64) -> f64 {
+        let cell = self.cell(d);
+        let ids = &self.index.ids[self.index.start[cell] as usize..self.index.start[cell + 1] as usize];
         self.shallowest(ids.iter().map(|&k| &self.points[k as usize]), d, sea)
     }
 
     fn shallowest<'a>(&self, points: impl Iterator<Item = &'a CoastPoint>, d: Vec3, sea: f64) -> f64 {
         let to_earth = crate::classes::EARTH_RADIUS_M / 1000.0 / self.radius_km;
         let islands = &self.profile.islands;
+        let (b0, b1) = islands.basin_range;
+        let deep = islands.basin_depth_m + (self.profile.abyssal_depth_m - islands.basin_depth_m) * smoothstep(b0, b1, sea);
         let shallow = libm::sqrt(islands.typical_depth / sea.max(1e-9));
-        let mut floor = -self.profile.abyssal_depth_m * smoothstep(0.0, islands.cone_depth, sea);
+        let mut floor = -deep * smoothstep(0.0, islands.cone_depth, sea);
         for p in points {
             let km = arc(chord2(d, p.at)) * self.radius_km;
-            // (km^(3/4))^(1/2) = km^(3/8), by square roots; under half a km, less than a sample, the typical depth is that of half a km.
-            let q = libm::sqrt(libm::sqrt((km * to_earth).max(0.5)));
-            let factor = (shallow * q * libm::sqrt(q)).clamp(islands.variation.0, islands.variation.1);
-            let x = km / factor;
+            let own = ShelfProfile { slope_width_km: p.slope_km, abyssal_depth_m: deep, ..self.profile };
+            // With the variation at its limit the point is at its shallowest: most points cannot win, and the rest of their work is saved.
+            let nearest = km / islands.variation.1;
+            if nearest >= p.shelf_km + p.slope_km || own.floor_m(nearest, p.shelf_km) <= floor {
+                continue;
+            }
+            // The typical depth's root, `u^(3/8)`, by square roots; `u` levels off at half a km, less than a sample.
+            let e = km * to_earth;
+            let q = libm::sqrt(libm::sqrt(libm::sqrt(e * e + 0.25)));
+            let x = km / level_off(shallow * q * libm::sqrt(q), islands.variation);
             if x < p.shelf_km + p.slope_km {
-                let steep = ShelfProfile { slope_width_km: p.slope_km, ..self.profile };
-                floor = floor.max(steep.floor_m(x, p.shelf_km));
+                floor = floor.max(own.floor_m(x, p.shelf_km));
             }
         }
         floor
+    }
+}
+
+/// The farthest a read of the floor lies from the asked direction, in km: the noise at its most in all three components and octaves, and the rounding.
+fn displacement(profile: &ShelfProfile) -> f64 {
+    let p = &profile.islands;
+    // The octaves halve: their sum is under twice the first.
+    2.0 * 2.0 * libm::sqrt(3.0) * p.wander_share * p.wander_km + p.seam_km
+}
+
+/// The points a seam is rounded over: a golden-angle spiral, evenly over the unit sphere.
+fn spiral() -> [Vec3; SEAM_POINTS] {
+    core::array::from_fn(|k| {
+        let z = 1.0 - (2 * k + 1) as f64 / SEAM_POINTS as f64;
+        let (r, a) = (libm::sqrt(1.0 - z * z), k as f64 * core::f64::consts::PI * (3.0 - libm::sqrt(5.0)));
+        Vec3::new(r * libm::cos(a), r * libm::sin(a), z)
+    })
+}
+
+/// `f` near 1, levelling off towards the limits `low` and `high` without reaching them: `1 + t / sqrt(1 + (t / (h - 1))^2)`, `t` the excess of `f` over 1 and `h` the upper limit, and the same on
+/// `1 / f` below 1. Its logarithmic slope lies in `[0, 1]`, as a clamp's does ([`RATIO_EXPONENT`]), and it has no corner.
+fn level_off(f: f64, (low, high): (f64, f64)) -> f64 {
+    let up = |f: f64, h: f64| {
+        let (t, w) = (f - 1.0, (f - 1.0) / (h - 1.0));
+        1.0 + t / libm::sqrt(1.0 + w * w)
+    };
+    if f >= 1.0 {
+        up(f, high)
+    } else {
+        1.0 / up(1.0 / f, 1.0 / low)
     }
 }
 
@@ -364,7 +469,7 @@ mod tests {
             near * (4.0 + 3.0 * libm::sin(90.0 * d.y) * libm::cos(70.0 * d.z))
         };
         let profile = ShelfProfile { coast_lattice_cells: 128, ..ShelfProfile::earth() };
-        let c = CoastPoints::build(&field, &|d| (20.0 * d.y).clamp(0.0, 1.0), profile, 6371.0, 2);
+        let c = CoastPoints::build(&field, &|d| (20.0 * d.y).clamp(0.0, 1.0), profile, 6371.0, 7, 2);
         assert!(c.len() > 100, "{} coast points", c.len());
         let (mut shelf, mut slope, mut listed) = (0usize, 0usize, 0usize);
         for k in 0..40_000 {
@@ -374,12 +479,12 @@ mod tests {
             if sea <= 0.0 {
                 continue;
             }
-            let (indexed, all) = (c.floor_m(d, sea), c.shallowest(c.points.iter(), d, sea));
+            let (indexed, all) = (c.sharp_floor_m(d, sea), c.shallowest(c.points.iter(), d, sea));
             assert_eq!(indexed.to_bits(), all.to_bits(), "{d:?}: {indexed} m from the index, {all} m from every point");
             shelf += usize::from(all > -130.0);
             slope += usize::from(all < -130.0 && all > -4000.0);
         }
-        listed += c.ids.len();
+        listed += c.index.ids.len();
         assert!(shelf > 1000 && slope > 1000, "the walk covers shelves and slopes: {shelf}, {slope}");
         assert!(listed < c.len() * c.cells * c.cells / 100, "the lists are short: {listed} entries");
     }
@@ -389,7 +494,9 @@ mod tests {
     fn the_index_is_complete_at_the_tips_of_the_cells_at_every_cube_corner() {
         // The cells at a cube corner are the longest. One coast point stands beyond a tip of such a cell, so far that its profile only just reaches the tip: nothing else gives the floor there.
         let (n, radius_km) = (16, 6371.0);
-        let profile = ShelfProfile { coast_lattice_cells: n, ..ShelfProfile::earth() };
+        // A typical depth far over the sea's brings the variation to its limit; one deep floor keeps the cone below the profile.
+        let islands = crate::shelf::IslandShelf { typical_depth: 10.0, basin_depth_m: 4500.0, ..crate::shelf::IslandShelf::earth() };
+        let profile = ShelfProfile { coast_lattice_cells: n, islands, ..ShelfProfile::earth() };
         let (shelf_km, slope_km, sea) = (12.7, 40.8, 0.036);
         let farthest = profile.islands.variation.1 / radius_km;
         let mut worst = 0.0f64;
@@ -406,9 +513,9 @@ mod tests {
                         let to_tip = libm::acos(tip.dot(centre).clamp(-1.0, 1.0));
                         let at = centre * libm::cos(to_tip + beyond) + out * libm::sin(to_tip + beyond);
                         let points = vec![CoastPoint { at, shelf_km, slope_km }];
-                        let (start, ids) = CoastPoints::index(&points, n, farthest, &2usize);
-                        let c = CoastPoints { points, cells: n, start, ids, profile, radius_km };
-                        let (indexed, all) = (c.floor_m(tip, sea), c.shallowest(c.points.iter(), tip, sea));
+                        let index = CoastPoints::index(&points, n, farthest, 0.0, &2usize);
+                        let c = CoastPoints { points, cells: n, index, profile, radius_km, seed: 7, around: spiral() };
+                        let (indexed, all) = (c.sharp_floor_m(tip, sea), c.shallowest(c.points.iter(), tip, sea));
                         assert_eq!(
                             indexed.to_bits(),
                             all.to_bits(),
@@ -420,6 +527,42 @@ mod tests {
             }
         }
         assert!(worst > 500.0, "the point gives the floor at the tips: it lifts it by {worst} m at most");
+    }
+
+    // spec: GEN-118
+    #[test]
+    fn the_variation_levels_off_between_its_limits_and_its_logarithmic_slope_is_a_share() {
+        // The proof of the index rests on the slope (RATIO_EXPONENT).
+        let (low, high) = (0.5, 1.6);
+        let at = |k: i32| level_off(libm::exp(f64::from(k) * 0.01), (low, high));
+        for k in -1500..1500 {
+            let (a, b) = (at(k), at(k + 1));
+            let slope = libm::log(b / a) / 0.01;
+            assert!((-1e-9..=1.0 + 1e-9).contains(&slope), "slope {slope} at exp({k} / 100)");
+            assert!(a >= low && a <= high, "{a} at exp({k} / 100) is outside the limits");
+        }
+        assert!((at(1) - 1.01).abs() < 1e-3 && (at(-1) - 0.99).abs() < 1e-3, "near 1 it is the value itself");
+    }
+
+    // spec: GEN-136
+    #[test]
+    fn a_cell_is_open_sea_only_where_no_displaced_read_finds_a_coast() {
+        let c = Vec3::new(1.0, 0.985, 1.012).normalized();
+        let field = |d: Vec3| 0.004 - libm::sqrt(chord2(d, c));
+        let profile = ShelfProfile { coast_lattice_cells: 128, ..ShelfProfile::earth() };
+        let points = CoastPoints::build(&field, &|_| 0.0, profile, 6371.0, 7, 2);
+        let mut all = CoastPoints::build(&field, &|_| 0.0, profile, 6371.0, 7, 2);
+        all.index.open.iter_mut().for_each(|o| *o = false);
+        let (mut open, mut near) = (0usize, 0usize);
+        for k in 0..40_000 {
+            let (a, b) = (f64::from(k % 200) / 100.0 - 1.0, f64::from(k / 200) / 100.0 - 1.0);
+            let d = (c + Vec3::new(1.0, -1.0, 0.0) * (a * 0.03) + Vec3::new(1.0, 1.0, -2.0) * (b * 0.02)).normalized();
+            let (fast, full) = (points.floor_m(d, 0.03), all.floor_m(d, 0.03));
+            assert!((fast - full).abs() < 1e-9, "{d:?}: {fast} m with the open cells, {full} m without");
+            open += usize::from(points.index.open[points.cell(d)]);
+            near += usize::from(!points.index.open[points.cell(d)]);
+        }
+        assert!(open > 5000 && near > 5000, "the walk covers the open sea and the island: {open}, {near}");
     }
 
     // spec: GEN-136
