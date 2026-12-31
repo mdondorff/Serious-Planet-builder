@@ -9,7 +9,7 @@ Directions:
 - the grid rule first: no grid stage (814 m K5, 102 m K7) carves 1-cell features or locks to D8 angles; detail under 200 m is runtime detail (GEN-109);
 - inland lakes follow shoreline edits live, like the ocean;
 - one R&D lane; looks judged on look-compare sheets and 4-region flights.
-Non-goals (docs/parking.md): river ribbons; tectonics, isostasy, glacial or coastal erosion, DEM-spectrum matching; spline rivers, dam re-flooding.
+Non-goals (docs/parking.md): underwater erosion, planets without a sea (see O11); river ribbons; tectonics, isostasy, glacial or coastal erosion, DEM-spectrum matching; spline rivers, dam re-flooding.
 Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes a 20-minute flight with no grid pyramids, pixelated gullies or false held-back tiles.
 
 ## Target outcomes
@@ -25,17 +25,19 @@ Exit signal: the seed 14 planet store bakes in 12 GB RAM (bit-exact) and passes 
 | O9 | K2 drivers in the production bake; one bake path | K5 runs with `Drivers::default()` in `solve_region` (uniform K, U, runoff); legacy paths hid it | a K1-K8 audit finds no silent default; arid erodes less than humid; legacy paths removed | done (S-Erosion-8) |
 | O10 | Bake-side grid and valley causes | faults the O8 bake would store | no base pit or flat land shelf, graded valleys, no spill square or lake step, a seam rule | done (S-Erosion-9) |
 | O8 | Store schema, edit model, planet sign-off | disk stores are stale | schema final, edit ADR updated, 12 GB bake, 20-minute flight signed | open |
+| O11 | Hand over erosion under the sea and planets without a sea | erosion stops at the sea level; neither is built here | each is done or has its own epic or sprint row; this epic MUST NOT close before (owner, 2026-12-31) | open |
 
 ## Open tensions and guardrails
 - O3 judged at 400 m-1 km slant range; viewer frame time unchanged.
 - O8 waits for ground-textures O1-O4 and returns as the gate before its O5 (owner, 2026-12-07); pre-bake list: docs/status.md.
 
 ## Sprint steering log
-- 2026-11-28..12-04 | S-Erosion-1 to 7 | rivers off; O1 done; O2 dropped (infeasible); O3 as a runtime decode (e3p); O5, O7 done (owner)
-- 2026-12-05 | S-Erosion-7, 8 | O3 done; O4 dropped; O9 added; S-Erosion-8 on O9, O6 (owner)
-- 2026-12-06 | S-Erosion-8, 9 | O6, O9 done; O10 added before O8; S-Erosion-9 on O10 (owner)
-- 2026-12-07 | S-Erosion-9 | O10 done; O8 deferred until ground-textures O1-O4, back as the gate before its O5 (owner)
+- 2026-11-28..12-04 | S-Erosion-1 to 7 | O1, O5, O7 done; O2 dropped; O3 as a runtime decode (owner)
+- 2026-12-05 | S-Erosion-7, 8 | O3 done; O4 dropped; O9 added (owner)
+- 2026-12-06 | S-Erosion-8, 9 | O6, O9 done; O10 added (owner)
+- 2026-12-07 | S-Erosion-9 | O10 done; O8 deferred, see guardrails (owner)
 - 2026-12-16 | S-GroundTex-8 | opened on O8: E3 local relief; lake extent and sill on the final surface is O8's target (owner)
-- 2026-12-17 | S-GroundTex-8 | E3 parked: local relief port by ADR 0144 (proposed); O8 open
+- 2026-12-17 | S-GroundTex-8 | E3 parked: port by ADR 0144; O8 open
 - 2026-12-17 | S-Erosion-10 | opened on O8: relief port, ADR 0144
 - 2026-12-21 | S-Erosion-10 | closed, O8 open
+- 2026-12-31 | none | O11 added (owner)
