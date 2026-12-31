@@ -10,5 +10,6 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 | Id | Title | Status | Results |
 |---|---|---|---|
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
+| SPIKE-170 | Voronoi erosion mesh (814->204 m), receiver-free 102 m K7, soft river primer, and GEN-189 river graph (VORONOI comparison study) | open 2026-12-25 (external comparison study, no active sprint R row; awaits owner comparison with parallel study and decision) | `spikes/voronoi-hydrology/results/results.md`, `study-voronoi.md`; branch `spike/voronoi-hydrology` |
 
 Every exploration gets a `SPIKE-NN` entry.

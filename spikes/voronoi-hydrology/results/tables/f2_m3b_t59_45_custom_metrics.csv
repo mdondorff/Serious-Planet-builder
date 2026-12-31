@@ -1,0 +1,8 @@
+region,seed,script,variant,stage,time_s,x8,x8_cx,x8_cv,fft814,fft102,rms814_m,rms102_m,r10_p95_m,r2_p95_m,basin_gt0p5m_pct,basin_fill_m,vec_mean_abs_dz_m,vec_p95_abs_dz_m,vec_lat_mean_m,vec_lat_p95_m
+f2_m3b_t59_45,14,hydro_promote/cascade.rs,Base_B_K3_C1,K3_Base,,0.014,0.03,0.02,0.293,0.457,4.75,0.26,1343,559,25.9,1.33,,,,
+f2_m3b_t59_45,14,hydro_promote/cascade.rs,PROD_M3b_K7,K7_B+L,42.73,0.031,0.10,0.02,0.268,0.247,6.24,1.92,1006,484,25.9,1.33,,,,
+f2_m3b_t59_45,14,hydro_promote/cascade.rs,PROD_M3b_e3p,runtime_e3p,42.73,0.128,0.19,0.06,0.271,0.242,6.02,1.38,1002,481,25.9,1.33,,,,
+f2_m3b_t59_45,14,hydro_promote/cascade.rs,VORO_2L_S0,K5_204m,,0.040,0.03,0.10,0.292,0.275,4.80,0.96,994,461,32.3,7.44,,,,
+f2_m3b_t59_45,14,hydro_promote/cascade.rs,VORO_2L_K7,K7_B+L,26.55,0.025,0.02,0.05,0.280,0.272,5.10,1.24,996,470,32.3,7.44,2.54,10.28,305.6,448.0
+f2_m3b_t59_45,14,hydro_promote/cascade.rs,VORO_2L_e3p,runtime_e3p,26.55,0.030,0.04,0.08,0.281,0.276,4.99,0.92,997,473,32.3,7.44,2.67,10.09,324.3,454.2
+f2_m3b_t59_45,14,hydro_promote/cascade.rs,VORO_2L_SUBCELL,runtime_e3p_subcell,26.55,0.030,0.04,0.08,0.281,0.274,5.00,0.93,997,473,32.3,7.44,2.63,10.85,305.6,449.8
