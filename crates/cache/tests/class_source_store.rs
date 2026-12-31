@@ -106,6 +106,28 @@ fn a_class_source_of_another_seed_than_the_worlds_is_refused() {
     let _ = legacy(3).with_class_source(Arc::new(BakeInputs::new(4, 2)));
 }
 
+// spec: STRM-073, GEN-118
+#[test]
+#[should_panic(expected = "the class source's least ocean")]
+fn a_class_source_with_another_least_ocean_than_the_worlds_is_refused() {
+    let _ = legacy(3).with_class_source(Arc::new(BakeInputs::with_least_ocean(3, 0.01, 2)));
+}
+
+// spec: STRM-073, GEN-118
+#[test]
+fn the_least_ocean_of_the_definition_reaches_the_class_source_and_its_keys() {
+    let def = WorldDefinition::single_planet(R, 3);
+    let mut other = def.clone();
+    let sea = planet_world_def::SeaParams { min_area_fraction: 0.01, ..planet_world_def::SeaParams::EARTH };
+    other.set_sea(planet_world_def::BodyId::PLANET, &sea);
+    let world = |def: &WorldDefinition| {
+        GlobalWorld::from_definition(def).unwrap().with_class_source(planet_cache::global_store::class_inputs(def, 3, 2))
+    };
+    let (a, b) = (world(&def), world(&other));
+    assert_eq!(b.class_source().unwrap().least_ocean(), 0.01);
+    assert_ne!(a.stage_key(RES), b.stage_key(RES), "the ground that lies dry is another");
+}
+
 // spec: STRM-073
 #[test]
 fn a_reader_of_another_field_source_is_refused_naming_both_keys() {

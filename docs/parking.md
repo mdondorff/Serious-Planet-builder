@@ -57,7 +57,7 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
   - today: every body has a sea (WDEF-006), and the default base derives its sea from the continent value, not from the definition;
   - needed: a body without a sea in the definition, no shelf in its base (GEN-118), erosion over the whole surface, and an answer for the lakes' and outlets' base level;
   - cost: about 3.3 times the bake of an Earth with 30 % land, over the terrain share of BUDG-014; the fast read of the terrain function comes first.
-- Related: enclosed basins under the ocean's area threshold (1 million km2) can be dry down to 4,500 m (seeds 1 and 14, lab, 2026-12-31); Earth's lowest dry land is about 430 m under the sea. They become dry lowlands of at most about 400 m depth (owner, 2026-12-31), in the change island-shelves.
+- Related: enclosed basins under the ocean's area threshold (1 million km2) can be dry down to 4,500 m (seeds 1 and 14, lab, 2026-12-31); Earth's lowest dry land is about 430 m under the sea. They become dry lowlands above -430 m (owner, 2026-12-31), in the change island-shelves. For the rivers work: rivers end at their edge today (K5 to K7 take ground under the sea level as an outlet); `CoastPoints::basin` tells them from the ocean on the whole planet.
 
 ## River graphs and hydrology (parked 2026-11-26, ADR 0129)
 - Local relief 0 on river lines (GEN-234 `s_river`, ADR 0122 point 2's fade; owner 2026-12-19, deferred from S-Erosion-10 E1): the factor is 1 today; trigger: line placement reaches the erosion field; then un-ignore `the_river_line_is_zero_on_the_trench` (TEST-241).

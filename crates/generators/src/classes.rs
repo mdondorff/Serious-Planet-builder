@@ -202,7 +202,7 @@ pub struct ClassPoint {
     pub weights: [f64; CLASS_COUNT],
 }
 
-/// How many coasts of a kind a process keeps (a lattice of the default size is about 8 MB, the points of one world about 80 MB): the worlds a viewer or a test opens in turn.
+/// How many coasts of a kind a process keeps (a lattice of the default size is about 8 MB, the points of one world at most about 135 MB): the worlds a viewer or a test opens in turn.
 const COAST_MEMO_CAP: usize = 4;
 
 /// The key is everything the value depends on: the seed (the plates and the field follow from it), the radius and the whole shelf profile; a new input must join it.
@@ -643,6 +643,13 @@ impl ClassSource {
             return self.eval(d).weights;
         }
         class_weights(&terms, 0.0, self.rolling(d))
+    }
+
+    /// The source for a body whose least ocean is `fraction` of its surface (`body.<n>.sea.min_area_fraction`): the ground below sea level that the bake leaves dry gets the dry floor (GEN-118).
+    pub fn with_least_ocean(self, fraction: f64) -> ClassSource {
+        let mut shelf = self.shelf;
+        shelf.dry.ocean_min_area_fraction = fraction;
+        self.with_shelf(shelf)
     }
 
     /// The mask terms of [`eval`](Self::eval) at `d`.

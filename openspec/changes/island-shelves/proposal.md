@@ -25,8 +25,8 @@ Production cells (512), base before erosion, 3 million directions, `Lattice` / `
 
 | Seed | Sea 5 to 15 km from a coast deeper than 1,000 m | Ocean shallower than 200 m (Earth 7 to 9 %) | Floor moved by over 500 m | Coast points | Memory |
 |---|---|---|---|---|---|
-| 14 | 0.27 / 0.00 % | 11.5 / 9.4 % | 13.6 % of the sea | 476,030 | 43 MB after the first reads |
-| 1 | 0.36 / 0.01 % | 10.9 / 8.9 % | 12.5 % of the sea | 433,544 | 41 MB after the first reads |
+| 14 | 0.27 / 0.00 % | 11.5 / 9.4 % | 13.6 % of the sea | 476,030 | 43 MB after the first reads, 135 MB with every cell read |
+| 1 | 0.36 / 0.01 % | 10.9 / 8.9 % | 12.5 % of the sea | 433,544 | 41 MB after the first reads, 123 MB with every cell read |
 
 | Radius of a lone round island, km | 4 | 10 | 30 | 400 |
 |---|---|---|---|---|
@@ -57,7 +57,7 @@ Dry ground against GEBCO 2021, 1.2 km cells, the ground below sea level only (Qa
 ## Impact
 - Specs: GEN-118 and GEN-136 modified.
 - Code: `crates/generators/src/coast_points.rs`, `crates/generators/src/enclosed.rs`, `crates/generators/src/dry_basin.rs` (new), `crates/generators/src/lithology.rs`, `crates/generators/src/classes.rs`, `crates/generators/src/shelf.rs`.
-- Rivers and lakes: no file of theirs changes. Look, goldens, stores: none while it is off.
+- Rivers and lakes: no file of theirs changes. Look: the sea floor and the dry basins. Goldens: below. Stores: baked again.
 
 ## Earth-specific values (ADR 0108 point 4)
 Validated fields of `ShelfProfile::islands` (`IslandShelf::earth`), numerical ones as constants of `generators::coast_points`. The world definition holds none of `ShelfProfile` yet.
@@ -88,13 +88,18 @@ Validated fields of `ShelfProfile::dry` (`DryFloor::earth`), and constants of `g
 | `shift_share`, `shift_km`, `far_side`, `pan_share` | 0.1, 50, 0.3, 0.7 | -, km, -, - | calibration on the four basins |
 | `scarp_depth` | 0.012 | land depth | calibration: about 5 km off a usual coast |
 | `rolling`, `benches`, `bench_weight`, `hills` | 1, 5, 0.7, 1 | - | calibration, look |
-| `ROLLING`, `HILLS`, `HARD`, `PUDDLE` (constants), layers `0x5348_0010`, `_0011` | wavelengths 6 to 110 km; 0.02, 20 m | km; land depth, m | calibration, look, scaled by the fields above |
+| `ROLLING` (constant): wavelength, stretch, share | 70, 30, 13, 6; 1.6, 1.6, 1.3, 1; 0.16, 0.10, 0.055, 0.03 | km, -, - | look; Earth lengths fixed in the kernel, the strength is `rolling` |
+| `HILLS` (constant): wavelength, stretch, weight | 90, 22, 8; 1.8, 1, 1; 1, 0.22, 0.1 | km, -, - | look; Earth lengths fixed in the kernel, the strength is `hills` |
+| `HARD` (constant) | 110 | km | look; the strength is `bench_weight` |
+| `PUDDLE` (constant): depth, field depth | 20, 0.02 | m, land depth | numerical: ground under a sample |
+| edges of the smooth steps in `dry_basin::floor_m`: pan 0.75 to 1 with half the rolling, 0.92 of it off in the pan; bench 0.55 to 1; hard ground -0.2 to 0.5; hills 0.42 to 0.95 and in basins with a draw over 0.35 to 0.65; scarp 0.35 and 2.5 times its depth; low side 30 degrees off the vertical, fading under 0.3 of its part along the surface; layers `0x5348_0010`, `_0011` | as named | - | look, shape of the curves |
 | `BLOCK` (constant) | 4 | cells | numerical |
 
 ## Not covered
 - Erosion under the sea and planets without a sea: `docs/parking.md`, landform-erosion O11 (#2181).
 - Water in enclosed basins: K5 to K7 take ground at or under sea level as an outlet, so rivers end at the basin's edge and no lake forms. For the rivers work: `CoastPoints::basin` tells such ground from the ocean on the whole planet; a test against the edge of a solved box takes a basin wider than the box for the ocean.
 - The whole ocean stays about 77 % deeper than 4,000 m: no mid-ocean ridges.
+- The wavelengths of the dry floor as parameters of the world.
 - The effect on climate, bake and renderer with the switch on.
 - Islands and slopes keep no memory of volcanoes, reefs or sediment: the width reads land, margin and continent value only. Sediment from rivers would be a further driver.
 - Wide channels between islands can still reach the abyss (seed 1, 26 N, 32 W), as the Sulu Sea does.

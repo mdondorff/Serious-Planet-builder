@@ -22,6 +22,9 @@ const HARD: (u32, f64) = (6, 110.0);
 /// The field depth over which ground too small for a sample falls to its full depth, and that depth in metres.
 const PUDDLE: (f64, f64) = (0.02, 20.0);
 
+/// The part of the axis along the surface under which the shift fades (about 17 degrees from the axis). Numerical.
+const NEAR_AXIS: f64 = 0.3;
+
 /// The draw `k` of the basin, in `[0, 1)`.
 fn draw(seed: u64, basin: &Basin, k: u64) -> f64 {
     (hash_u64s(seed, &[LAYER_DRAW, u64::from(basin.cell), k]) >> 11) as f64 / (1u64 << 53) as f64
@@ -71,9 +74,11 @@ pub fn floor_m(
         return -PUDDLE.1 * smoothstep(0.0, PUDDLE.0, sea);
     }
     let axis = low_side(seed, basin, at);
-    let side = (axis - d * axis.dot(d)).normalized();
-    let shift = (p.shift_share * width_km(basin, radius_km)).min(p.shift_km) / radius_km;
-    let (lee, own) = (depth((wound + side * shift).normalized()).max(0.0), depth(wound).max(0.0));
+    // Along the surface. In a basin wide enough to hold the axis itself the shift fades towards it, where no direction is the low one.
+    let along = axis - d * axis.dot(d);
+    let length = along.length();
+    let shift = (p.shift_share * width_km(basin, radius_km)).min(p.shift_km) / radius_km / length.max(NEAR_AXIS);
+    let (lee, own) = (depth((wound + along * shift).normalized()).max(0.0), depth(wound).max(0.0));
     let full = p.pan_share * basin.field_depth.max(p.scarp_depth);
     let t = (lee.max(p.far_side * own) / full).min(1.0);
     // The beds dip along the axis: the ground rolls in rises across it.
@@ -164,6 +169,25 @@ mod tests {
         // On Earth 32 to 72 % of the ground below sea level is deeper than half the depth (four basins).
         assert!((0.32..0.72).contains(&half), "{half} of the ground is deeper than half the depth");
         assert!(deepest_m(&p, 7, &basin(3, 20.0), R_KM) <= 60.0, "a small basin is shallow");
+    }
+
+    // spec: GEN-118
+    #[test]
+    fn a_basin_wide_enough_to_hold_its_axis_has_no_step_there() {
+        let p = DryFloor::earth();
+        let depth = |d: Vec3| 0.4 + 0.1 * libm::sin(9.0 * d.x) * libm::cos(7.0 * d.y);
+        for cell in 0..30 {
+            let b = Basin { size: 0.3, field_depth: 0.5, cell };
+            let axis = low_side(7, &b, Vec3::new(0.0, 0.0, 1.0));
+            let floor = |d: Vec3| floor_m(&p, 7, R_KM, &b, Vec3::new(0.0, 0.0, 1.0), d, d, depth(d), &depth);
+            let here = floor(axis);
+            for k in 0..8 {
+                let a = f64::from(k) * core::f64::consts::FRAC_PI_4;
+                let near = (axis + Vec3::new(libm::cos(a), libm::sin(a), 0.3) * 1.6e-7).normalized();
+                let step = libm::fabs(floor(near) - here);
+                assert!(step < 0.5, "basin {cell}: {step} m over 1 m at the axis");
+            }
+        }
     }
 
     // spec: GEN-118

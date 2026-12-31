@@ -1,4 +1,4 @@
-//! GEN-118, GEN-136: the sea floor from the coast points, switched off by default.
+//! GEN-118, GEN-136: the sea floor from the coast points and the floor of enclosed ground.
 
 use planet_core::Vec3;
 use planet_generators::classes::{ClassSource, SeaFloor, SEA_FLOOR};
@@ -361,6 +361,11 @@ fn enclosed_ground_below_sea_level_gets_no_ocean_floor() {
         assert!((-430.0..=0.0).contains(&h), "{h} m");
         (last, deepest) = (ocean.floor_m(d, sea).min(last), deepest.min(h));
     }
+    // Ground no sample finds, on land for the samples, is a puddle.
+    let far = Vec3::new(-1.0, 0.2, 0.1).normalized();
+    let puddle = dry.basin(far).expect("no ocean on land");
+    let h = dry.dry_floor_m(&puddle, far, 0.5, &|_| 0.5);
+    assert!(puddle.size == 0.0 && (-20.0..0.0).contains(&h), "{puddle:?}: {h} m");
     assert!(last < -4000.0 && deepest < -70.0, "the ocean's floor {last} m, the dry floor {deepest} m");
 }
 

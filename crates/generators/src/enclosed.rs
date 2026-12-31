@@ -179,8 +179,6 @@ impl Enclosed {
                 place[root] = basins.len() as u32;
                 basins.push(Basin { size: size[root], field_depth: 0.0, cell: c as u32 });
             }
-            let b = &mut basins[place[root] as usize];
-            b.field_depth = b.field_depth.max(depth(c));
             Kind::Enclosed(place[root])
         };
         let mut shared = HashMap::new();
@@ -202,7 +200,14 @@ impl Enclosed {
                     }
                 }
             })
-            .collect();
+            .collect::<Vec<Kind>>();
+        // From the cells a basin has to itself: in another the corners can lie in another sea.
+        for (c, k) in kind.iter().enumerate() {
+            if let Kind::Enclosed(b) = k {
+                let b = &mut basins[*b as usize];
+                b.field_depth = b.field_depth.max(depth(c));
+            }
+        }
         Enclosed { cells: n, kind, shared, basins }
     }
 
