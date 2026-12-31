@@ -147,9 +147,9 @@ fn source(threads: usize) -> ClassSource {
 
 // spec: GEN-118
 #[test]
-fn the_points_are_switched_off_and_change_the_sea_only() {
-    assert_eq!(SEA_FLOOR, SeaFloor::Lattice, "switching on raises CLASS_SOURCE_VERSION and GLOBAL_VERSION (ADR 0118)");
-    let (old, new) = (ClassSource::new(7), source(2));
+fn the_points_are_the_default_and_change_the_sea_only() {
+    assert_eq!(SEA_FLOOR, SeaFloor::Points, "a change of the default raises CLASS_SOURCE_VERSION and GLOBAL_VERSION");
+    let (old, new) = (ClassSource::new(7).with_sea_floor(SeaFloor::Lattice), source(2));
     let (mut sea, mut shelf, mut changed, mut deepest) = (0usize, 0usize, 0usize, 0.0f64);
     for i in 0..8000 {
         let d = fib(i, 8000);

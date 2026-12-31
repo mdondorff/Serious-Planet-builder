@@ -23,7 +23,8 @@ pub const CLASS_LIST_VERSION: u32 = 1;
 /// 9: the bands' turned lattices by default (GEN-140, owner 2026-11-19).
 /// 10: the land floor under a negative band follows the base instead of the flat `MIN_LAND_M` (GEN-215, S-Erosion-9 D1).
 /// 11: the land floor damps the negative band by the band's reference depth and keeps the valley floors' relief (GEN-215 revised, S-Erosion-9 E1).
-pub const CLASS_SOURCE_VERSION: u32 = 11;
+/// 12: shelves that follow the size of the island ([`SeaFloor::Points`], GEN-118, owner 2026-12-31).
+pub const CLASS_SOURCE_VERSION: u32 = 12;
 pub const CLASS_COUNT: usize = 8;
 pub const CLASS_NAMES: [&str; CLASS_COUNT] =
     ["plain", "rolling plain", "hills", "mountains", "high mountains", "plateau", "badlands", "sand sea"];
@@ -73,8 +74,8 @@ pub enum SeaFloor {
     /// The coast points themselves: a shelf as wide as the land around it carries ([`crate::coast_points`]).
     Points,
 }
-/// The sea floor of the default source. [`SeaFloor::Points`] lands switched off (ADR 0118 point 2); a change of this constant raises [`CLASS_SOURCE_VERSION`] and `GLOBAL_VERSION`.
-pub const SEA_FLOOR: SeaFloor = SeaFloor::Lattice;
+/// The sea floor of the default source: [`SeaFloor::Points`] since version 12 (owner, 2026-12-31). A change of this constant raises [`CLASS_SOURCE_VERSION`] and `GLOBAL_VERSION`.
+pub const SEA_FLOOR: SeaFloor = SeaFloor::Points;
 /// The plateau field's uplift in metres (GEN-096).
 const PLATEAU_UPLIFT_M: f64 = 600.0;
 /// The base elevation of the land far from the coast and the land depth over which it is reached (GEN-096).
