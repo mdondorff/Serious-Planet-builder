@@ -94,6 +94,8 @@ mod classes;
 mod climate;
 #[path = "coast.rs"]
 mod coast;
+#[path = "coast_points.rs"]
+mod coast_points;
 #[path = "compact.rs"]
 mod compact;
 #[path = "continents.rs"]

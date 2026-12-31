@@ -32,6 +32,88 @@ pub struct ShelfProfile {
     /// The water depth in metres a sea has beyond a thin coastal strip of `min_sea_ramp` of sea depth (a bay is not dry). Calibration.
     pub min_sea_m: f64,
     pub min_sea_ramp: f64,
+    /// The shelf by island size of [`crate::classes::SeaFloor::Points`]; the lattice's floor does not read it.
+    pub islands: IslandShelf,
+}
+
+/// The parameters of a shelf that follows the size of its island ([`crate::coast_points`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IslandShelf {
+    /// The radius in km of the land mass a coast point sees (weight `(1 - (r / R)^2)^2`). Calibration: an island of 10 km radius gets a shelf of about 13 km.
+    pub land_reach_km: f64,
+    /// The least shelf width in km. Calibration.
+    pub min_shelf_km: f64,
+    /// The least slope width as a share of `slope_width_km`. Calibration: 31 km for 4,370 m, a mean of 8 degrees.
+    pub min_slope_share: f64,
+    /// How much wider a bay's shelf gets with land all around. Calibration.
+    pub bay_widening: f64,
+    /// The median depth of the sea in the continent value at 1 km from the coast on Earth's radius; it grows with the distance to the power 3/4. Measured on the field of seeds 14 and 1.
+    pub typical_depth: f64,
+    /// The limits of the variation: the factor on a shelf's reach, the square root of the typical over the actual depth, levels off towards them. Calibration.
+    pub variation: (f64, f64),
+    /// The depth in the continent value at which the cone under a shoal reaches the abyss: that of a usual coast about 23 km out. Calibration.
+    pub cone_depth: f64,
+    /// The depth in metres of the floor beyond the slopes where the continent value is shallow (a sea between islands or an arm of the sea). Calibration: 1,200 to 2,000 m in the Bahamas, the
+    /// Bohol Sea and the basins off California (ETOPO1).
+    pub basin_depth_m: f64,
+    /// The depths in the continent value over which that floor falls from `basin_depth_m` to the abyssal depth. Calibration.
+    pub basin_range: (f64, f64),
+    /// The longest wavelength in km and the most each component of the noise displaces, as a share of the octave's wavelength: the coast as the floor sees it is displaced, so that the lines where two shelves meet wander. At 0.2 the displacement folds over in 8 % of the directions, at 0.12 in 0.5 %. Calibration.
+    pub wander_km: f64,
+    pub wander_share: f64,
+    /// The radius in km over which the lines where two shelves meet are rounded: under the finest wavelength of the continent value (31 km), so that it takes no relief. Calibration.
+    pub seam_km: f64,
+    /// The depth in the continent value at which half of the displacement and the rounding acts: both fade to 0 at the coast, where the floor meets the land. Calibration: about 4 km off a usual coast.
+    pub offshore_depth: f64,
+}
+
+impl IslandShelf {
+    /// The Earth preset.
+    pub fn earth() -> IslandShelf {
+        IslandShelf {
+            land_reach_km: 150.0,
+            min_shelf_km: 0.5,
+            min_slope_share: 0.35,
+            bay_widening: 0.4,
+            typical_depth: 0.0038,
+            variation: (0.5, 1.6),
+            cone_depth: 0.04,
+            basin_depth_m: 1500.0,
+            basin_range: (0.02, 0.2),
+            wander_km: 48.0,
+            wander_share: 0.12,
+            seam_km: 4.0,
+            offshore_depth: 0.01,
+        }
+    }
+
+    fn check(&self) {
+        let positive = [
+            self.land_reach_km,
+            self.min_shelf_km,
+            self.min_slope_share,
+            self.typical_depth,
+            self.variation.0,
+            self.cone_depth,
+            self.basin_depth_m,
+            self.wander_km,
+            self.offshore_depth,
+        ];
+        assert!(
+            positive.iter().all(|v| v.is_finite() && *v > 0.0),
+            "the island shelf's lengths, shares and depths are positive and finite: {self:?}"
+        );
+        assert!(self.min_slope_share <= 1.0, "the least slope is a share: {self:?}");
+        assert!(self.bay_widening.is_finite() && self.bay_widening >= 0.0, "a bay does not narrow its shelf: {self:?}");
+        assert!(
+            self.variation.0 < 1.0 && self.variation.1 > 1.0 && self.variation.1.is_finite(),
+            "the variation's limits lie on both sides of 1: {self:?}"
+        );
+        assert!((0.0..=0.2).contains(&self.wander_share), "the seams wander by at most a fifth of a wavelength: {self:?}");
+        assert!(self.seam_km.is_finite() && self.seam_km >= 0.0, "the rounding of a seam is a length: {self:?}");
+        let (b0, b1) = self.basin_range;
+        assert!(b0.is_finite() && b1.is_finite() && b0 < b1, "the basins' range has two ordered edges: {self:?}");
+    }
 }
 
 impl ShelfProfile {
@@ -49,6 +131,7 @@ impl ShelfProfile {
             coast_ramp: 0.01,
             min_sea_m: 5.0,
             min_sea_ramp: 0.01,
+            islands: IslandShelf::earth(),
         }
     }
 
@@ -66,7 +149,12 @@ impl ShelfProfile {
             p.min_sea_ramp,
         ];
         assert!(positive.iter().all(|v| v.is_finite() && *v > 0.0), "the shelf's depths and widths are positive and finite: {p:?}");
+        p.islands.check();
         assert!(p.break_depth_m < p.abyssal_depth_m, "the shelf break lies above the abyssal plain: {p:?}");
+        assert!(
+            p.break_depth_m < p.islands.basin_depth_m && p.islands.basin_depth_m <= p.abyssal_depth_m,
+            "a basin between islands lies between the shelf break and the abyssal plain: {p:?}"
+        );
         assert!(
             p.coast_lattice_cells.is_power_of_two() && (4..=4096).contains(&p.coast_lattice_cells),
             "the coast lattice has a power of two cells per face edge: {p:?}"
