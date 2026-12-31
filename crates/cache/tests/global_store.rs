@@ -158,7 +158,7 @@ fn a_block_key_covers_the_tile_the_cells_the_grid_and_the_stage_key_and_the_know
     assert_ne!(w.stage_key(32), w.stage_key(64));
     assert_ne!(w.stage_key(32), world(8).stage_key(32));
     assert_eq!(KIND_GLOBAL_BLOCK, 3);
-    assert_eq!(GLOBAL_VERSION, 9, "the known answers belong to this version");
+    assert_eq!(GLOBAL_VERSION, 10, "the known answers belong to this version");
     assert_eq!(w.stage_key(32).to_hex(), KNOWN_STAGE_KEY);
     assert_eq!(base.to_hex(), KNOWN_BLOCK_KEY);
 }
@@ -392,7 +392,7 @@ fn another_body_or_a_missing_node_is_refused_and_the_radius_is_in_the_key_but_no
 }
 
 // Both keys moved with GLOBAL_VERSION 4 (the ocean channel; 3 was the latitude from the +z pole): the stage key names the bake version.
-const KNOWN_STAGE_KEY: &str = "ad7f2820858c41fde2c78e8816afa3f6";
+const KNOWN_STAGE_KEY: &str = "30f89886e372a5ef8354fe23d6985e75";
 const KNOWN_BLOCK_KEY: &str = "983f66fa51bcc9195cb7023aff4888f6";
 const KNOWN_NODE_SET_ID: &str = "92572f1974620d913454c89a22aca7be";
 
@@ -602,7 +602,7 @@ fn a_wrong_or_damaged_ocean_block_is_reported_by_verify_with_its_vertex() {
     // The damaged ocean block also keeps the wet floor (once) from being recomputed (the summary reads the floor blocks, not the ocean ones): unreadable, naming the ocean block.
     assert_eq!(r.unreadable.len(), 2, "{r:?}");
     assert!(
-        r.unreadable[1].contains("wet floor") && r.unreadable[1].contains("ocean block") && r.unreadable[1].contains("version 9"),
+        r.unreadable[1].contains("wet floor") && r.unreadable[1].contains("ocean block") && r.unreadable[1].contains("version 10"),
         "{}",
         r.unreadable[1]
     );
@@ -611,7 +611,7 @@ fn a_wrong_or_damaged_ocean_block_is_reported_by_verify_with_its_vertex() {
         "{}",
         r.mismatches[0].detail
     );
-    assert!(r.unreadable[0].contains("ocean block") && r.unreadable[0].contains("version 9"), "{}", r.unreadable[0]);
+    assert!(r.unreadable[0].contains("ocean block") && r.unreadable[0].contains("version 10"), "{}", r.unreadable[0]);
     assert!(!r.passed());
     // Another threshold's channel is stale for this world.
     let other = world(7).with_ocean_area_fraction(0.0);
