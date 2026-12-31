@@ -643,7 +643,7 @@ mod tests {
         let profile = ShelfProfile { coast_lattice_cells: n, islands, ..ShelfProfile::earth() };
         let mut r = Random(9);
         let (mut worst, mut found) = (0.0f64, 0.0f64);
-        for t in 0..60usize {
+        for t in 0..240usize {
             let (i, j) = ((r.next() * n as f64).floor(), (r.next() * n as f64).floor());
             let centre = face_dir(t % 6, i + 0.5, j + 0.5, n);
             let tip = face_dir(t % 6, i + 1e-6, j + 1e-6, n);
