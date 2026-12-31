@@ -46,6 +46,7 @@ pub mod orography;
 pub mod orography_preview;
 pub mod pipeline_catalog;
 pub mod preview;
+pub mod rain_map;
 pub mod relief_channels;
 pub mod relief_lattice;
 pub mod runoff;

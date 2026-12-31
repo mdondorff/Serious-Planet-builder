@@ -296,6 +296,8 @@ pub struct Options {
     pub rivers: bool,
     /// `--cover on|off`: draw the placed cover (rocks and grass of ADR 0145) through the instancing path in the lit frame (REND-096, S-Instancing-2 X2); off by default.
     pub cover: bool,
+    /// `--rain-map on|off` (on by default): the far tiles of a lit frame read the planet's rain map (REND-097); off, each tile reads its own 9 x 9 points.
+    pub rain_map: bool,
     /// `editor --editor-layout F`: the panel layout file (VIEW-018).
     pub editor_layout: Option<PathBuf>,
     /// `--marker LAT,LON[,RADIUS_M]` (repeatable): an item marker for the globe overview (VIEW-013).
@@ -497,6 +499,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         regions: None,
         rivers: planet_cache::regions_file::RIVERS_DEFAULT,
         cover: false,
+        rain_map: true,
         editor_layout: None,
         markers: Vec::new(),
         site: None,
@@ -590,6 +593,13 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
                     "on" => true,
                     "off" => false,
                     other => return Err(format!("--rivers takes on or off, not '{other}'")),
+                }
+            }
+            "--rain-map" => {
+                o.rain_map = match it.next().ok_or("--rain-map needs on or off")?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => return Err(format!("--rain-map takes on or off, not '{other}'")),
                 }
             }
             "--cover" => {
@@ -2984,6 +2994,16 @@ pub(crate) fn cover_wanted_with(o: &Options, env: Option<&std::ffi::OsStr>) -> b
 #[cfg(test)]
 mod cover_switch_tests {
     use super::*;
+
+    // spec: REND-097
+    #[test]
+    fn the_rain_map_is_on_unless_switched_off() {
+        assert!(parse_args(&["editor".into()]).unwrap().rain_map);
+        assert!(parse_args(&["editor".into(), "--rain-map".into(), "on".into()]).unwrap().rain_map);
+        assert!(!parse_args(&["editor".into(), "--rain-map".into(), "off".into()]).unwrap().rain_map);
+        assert!(parse_args(&["editor".into(), "--rain-map".into(), "maybe".into()]).unwrap_err().contains("on or off"));
+        assert!(parse_args(&["editor".into(), "--rain-map".into()]).is_err());
+    }
 
     // spec: REND-096
     #[test]

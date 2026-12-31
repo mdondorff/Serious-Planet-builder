@@ -307,10 +307,13 @@ pub(crate) fn assemble_lit(
     let def = src.world.definition();
     let body = planet_world_def::BodyId::PLANET;
     caches.material.bind_geometry(epoch);
+    let rain = src.world.rain_map();
     match ranges {
-        TileRanges::Renderer(lookup) => caches.material.attach_with_ranges(&def, body, &src.look.surface_material, &mut plan, lookup)?,
+        TileRanges::Renderer(lookup) => {
+            caches.material.attach_with_ranges(&def, body, &src.look.surface_material, rain.as_ref(), &mut plan, lookup)?
+        }
         TileRanges::Field { radius_m } => {
-            caches.material.attach_with_field(&def, body, &src.look.surface_material, field, radius_m, &mut plan)?
+            caches.material.attach_with_field(&def, body, &src.look.surface_material, field, radius_m, rain.as_ref(), &mut plan)?
         }
     }
     // The cover part (REND-096, X2): the resident placement cells around the camera, after every other part; only with the feed on.
@@ -412,7 +415,8 @@ mod tests {
                     !code.contains("plan_water(")
                         && !code.contains("RunAtlas::new(")
                         && !code.contains(".attach_with_ranges(")
-                        && !code.contains("plan.cover = "),
+                        && !code.contains("plan.cover = ")
+                        && (name == "src/matplan.rs" || !code.contains("plan.rain = ")),
                     "{name}:{}: a lit-plan part assembled outside framestep::assemble_lit (VIEW-038): {}",
                     i + 1,
                     line.trim()

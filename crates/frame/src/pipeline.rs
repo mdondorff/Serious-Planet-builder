@@ -452,6 +452,7 @@ pub fn draw_plan_states(
             rivers: None,
             channel_atlas: None,
             surface_material: None,
+            rain: None,
             cover: None,
         },
     };

@@ -20,6 +20,8 @@ mod live_definition;
 mod material_drag;
 #[path = "material_rules.rs"]
 mod material_rules;
+#[path = "rain_map.rs"]
+mod rain_map;
 #[path = "real_store.rs"]
 mod real_store;
 #[path = "relief_live_reload.rs"]

@@ -108,6 +108,8 @@ pub enum Kind {
     ChannelGraph = 20,
     /// The driver channels of one L tile: the deposited depth, the drainage area and the moisture (S-Erosion-8 E2, GEN-208, STRM-088, ADR 0135): one record per tile, named by the commit beside the L tile.
     TileChannels = 21,
+    /// The rain map of a global bake (GEN-243, STRM-091): the precipitation on at most 512 cells a face edge, one record per bake.
+    GlobalRainMap = 22,
 }
 
 /// One entry of a read set, in its 128-bit form (ADR 0018).

@@ -26,6 +26,8 @@ mod oracle_material_node;
 mod oracle_material_sets;
 #[path = "oracle_morph.rs"]
 mod oracle_morph;
+#[path = "oracle_rain_map.rs"]
+mod oracle_rain_map;
 #[path = "oracle_shader_validation.rs"]
 mod oracle_shader_validation;
 #[path = "oracle_sm.rs"]

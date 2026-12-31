@@ -197,11 +197,11 @@ fn a_bake_is_built_once_reused_afterwards_and_verifies_clean() {
     let store = TileStore::open(d.path(), w.params()).unwrap();
     assert_eq!(
         store.len(),
-        73,
-        "24 blocks, the 24 blocks of their ocean channel (STRM-023), their 24 wet-floor blocks (STRM-032) and the water summary (STRM-025)"
+        74,
+        "24 blocks, the 24 blocks of their ocean channel (STRM-023), their 24 wet-floor blocks (STRM-032), the water summary (STRM-025) and the rain map (STRM-091)"
     );
     let all = verify_global(&store, &w, 0);
-    assert_eq!((all.checked, all.matching, all.stale, all.unexplained_stale, all.unsupported), (73, 73, 0, 0, 0));
+    assert_eq!((all.checked, all.matching, all.stale, all.unexplained_stale, all.unsupported), (74, 74, 0, 0, 0));
     assert!(all.passed());
     assert_eq!(verify_global(&store, &w, 5).checked, 5);
 
@@ -510,7 +510,11 @@ fn the_build_stores_the_ocean_channel_once_and_the_store_reads_it_like_the_in_me
     }
     assert!(src.is_ocean(Face(0), 17, 0).is_err());
     assert!(src.decodes() >= 1 && src.resident_blocks() <= 64);
-    assert_eq!(verify_global(&store, &w, 0).matching, 289, "192 blocks, ocean blocks and floor blocks and the summary");
+    assert_eq!(
+        verify_global(&store, &w, 0).matching,
+        290,
+        "192 blocks, ocean blocks and floor blocks, the summary and the rain map (STRM-091)"
+    );
     // Thread count and batch size do not change a bit of the stored channel.
     let d2 = Dir::new("ocean-build-1");
     build_global(d2.path(), &w, 16, 1, DEFAULT_MAX_PACK_BYTES).unwrap();

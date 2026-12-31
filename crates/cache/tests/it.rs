@@ -70,6 +70,8 @@ mod meshpack;
 mod metric_calibration;
 #[path = "pack.rs"]
 mod pack;
+#[path = "rain_map_store.rs"]
+mod rain_map_store;
 #[path = "region_bake.rs"]
 mod region_bake;
 #[path = "regions_file.rs"]

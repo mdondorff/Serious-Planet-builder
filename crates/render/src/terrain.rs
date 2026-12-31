@@ -1512,6 +1512,10 @@ pub struct TerrainRenderer {
     /// The fine-channel atlas (binding 7 of every ring set's group 0, STRM-090) and its view: the slots the plans wrote; a node's slot word is in its tile reference.
     atlas: wgpu::Texture,
     atlas_view: wgpu::TextureView,
+    /// The planet's rain map (REND-097) and the key and the cells of the map it holds.
+    rain: wgpu::Texture,
+    rain_view: wgpu::TextureView,
+    rain_resident: Option<(u64, u32)>,
     /// The surface material table (binding 10 of every ring set's group 0, REND-080) and the bytes last written to it (written when a plan's differ).
     material: wgpu::Buffer,
     material_bytes: Vec<u8>,
@@ -1935,6 +1939,17 @@ impl TerrainRenderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                // The planet's rain map (REND-097): R16Float, one layer a cube face, read with `textureLoad` only.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 16,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
                 // Roughness and L (REND-090): BC5 or Rg8Unorm.
                 wgpu::BindGroupLayoutEntry {
                     binding: 12,
@@ -1971,7 +1986,21 @@ impl TerrainRenderer {
             mapped_at_creation: false,
         });
         let ground = crate::groundpack::GroundTex::new(device, &ctx.queue, ground);
-        let ring = Self::make_ring(device, &bgl, node_capacity, &compact_gpu, cells, &atlas_view, &material, &ground);
+        // The rain map's texture (REND-097) is made once at its largest, so a map that arrives or changes is a write and no bind group is rebuilt.
+        let rain_edge = planet_generators::rain_map::RAIN_MAP_CELLS + 1;
+        let rain = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rain-map"),
+            size: wgpu::Extent3d { width: rain_edge, height: rain_edge, depth_or_array_layers: 6 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let rain_view =
+            rain.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let ring = Self::make_ring(device, &bgl, node_capacity, &compact_gpu, cells, &atlas_view, &rain_view, &material, &ground);
         let index_data = grid_indices(cells);
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("terrain-indices"),
@@ -2008,6 +2037,9 @@ impl TerrainRenderer {
             ring,
             atlas,
             atlas_view,
+            rain,
+            rain_view,
+            rain_resident: None,
             material,
             material_bytes: Vec::new(),
             ground,
@@ -2140,6 +2172,7 @@ impl TerrainRenderer {
         buffers: [&wgpu::Buffer; 4],
         river: (&wgpu::Buffer, &wgpu::TextureView, &wgpu::Sampler),
         atlas_view: &wgpu::TextureView,
+        rain_view: &wgpu::TextureView,
         material: &wgpu::Buffer,
         ground: &crate::groundpack::GroundTex,
     ) -> wgpu::BindGroup {
@@ -2157,6 +2190,7 @@ impl TerrainRenderer {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(river_view) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(river_sampler) },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(atlas_view) },
+                wgpu::BindGroupEntry { binding: 16, resource: wgpu::BindingResource::TextureView(rain_view) },
                 wgpu::BindGroupEntry { binding: 10, resource: material.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&ground.views[0]) },
                 wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&ground.views[1]) },
@@ -2175,6 +2209,7 @@ impl TerrainRenderer {
         compact: &CompactGpu,
         cells: u32,
         atlas_view: &wgpu::TextureView,
+        rain_view: &wgpu::TextureView,
         material: &wgpu::Buffer,
         ground: &crate::groundpack::GroundTex,
     ) -> Vec<FrameSet> {
@@ -2664,6 +2699,7 @@ impl TerrainRenderer {
                 &self.compact,
                 self.cells,
                 &self.atlas_view,
+                &self.rain_view,
                 &self.material,
                 &self.ground,
             );
@@ -3289,6 +3325,7 @@ impl TerrainRenderer {
                 &self.compact,
                 self.cells,
                 &self.atlas_view,
+                &self.rain_view,
                 &self.material,
                 &self.ground,
             );
@@ -3477,10 +3514,29 @@ impl TerrainRenderer {
                 }
             }
         }
+        // The rain map (REND-097): written when the plan names another map than the texture holds, so a map whose rain changed is on the GPU with the first frame that carries it.
+        if let Some(part) = plan.rain.as_ref().filter(|p| self.rain_resident.map(|r| r.0) != Some(p.key)) {
+            let map = part.map.as_ref().ok_or(ExecError::MissingRainMap(part.key))?;
+            let edge = map.cells() + 1;
+            let bytes: Vec<u8> = map.codes().iter().flat_map(|c| c.to_le_bytes()).collect();
+            ctx.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.rain,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &bytes,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(2 * edge), rows_per_image: Some(edge) },
+                wgpu::Extent3d { width: edge, height: edge, depth_or_array_layers: 6 },
+            );
+            self.rain_resident = Some((part.key, map.cells()));
+        }
+        let rain_cells = self.rain_resident.map(|r| r.1);
         // The argument records come from the plan and the slots alone (CON-03: the GPU culls and decides nothing).
         let block_of = |r: &Resident| buffer_of(r.slot, self.pool.block_slots);
         {
-            // One tile reference per node (the first word of its slot in its block, its atlas slot word, the slot index and its surface material word: the rule
+            // One tile reference per node (the first word of its slot in its block, its atlas slot word, its rain word and its surface material word: the rule
             // word and the water bit, REND-080); unused entries stay zero.
             let slot_words = (planet_generators::compact::slot_bytes(self.cells) / 4) as u32;
             let mut bytes = vec![0u8; REF_BYTES as usize * plan.nodes.len().max(1)];
@@ -3490,7 +3546,11 @@ impl TerrainRenderer {
                 let material_word = plan.surface_material.as_ref().and_then(|m| m.node_words.get(i).copied()).unwrap_or(0);
                 let material_word =
                     planet_frame::surface_material::with_lake_mark(material_word, lake_marks.get(i).copied().unwrap_or(false));
-                let words = [local * slot_words, atlas_words[i], r.slot.index, material_word];
+                let rain_word = match (&plan.rain, rain_cells) {
+                    (Some(part), Some(cells)) => part.word(i as u32, d.tile, cells),
+                    _ => 0,
+                };
+                let words = [local * slot_words, atlas_words[i], rain_word, material_word];
                 for (k, v) in words.iter().enumerate() {
                     bytes[i * REF_BYTES as usize + 4 * k..i * REF_BYTES as usize + 4 * k + 4].copy_from_slice(&v.to_le_bytes());
                 }

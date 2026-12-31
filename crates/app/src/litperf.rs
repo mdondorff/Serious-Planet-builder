@@ -272,6 +272,7 @@ impl LitSetup {
             &self.look.surface_material,
             field,
             world.radius_m(),
+            world.rain_map().as_ref(),
             plan,
         )
     }

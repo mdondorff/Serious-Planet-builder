@@ -2754,6 +2754,7 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
             (None, None) => WorldTerrain::of_perf_options(o, crate::skeleton::RADIUS_M)?,
         }
         .with_erosion_if(o)?
+        .with_rain_map(o.rain_map)
         // The viewer's plans keep the tiles whose water the view sees even where their terrain is culled (ADR 0053).
         .bounding_water(),
     );

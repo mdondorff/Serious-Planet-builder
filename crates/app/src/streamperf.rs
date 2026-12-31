@@ -164,6 +164,10 @@ pub fn check_options(o: &Options) -> Result<(), String> {
 /// The world a perf scene reads: the stored production bake (`--store`) or the in-memory bake of `--global-res` cells; `cold` ignores
 /// the tile pack's pre-filled tiles (`dive-cold`).
 pub(crate) fn open_world(o: &Options, cold: bool) -> Result<WorldTerrain, String> {
+    open_world_as(o, cold).map(|w| w.with_rain_map(o.rain_map))
+}
+
+fn open_world_as(o: &Options, cold: bool) -> Result<WorldTerrain, String> {
     if let Some(commit) = &o.commit {
         // A commit over the production base computed in memory (VIEW-069, `capture-stills --commit`).
         let def = match &o.world {

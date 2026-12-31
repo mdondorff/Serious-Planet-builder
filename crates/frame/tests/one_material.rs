@@ -358,6 +358,7 @@ fn apply_one_material_flags_decodes_sea_from_node_words_and_respects_preview_and
         insolation: Iv(0.5, 0.5),
         fill_m: Iv(0.0, 0.0),
         erosion_m: Iv(0.0, 0.0),
+        rain: 0,
     };
     let rules = vec![None; n];
     // Case (i): plan.water has no entry for node 0, but node 0 has NODE_SEA_BIT set at level 0.0 in part.node_words -> must flag seabed (NOT sand!).
