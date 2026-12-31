@@ -10,6 +10,5 @@ Per-spike register sections of M5 and M6: `docs/archive/M6/spikes.md`. Closed sp
 | Id | Title | Status | Results |
 |---|---|---|---|
 | SPIKE-96 | Cheap edit-aware sky visibility factor for the sky ambient | planned only, not run (waits for the owner's look decision on the sky ambient (ADR 0095 was never written) and a perf slot; the horizon bake stays until it decides) | plan: `spikes/sky-visibility/results/plan.md`; no results folder |
-| SPIKE-171 | Rain of the far tiles: averages, more points or one map | closed 2026-12-31 (promote, owner): one map of the planet, ADR 0148 (proposed), GEN-243, REND-097 | `spikes/far-tile-rain/results/results.md` |
 
 Every exploration gets a `SPIKE-NN` entry.

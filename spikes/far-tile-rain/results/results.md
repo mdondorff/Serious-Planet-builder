@@ -1,20 +1,6 @@
-# SPIKE-171: the rain of far tiles: how visible, averages or more points
+# The rain of far tiles: how visible, averages or more points
 
-Opened: 2026-12-30
-Exit: outside a sprint (the owner's order, 2026-12-30)
-Question: how visible is it that a far tile stores its rain as 9 x 9 point samples; do averages or more points fix it, at what build time and memory; do the blocks at 300 km and the coarse shadow map have the same cause?
-Hypothesis: averages over the ground round each point show less than points and change less with the level (the owner's order asks for the comparison; written down after the work).
-Constraints: no Rasierklinge and no GPU: pictures from the CPU, times are hints; the new rain (`MONSOON_LAND` = `Heat`) as the base.
-Out of scope: the frame time, the look through the renderer, switching the new rain on.
-Evaluation (quantitative): rain error on land against the 512-cell lattice, land whose colour changes from level 3 to 4, the step at tile borders, build time, bytes a tile; seeds 14 and 1.
-Evaluation (visual): the seven pictures below: orbit, a level switch, 4,500 km, a second seed, 300 km, the coarse shadow map, the old rain.
-Falsifier: no visible difference between the points and the full map from any height (written down after the work).
-Code location: a picture tool outside the repository; the averages in the closed PR #2179; the map in `crates/generators/src/rain_map.rs`.
-
-Finding: the dots are visible from about 3,000 km up; averages soften them and stay as inaccurate, one map of the planet removes them at every level for 3.2 MB.
-Decision: promote the map (owner, 2026-12-31): ADR 0148 (proposed), GEN-243, STRM-091, REND-097, `openspec/changes/archive/2026-12-31-rain-map/`.
-
-Status: closed 2026-12-31.
+A comparison ordered by the owner (2026-12-30), not a research package: no hypothesis or criterion was set before the work, so it claims no promotion under ADR 0130. The owner chose the rain map from these pictures and numbers (2026-12-31): ADR 0148 (proposed), GEN-243, STRM-091, REND-097, `openspec/changes/archive/2026-12-31-rain-map/`. The averages stay in the closed PR #2179.
 
 ## Answer
 1. **Visible from orbit, not from 300 km.** Dots along mountain ranges, clearest in deserts, and other dots after a level switch. Without the blocks of the old rain round them the dots stand out more.
