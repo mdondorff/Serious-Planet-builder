@@ -321,7 +321,7 @@ fn known_answers_of_a_small_bake_are_pinned() {
 
 const KNOWN_COMPONENTS: usize = 202;
 const KNOWN_TABLE_HASH: u64 = 0x80c9_174e_c92a_f6a9; // the hash names the version: was 0xedd4bfa8fbf83199 under GLOBAL_VERSION 9
-const KNOWN_OCEAN_HASH: u64 = 0x3274_5e39_e4cf_c1a3;
+const KNOWN_OCEAN_HASH: u64 = 0xd977_489b_51f7_0a97; // the hash names the version, no bit moved: was 0x32745e39e4cfc1a3 under GLOBAL_VERSION 9
 
 // spec: GEN-022
 #[test]
