@@ -101,6 +101,8 @@ fn the_parameters_of_the_island_shelf_are_validated() {
         IslandShelf { basin_range: (0.2, 0.2), ..earth },
         IslandShelf { wander_share: 0.5, ..earth },
         IslandShelf { wander_km: 0.0, ..earth },
+        IslandShelf { wander_share: -0.1, ..earth },
+        IslandShelf { offshore_depth: 0.0, ..earth },
         IslandShelf { seam_km: -1.0, ..earth },
     ] {
         let profile = ShelfProfile { islands: bad, ..ShelfProfile::earth() };
@@ -194,7 +196,7 @@ fn the_floor_of_the_field_is_continuous_and_meets_the_land() {
     };
     let ((far, _), (near, coast)) = (worst(1e-4), worst(1e-5));
     println!("SHELF worst step {far:.1} m over 0.6 km, {near:.1} m over 64 m, {coast:.1} m across a coast");
-    assert!(far < 600.0, "the sea floor steps by {far} m over 0.6 km");
+    assert!(far < 250.0, "the sea floor steps by {far} m over 0.6 km");
     assert!(near < 0.3 * far, "the sea floor is continuous: {far} m over 0.6 km is {near} m over 64 m");
     assert!(coast < 5.0, "the floor steps by {coast} m across a coast");
 }
@@ -306,5 +308,6 @@ fn the_line_where_two_shelves_meet_is_rounded_and_wanders() {
         spread(&made)
     );
     let other = build(earth, 8);
-    assert!(along.iter().any(|&y| made.floor_m(place(3.0, y), sea) != other.floor_m(place(3.0, y), sea)), "the wandering follows the seed");
+    let apart = along.iter().map(|&y| (bend(&made, y).1 - bend(&other, y).1).abs()).fold(0.0, f64::max);
+    assert!(apart > 0.5, "another seed gives another line: {apart} km apart at most");
 }

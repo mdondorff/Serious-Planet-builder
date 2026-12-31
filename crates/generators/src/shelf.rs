@@ -58,11 +58,13 @@ pub struct IslandShelf {
     pub basin_depth_m: f64,
     /// The depths in the continent value over which that floor falls from `basin_depth_m` to the abyssal depth. Calibration.
     pub basin_range: (f64, f64),
-    /// The longest wavelength in km and the amplitude, as a share of each wavelength, of the noise that displaces the coast as the floor sees it: the lines where two shelves meet wander. Calibration.
+    /// The longest wavelength in km and the most each component of the noise displaces, as a share of the octave's wavelength: the coast as the floor sees it is displaced, so that the lines where two shelves meet wander. At 0.2 the displacement folds over in 8 % of the directions, at 0.12 in 0.5 %. Calibration.
     pub wander_km: f64,
     pub wander_share: f64,
     /// The radius in km over which the lines where two shelves meet are rounded: under the finest wavelength of the continent value (31 km), so that it takes no relief. Calibration.
     pub seam_km: f64,
+    /// The depth in the continent value at which half of the displacement and the rounding acts: both fade to 0 at the coast, where the floor meets the land. Calibration: about 4 km off a usual coast.
+    pub offshore_depth: f64,
 }
 
 impl IslandShelf {
@@ -79,8 +81,9 @@ impl IslandShelf {
             basin_depth_m: 1500.0,
             basin_range: (0.02, 0.2),
             wander_km: 48.0,
-            wander_share: 0.06,
+            wander_share: 0.12,
             seam_km: 4.0,
+            offshore_depth: 0.01,
         }
     }
 
@@ -94,6 +97,7 @@ impl IslandShelf {
             self.cone_depth,
             self.basin_depth_m,
             self.wander_km,
+            self.offshore_depth,
         ];
         assert!(
             positive.iter().all(|v| v.is_finite() && *v > 0.0),

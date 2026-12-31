@@ -54,6 +54,8 @@ Validated fields of `ShelfProfile::islands` (`IslandShelf::earth`), numerical on
 | Name | Default | Unit | Class and source |
 |---|---|---|---|
 | `SUBCELLS`, `FIELD_REACH` (constants) | 8, 0.06 | -, land depth | numerical |
+| `WANDER_OCTAVES`, `SEAM_POINTS` (constants), layers `0x5348_0001` to `_0003` | 4, 12 | - | numerical |
+| levelling of the distance in the variation (kernel) | 0.5 | km | numerical, under a sample |
 | `land_reach_km` | 150 | km | calibration, start value |
 | `min_shelf_km`, `min_slope_share` | 0.5, 0.35 | km, - | calibration, start values |
 | `bay_widening` | 0.4 | - | calibration, start value |
@@ -61,8 +63,9 @@ Validated fields of `ShelfProfile::islands` (`IslandShelf::earth`), numerical on
 | `variation` | 0.5 to 1.6 | - | calibration, start value |
 | `cone_depth` | 0.04 | land depth | calibration, start value |
 | `basin_depth_m`, `basin_range` | 1,500, 0.02 to 0.2 | m, land depth | calibration: Tongue of the Ocean 1,200, Exuma Sound 1,850, Bohol Sea 1,470, basins off California 1,260 to 1,970 m (ETOPO1) |
-| `wander_km`, `wander_share` | 48, 0.06 | km, - | calibration, start values |
+| `wander_km`, `wander_share` | 48, 0.12 | km, - | calibration, start values |
 | `seam_km` | 4 | km | calibration; under the finest wavelength of the continent value |
+| `offshore_depth` | 0.01 | land depth | calibration, start value: about 4 km off a usual coast |
 
 ## Not covered
 - Erosion under the sea and planets without a sea: `docs/parking.md`, landform-erosion O11 (#2181).
