@@ -1,6 +1,6 @@
 ## MODIFIED Requirements
 ### Requirement: GEN-118 Shelf profile
-The default class source SHALL give the ocean floor a continental shelf: from the coast of the field the floor falls linearly to the shelf break over a width that blends smoothly between a passive and an active value by the margin activity at that coast, then down the continental slope to the abyssal depth. The distance to the coast and the margin activity SHALL be read from the coast lattice (GEN-136); the floor SHALL fade in from the coast and keep a minimum of water. Land SHALL be unchanged. Every depth, width and ramp SHALL be a validated field of `ShelfProfile` with the Earth preset below as default (ADR 0108); both versions change.
+The default class source SHALL give the ocean floor a continental shelf from the points of the field's coast (GEN-136): from every point the floor falls linearly to the shelf break, then down the continental slope to the deep floor, over widths that blend smoothly by the margin activity there and follow the land around it. The floor SHALL be the shallowest of these profiles and keep a minimum of water. Ground below sea level that no ocean reaches SHALL get a dry floor instead, above the lowest dry land of the body. Land SHALL be unchanged. Every depth, width and ramp SHALL be a validated field of `ShelfProfile`, by default the Earth preset below (ADR 0108); both versions change.
 
 Verify: A
 Status: active
@@ -8,13 +8,19 @@ Source: owner 2026-11-05 (planner inbox #83), SPIKE-102, ADR 0107, ADR 0108, pla
 
 Detail:
 - Two sea floors (`SeaFloor`); a product uses `SEA_FLOOR`, `Points` since class source version 12. Changing it raises `CLASS_SOURCE_VERSION` and `GLOBAL_VERSION`.
-- `Lattice`: the statement above.
+- `Lattice`: one profile at the distance to the coast from the lattice (GEN-136), with a width by the margin alone; the floor fades in from the coast.
 - `Points`: every coast point (GEN-136) carries its own profile, and the floor is the shallowest of them at the direction. No distance is stored on a lattice.
 - `Points`, width: with `s` twice the share of land around the point (weight `(1 - (r / 150 km)^2)^2`; 1 at a long straight coast, near 0 at a small island), the shelf width is the margin's width times `sqrt(min(s, 1)) (1 + 0.4 max(s - 1, 0))`, at least 0.5 km, and the slope width the preset's times `0.35 + 0.65 sqrt(min(s, 1))`.
 - `Points`, variation: the distance `x` km to a point counts as `x / f`. `f` is `sqrt(0.0038 u^(3/4) / depth)`, `depth` the sea's depth in the continent value and `u = sqrt(e^2 + 0.25)`, `e` the distance in km scaled to Earth's radius; it levels off towards 0.5 and 1.6 without a corner. Ground that nearly surfaces widens a shelf, deep ground narrows it.
 - `Points`, basins: the floor beyond the slopes, and the end of every slope, is `1,500 + (abyssal - 1,500) smoothstep(0.02, 0.2, depth)` m deep: shallower between islands, the abyss in the open sea.
 - `Points`, shoals: the floor does not lie under that depth times `smoothstep(0, 0.04, depth)`. This replaces the coast ramp; the minimum of water stays.
-- `Points`, enclosed ground: a connected area below sea level under the ocean's least area (ADR 0041 point 2: 1 million km2 on Earth) lies dry and gets no ocean floor. Its floor `h` m deep becomes `h c / (h + c)`, `c` 430 m: the ground near its shore stays, nothing reaches `c`. The areas are found on the samples of the coast points; no ground changes sides of the sea level.
+- `Points`, enclosed ground: a connected area below sea level under the ocean's least area (ADR 0041 point 2: 1 million km2 on Earth) lies dry. The areas are found on the samples of the coast points; no ground changes sides of the sea level.
+- `Points`, dry floor, after Earth's dry basins (Qattara, Turpan, Danakil, Lake Eyre): `depth x ramp x scarp x (1 - hills)`.
+  - `depth`: per basin by the world's seed, evenly in the logarithm from 80 to 430 m, at most 3 m a km of the basin's width (the root of its area).
+  - `ramp`: `1 - (1 - t)^2`, `t` the field's depth read off against the basin's low side, by 0.1 of its width and at most 50 km, over 0.7 of the basin's greatest field depth; where that read lies on land, 0.3 of the depth at the place. One shore drops, the other rises slowly; the ground from `t = 1` on is the pan.
+  - on the ramp: rolling ground (4 octaves, 70 to 6 km), and 5 benches where the ground is hard; hills in a part of the basins.
+  - `scarp`: from 0 at the shore to 1 at a field depth of 0.012.
+  - an area too small for a sample: at most 20 m deep.
 - `Points`, seams: a line where two shelves meet has no ruled course and no edge. The floor is read at a direction displaced by a noise (4 octaves from 48 km, each component at most 0.12 of the octave's wavelength, by the world's seed), as the mean of 12 reads of the formula within 4 km of it. Both fade to 0 at the coast by `depth / (depth + 0.01)`. The rounding stays under the finest wavelength of the continent value (31 km). No stored result is smoothed.
 
 The Earth preset of `ShelfProfile`:
@@ -31,7 +37,8 @@ The Earth preset of `ShelfProfile`:
 | typical depth at 1 km (`Points`) | 0.0038 | measured on the continent value of seeds 14 and 1 |
 | variation, cone depth (`Points`) | 0.5 to 1.6, 0.04 | calibration |
 | basin depth and its range (`Points`) | 1,500 m, 0.02 to 0.2 | calibration on ETOPO1: Bahamas, Bohol Sea, basins off California |
-| depth of enclosed dry ground stays under, least ocean (`Points`) | 430 m, 0.196 % of the sphere | Earth state (shore of the Dead Sea; ADR 0041) |
+| dry floor: depth, least ocean | 80 to 430 m, 0.196 % of the sphere | Earth state (shore of the Dead Sea; ADR 0041) |
+| dry floor: depth a km of width, shift, far side, pan, scarp, benches and their weight, rolling, hills | 3 m, 0.1 and at most 50 km, 0.3, 0.7, 0.012, 5 and 0.7, 1, 1 | calibration on GEBCO 2021: Qattara, Turpan, Danakil, Lake Eyre |
 | wandering, its share, rounding, their fade at the coast (`Points`) | 48 km, 0.12, 4 km, 0.01 | calibration |
 
 #### Scenario: Profile
@@ -48,7 +55,7 @@ The Earth preset of `ShelfProfile`:
 
 #### Scenario: Parameters
 - **WHEN** a parameter set has a non-positive or non-finite depth or width, a break not above the abyssal plain, a ramp with equal or reversed edges, or cells that are not a power of two
-- **THEN** construction refuses it, and so it does for the `Points` parameters: a length, share or depth that is not positive and finite (the wandering share and the rounding may be 0: no wandering, no rounding), a slope share over 1, a negative bay widening, a variation whose limits do not lie on both sides of 1, a basin above the shelf break or under the abyssal plain, a basin range without two ordered edges, a wandering share under 0 or over 0.2, a least ocean over the sphere, or a negative rounding
+- **THEN** construction refuses it, and so it does for the `Points` parameters: a length, share or depth that is not positive and finite (the wandering share and the rounding may be 0: no wandering, no rounding), a slope share over 1, a negative bay widening, a variation whose limits do not lie on both sides of 1, a basin above the shelf break or under the abyssal plain, a basin range without two ordered edges, a wandering share under 0 or over 0.2, a negative rounding, or for the dry floor a length, depth or number of benches that is not positive and finite, a shallowest basin deeper than the deepest, a share outside 0 to 1, or a rolling over 2
 
 #### Scenario: The preview
 - **WHEN** `generate --shelf-preview DIR [--seed N | --world F] [--km N]` is run, and combined with another generate command or with `--world` and `--seed`
@@ -68,7 +75,11 @@ The Earth preset of `ShelfProfile`:
 
 #### Scenario: Enclosed ground
 - **WHEN** a sea of 500 km radius lies in a planet of land, with Earth's least ocean and with a smaller one, a basin covers a cube corner with and without a channel to the ocean, and a noise's areas are compared with the bake's ocean rule (GEN-022) on the same samples
-- **THEN** the sea is dry and above -430 m everywhere, or an ocean of over 4,000 m; the basin is one area and the channel makes it ocean; and no sample below sea level differs from the bake's rule
+- **THEN** the sea is one dry basin above -430 m everywhere, or an ocean of over 4,000 m; the basin is one area and the channel makes it ocean; and no sample below sea level differs from the bake's rule
+
+#### Scenario: Dry floor
+- **WHEN** 20 round basins of 150 km radius are cut in 12 directions without noise, 40 with it, and the dry ground of the default source is read at pairs of places 9 m apart
+- **THEN** along the low side the way from one shore to half the depth is over twice that from the other; the basins' depths range from under 130 to over 300 m; 32 to 72 % of the ground, as on Earth, is deeper than half the depth; the shore stays at 0; nothing reaches -430 m or rises above 0; and no pair differs by 5 m
 
 #### Scenario: Seams
 - **WHEN** the slopes of two islands meet, with and without the wandering and the rounding
@@ -79,7 +90,7 @@ The Earth preset of `ShelfProfile`:
 - **THEN** the default is `Lattice`, land is bit-identical, the sea is between the abyssal depth and 0, the share of the ocean shallower than 200 m is of Earth's order, the floor has no jump, and it meets the land within 5 m at a coast
 
 ### Requirement: GEN-136 Coast distance lattice
-The class source SHALL read the distance to the coast of its own field from a lattice over the cube faces: per point the signed distance to the nearest sea-level crossing of the continent value (sea positive, land negative, at most a cap of the widest shelf plus the slope) and the margin activity at that crossing. The crossings SHALL be found on the lattice's cell edges, the nearest by a bounded search; the read SHALL be bilinear and continuous across face edges. The lattice SHALL be built on the first read and its bytes SHALL not depend on the thread count. The distance SHALL not read the field's gradient.
+The class source SHALL find the coast of its own field as points: the sea-level crossings of the continent value between neighbouring samples. For `SeaFloor::Lattice` and the shelf preview it SHALL read the distance to the coast from a lattice over the cube faces: per node the signed distance to the nearest crossing on the lattice's cell edges (sea positive, land negative, at most a cap of the widest shelf plus the slope) and the margin activity there, by a bounded search; that read SHALL be bilinear and continuous across face edges. Both SHALL be built on the first read, with bytes that do not depend on the thread count. The distance SHALL not read the field's gradient.
 
 Verify: A
 Status: active

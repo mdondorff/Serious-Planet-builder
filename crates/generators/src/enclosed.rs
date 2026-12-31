@@ -25,15 +25,28 @@ pub(crate) enum Cell {
 pub(crate) struct Enclosed {
     cells: usize,
     kind: Vec<Kind>,
-    /// Per finely sampled cell with an ocean and an enclosed area: per sample whether it is land, ocean or enclosed.
+    /// Per finely sampled cell with more than one area: per sample its area.
     shared: HashMap<u32, Box<[Kind; SIDE * SIDE]>>,
+    basins: Vec<Basin>,
+}
+
+/// An enclosed area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Basin {
+    /// Its share of the sphere.
+    pub size: f64,
+    /// The greatest depth of the field at the corners of its cells.
+    pub field_depth: f64,
+    /// Its first cell: names the basin.
+    pub cell: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Land,
     Ocean,
-    Enclosed,
+    /// The basin's place in the list.
+    Enclosed(u32),
     Shared,
 }
 
@@ -82,8 +95,8 @@ impl Label {
 }
 
 impl Enclosed {
-    /// The enclosed areas of the `n x n` cells of six faces: those under `min_fraction` of the sphere. `area` is the share of a cell in the sphere.
-    pub(crate) fn new(cells: &[Cell], n: usize, min_fraction: f64, area: &dyn Fn(usize) -> f64) -> Enclosed {
+    /// The enclosed areas of the `n x n` cells of six faces: those under `min_fraction` of the sphere. `area` is the share of a cell in the sphere, `depth` the greatest depth of the field at its corners.
+    pub(crate) fn new(cells: &[Cell], n: usize, min_fraction: f64, area: &dyn Fn(usize) -> f64, depth: &dyn Fn(usize) -> f64) -> Enclosed {
         let mut areas = Areas { parent: Vec::new(), size: Vec::new() };
         let labels: Vec<Label> = cells
             .iter()
@@ -152,60 +165,79 @@ impl Enclosed {
         for a in 0..areas.parent.len() {
             size[areas.root(a as u32) as usize] += areas.size[a];
         }
-        let mut kind_of = |l: u32| match l {
-            NONE => Kind::Land,
-            l if size[areas.root(l) as usize] < min_fraction => Kind::Enclosed,
-            _ => Kind::Ocean,
+        let mut basins: Vec<Basin> = Vec::new();
+        let mut place = vec![NONE; size.len()];
+        let mut kind_of = |c: usize, l: u32| {
+            if l == NONE {
+                return Kind::Land;
+            }
+            let root = areas.root(l) as usize;
+            if size[root] >= min_fraction {
+                return Kind::Ocean;
+            }
+            if place[root] == NONE {
+                place[root] = basins.len() as u32;
+                basins.push(Basin { size: size[root], field_depth: 0.0, cell: c as u32 });
+            }
+            let b = &mut basins[place[root] as usize];
+            b.field_depth = b.field_depth.max(depth(c));
+            Kind::Enclosed(place[root])
         };
         let mut shared = HashMap::new();
         let kind = labels
             .iter()
             .enumerate()
             .map(|(c, l)| match l {
-                Label::All(l) => kind_of(*l),
+                Label::All(l) => kind_of(c, *l),
                 Label::Each(l) => {
-                    let each = l.map(&mut kind_of);
-                    match (each.contains(&Kind::Ocean), each.contains(&Kind::Enclosed)) {
-                        (true, true) => {
+                    let each = l.map(|l| kind_of(c, l));
+                    let mut wet = each.iter().copied().filter(|k| *k != Kind::Land);
+                    match wet.next() {
+                        None => Kind::Land,
+                        Some(first) if wet.all(|k| k == first) => first,
+                        Some(_) => {
                             shared.insert(c as u32, Box::new(each));
                             Kind::Shared
                         }
-                        (true, false) => Kind::Ocean,
-                        (false, true) => Kind::Enclosed,
-                        (false, false) => Kind::Land,
                     }
                 }
             })
             .collect();
-        Enclosed { cells: n, kind, shared }
+        Enclosed { cells: n, kind, shared, basins }
     }
 
-    /// Whether the sea side of the field at `(x, y)`, in cells of face `f`, belongs to an enclosed area: that of the nearest sample of the sea in its cell. Without one the area is smaller than a
-    /// sample and enclosed.
-    pub(crate) fn at(&self, f: usize, x: f64, y: f64) -> bool {
+    /// The enclosed area the sea side of the field at `(x, y)` belongs to, in cells of face `f`: that of the nearest sample of the sea in its cell. Without one the area is smaller than a sample, and
+    /// a basin without size. `None` in an ocean.
+    pub(crate) fn at(&self, f: usize, x: f64, y: f64) -> Option<Basin> {
         let n = self.cells;
         let (i, j) = ((x as usize).min(n - 1), (y as usize).min(n - 1));
         let c = (f * n + j) * n + i;
-        match self.kind[c] {
-            Kind::Ocean => false,
-            Kind::Land | Kind::Enclosed => true,
+        let nearest = match self.kind[c] {
             Kind::Shared => {
                 let (a, b) = ((x - i as f64) * SUBCELLS as f64, (y - j as f64) * SUBCELLS as f64);
                 let each = &self.shared[&(c as u32)];
-                let mut best = (f64::INFINITY, Kind::Enclosed);
+                let mut best = (f64::INFINITY, Kind::Land);
                 for (k, &kind) in each.iter().enumerate().filter(|(_, k)| **k != Kind::Land) {
                     let (u, v) = ((k % SIDE) as f64 - a, (k / SIDE) as f64 - b);
                     if u * u + v * v < best.0 {
                         best = (u * u + v * v, kind);
                     }
                 }
-                best.1 == Kind::Enclosed
+                best.1
             }
+            kind => kind,
+        };
+        match nearest {
+            Kind::Ocean => None,
+            Kind::Enclosed(b) => Some(self.basins[b as usize]),
+            Kind::Land | Kind::Shared => Some(Basin { size: 0.0, field_depth: 0.0, cell: c as u32 }),
         }
     }
 
     pub(crate) fn bytes(&self) -> usize {
-        self.kind.len() + self.shared.len() * (std::mem::size_of::<[Kind; SIDE * SIDE]>() + 16)
+        std::mem::size_of_val(&self.kind[..])
+            + std::mem::size_of_val(&self.basins[..])
+            + self.shared.len() * (std::mem::size_of::<[Kind; SIDE * SIDE]>() + 16)
     }
 }
 
@@ -243,7 +275,7 @@ mod tests {
     fn enclosed(land: &dyn Fn(Vec3) -> bool, min_fraction: f64) -> Enclosed {
         let area = crate::coast_points::areas(N);
         let sphere = 6.0 * area.iter().sum::<f64>();
-        Enclosed::new(&cells(land), N, min_fraction, &|c| area[c % (N * N)] / sphere)
+        Enclosed::new(&cells(land), N, min_fraction, &|c| area[c % (N * N)] / sphere, &|_| 1.0)
     }
 
     // spec: GEN-118
@@ -273,7 +305,7 @@ mod tests {
                         continue;
                     }
                     let is_ocean = ocean.get(Face(f as u8), x as u32, y as u32);
-                    let ours = !e.at(f, x as f64 / SUBCELLS as f64, y as f64 / SUBCELLS as f64);
+                    let ours = e.at(f, x as f64 / SUBCELLS as f64, y as f64 / SUBCELLS as f64).is_none();
                     dry += usize::from(!is_ocean);
                     wet += usize::from(is_ocean);
                     differ += usize::from(ours != is_ocean);
@@ -304,7 +336,11 @@ mod tests {
         for (f, x, y) in [(0, 15.5, 15.5), (0, 13.5, 14.5)] {
             let d = direction(f, (x * SUBCELLS as f64) as usize, (y * SUBCELLS as f64) as usize);
             assert!(!far(d, 0.3), "the point lies in the basin");
-            assert_eq!((closed.at(f, x, y), small.at(f, x, y), open.at(f, x, y)), (false, true, false), "at {x}, {y}");
+            assert_eq!(
+                (closed.at(f, x, y).is_some(), small.at(f, x, y).is_some(), open.at(f, x, y).is_some()),
+                (false, true, false),
+                "at {x}, {y}"
+            );
         }
     }
 }

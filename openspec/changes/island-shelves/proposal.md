@@ -12,9 +12,9 @@ The same fade that hides the lattice's error at the coast raises needles of 4,50
 - A cone of the same depth replaces the fade: a shoal or an islet under the samples stands on a slope.
 - Where two shelves meet, the line wanders and is rounded (owner, 2026-12-31): a fault of the base stays visible, because nothing after the base works on the sea floor (`erosion_layer::coast_fade`), and enclosed basins under the ocean's area threshold can lie dry. The rounding is a mean over reads of the formula, not a filter of a stored result; the relief by width is the same with 3 and 6 km.
 - The floor beyond the slopes follows the depth of the continent value, 1,500 m to the abyss, as between islands on Earth.
-- Ground below sea level that is no part of an ocean lies dry (ADR 0041). It gets no ocean floor any more but stays above -430 m (owner, 2026-12-31: "Dry ... and 3000m deep below sea sounds like an error"; option A).
-- It lands switched off (ADR 0118 point 2, routing rule 6): `SEA_FLOOR` stays `Lattice`; the output and the versions do not change.
-- A separate change switches it on after the owner's look, with `CLASS_SOURCE_VERSION` and `GLOBAL_VERSION` raised, new pinned values and the goldens it moves, folds the kind into the bake's identity if a bake can choose it, rewrites the statements of GEN-118 and GEN-136, and removes the lattice where nothing else reads it (`--shelf-preview` reads its distances today).
+- Ground below sea level that is no part of an ocean lies dry (ADR 0041). It gets no ocean floor any more but a floor of its own above -430 m, with a relief after Earth's dry basins (owner, 2026-12-31).
+- It landed switched off (#2180). Switched on by the owner's word (2026-12-31): `SEA_FLOOR` is `Points`, `CLASS_SOURCE_VERSION` 12, `GLOBAL_VERSION` 10; stored worlds are baked again.
+- The class lattice and the provinces no longer ask for the sea floor where their values do not depend on it: the same bits.
 
 ## Alternatives
 - **The Voronoi mesh of the terrain prototype** (`proto/terrain-rivers`, jittered sites) as the sampling of the coast: measured against sampling twice as fine. At 2.4 km the floor within 100 km of a coast is off by over 100 m on 0.24 and 0.22 % of it (seeds 14 and 1), on regular samples 0.08 and 0.11 %. No gain, so the samples stay regular. The Voronoi idea is used on the coast points, where it removes the grid from the read. No code of the prototype is taken.
@@ -25,8 +25,8 @@ Production cells (512), base before erosion, 3 million directions, `Lattice` / `
 
 | Seed | Sea 5 to 15 km from a coast deeper than 1,000 m | Ocean shallower than 200 m (Earth 7 to 9 %) | Floor moved by over 500 m | Coast points | Memory |
 |---|---|---|---|---|---|
-| 14 | 0.27 / 0.00 % | 11.5 / 9.5 % | 13.6 % of the sea | 476,030 | 84 MB |
-| 1 | 0.36 / 0.01 % | 10.9 / 8.9 % | 12.5 % of the sea | 433,544 | 76 MB |
+| 14 | 0.27 / 0.00 % | 11.5 / 9.4 % | 13.6 % of the sea | 476,030 | 43 MB after the first reads |
+| 1 | 0.36 / 0.01 % | 10.9 / 8.9 % | 12.5 % of the sea | 433,544 | 41 MB after the first reads |
 
 | Radius of a lone round island, km | 4 | 10 | 30 | 400 |
 |---|---|---|---|---|
@@ -40,13 +40,23 @@ Against ETOPO1 (NOAA), means over five hand-picked regions of 700 to 800 km each
 | Relief of about 7, 15, 30 km width (rms) | 83, 146, 205 m | 30, 71, 182 m | 63, 135, 217 m |
 | Share of the sea 1,000 to 4,000 m deep | 41 % | 14 % | 33 % |
 
-- Build: 7 s for a world on 2 cores, once a process and world; the index follows with the reads. One read in every cell of 20 km, build included, one core: 10 s with `Lattice`, 31 s with `Points`.
+Dry ground against GEBCO 2021, 1.2 km cells, the ground below sea level only (Qattara, Turpan, Lake Eyre, Danakil against the three largest basins of seeds 1 and 14):
+
+| | Earth | `Points` |
+|---|---|---|
+| Depth | 123, 159, 16, 111 m | 386, 220, 247 m |
+| Ground deeper than half the depth | 62, 58, 72, 32 % | 43, 56, 62 % |
+| Slope, median and 99 % | 0.04 to 0.36, 0.3 to 2.6 deg | 0.14 to 0.33, 1.0 to 2.0 deg |
+| Relief of about 5 km width (rms) | 1.3 to 11.7 m | 4.2 to 9.3 m |
+| Area | 3,500 to 20,300 km2 | 230,000 to 370,000 km2 |
+
+- Build: 5 s for a world on 2 cores, once a process and world; the index follows with the reads. One read in every cell of 20 km, build included, one core: 10 s with `Lattice`, 28 s with `Points`.
 - Read of a sea point by the class source: 4.3 us with `Lattice`, 8.0 us with `Points`; at the bake's 1.1 billion sea vertices about one hour of processor time more. Land costs nothing more.
 - These numbers come from a lab build with stand-ins for the third-party crates (`libm` among them) on Linux arm64 and Rust 1.100.1, not the pinned toolchain.
 
 ## Impact
 - Specs: GEN-118 and GEN-136 modified.
-- Code: `crates/generators/src/coast_points.rs`, `crates/generators/src/enclosed.rs` (new), `crates/generators/src/classes.rs`, `crates/generators/src/shelf.rs`.
+- Code: `crates/generators/src/coast_points.rs`, `crates/generators/src/enclosed.rs`, `crates/generators/src/dry_basin.rs` (new), `crates/generators/src/lithology.rs`, `crates/generators/src/classes.rs`, `crates/generators/src/shelf.rs`.
 - Rivers and lakes: no file of theirs changes. Look, goldens, stores: none while it is off.
 
 ## Earth-specific values (ADR 0108 point 4)
@@ -54,7 +64,7 @@ Validated fields of `ShelfProfile::islands` (`IslandShelf::earth`), numerical on
 
 | Name | Default | Unit | Class and source |
 |---|---|---|---|
-| `SUBCELLS`, `FIELD_REACH` (constants) | 8, 0.06 | -, land depth | numerical |
+| `SUBCELLS`, `FIELD_REACH` (constants) | 8, 0.05 | -, land depth | numerical |
 | `WANDER_OCTAVES`, `SEAM_POINTS` (constants), layers `0x5348_0001` to `_0003` | 4, 12 | - | numerical |
 | levelling of the distance in the variation (kernel) | 0.5 | km | numerical, under a sample |
 | `land_reach_km` | 150 | km | calibration, start value |
@@ -66,14 +76,24 @@ Validated fields of `ShelfProfile::islands` (`IslandShelf::earth`), numerical on
 | `basin_depth_m`, `basin_range` | 1,500, 0.02 to 0.2 | m, land depth | calibration: Tongue of the Ocean 1,200, Exuma Sound 1,850, Bohol Sea 1,470, basins off California 1,260 to 1,970 m (ETOPO1) |
 | `wander_km`, `wander_share` | 48, 0.12 | km, - | calibration, start values |
 | `seam_km` | 4 | km | calibration; under the finest wavelength of the continent value |
-| `enclosed_depth_m` | 430 | m | Earth state: the shore of the Dead Sea, the lowest dry land |
-| `ocean_min_area_fraction` | 1 million km2 of Earth | share of the sphere | Earth state, `EARTH_OCEAN_MIN_AREA_FRACTION` |
-| `BLOCK` (constant) | 4 | cells | numerical |
 | `offshore_depth` | 0.01 | land depth | calibration, start value: about 4 km off a usual coast |
+
+Validated fields of `ShelfProfile::dry` (`DryFloor::earth`), and constants of `generators::dry_basin` and `generators::coast_points`:
+
+| Name | Default | Unit | Class and source |
+|---|---|---|---|
+| `depth_m` | 430 | m | Earth state: the shore of the Dead Sea, the lowest dry land |
+| `ocean_min_area_fraction` | 1 million km2 of Earth | share of the sphere | Earth state, `EARTH_OCEAN_MIN_AREA_FRACTION` |
+| `least_depth_m`, `depth_per_km` | 80, 3 | m, m/km | calibration on the four basins |
+| `shift_share`, `shift_km`, `far_side`, `pan_share` | 0.1, 50, 0.3, 0.7 | -, km, -, - | calibration on the four basins |
+| `scarp_depth` | 0.012 | land depth | calibration: about 5 km off a usual coast |
+| `rolling`, `benches`, `bench_weight`, `hills` | 1, 5, 0.7, 1 | - | calibration, look |
+| `ROLLING`, `HILLS`, `HARD`, `PUDDLE` (constants), layers `0x5348_0010`, `_0011` | wavelengths 6 to 110 km; 0.02, 20 m | km; land depth, m | calibration, look, scaled by the fields above |
+| `BLOCK` (constant) | 4 | cells | numerical |
 
 ## Not covered
 - Erosion under the sea and planets without a sea: `docs/parking.md`, landform-erosion O11 (#2181).
-- Water in enclosed basins: K5 to K7 take ground at or under sea level as an outlet, so rivers end at the basin's edge and no lake forms. For the rivers work: `CoastPoints::is_enclosed` tells such ground from the ocean on the whole planet; a test against the edge of a solved box takes a basin wider than the box for the ocean.
+- Water in enclosed basins: K5 to K7 take ground at or under sea level as an outlet, so rivers end at the basin's edge and no lake forms. For the rivers work: `CoastPoints::basin` tells such ground from the ocean on the whole planet; a test against the edge of a solved box takes a basin wider than the box for the ocean.
 - The whole ocean stays about 77 % deeper than 4,000 m: no mid-ocean ridges.
 - The effect on climate, bake and renderer with the switch on.
 - Islands and slopes keep no memory of volcanoes, reefs or sediment: the width reads land, margin and continent value only. Sediment from rivers would be a further driver.

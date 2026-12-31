@@ -11,7 +11,8 @@
 - [x] 2.1 Build cost: the cells near the coast are sampled in quarters, the index is built in blocks on their first read; same points, same floor
 - [x] 2.2 `SEA_FLOOR` to `Points`, `CLASS_SOURCE_VERSION` 12, `GLOBAL_VERSION` 10
 - [x] 2.3 Enclosed dry ground gets no ocean floor (`enclosed.rs`)
-- [ ] 2.3b Owner's look at the dry basins
+- [x] 2.3b A relief for the dry floor after Earth's basins (`dry_basin.rs`; owner, 2026-12-31: "Proceed with 1")
+- [ ] 2.3c Owner's look at the result
 - [ ] 2.4 Pinned values, goldens through `golden-review`
-- [ ] 2.5 Statements of GEN-118 and GEN-136
+- [x] 2.5 Statements of GEN-118 and GEN-136
 - [ ] 2.6 Reviews, `verifier`, archive

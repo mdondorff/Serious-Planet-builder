@@ -34,6 +34,8 @@ pub struct ShelfProfile {
     pub min_sea_ramp: f64,
     /// The shelf by island size of [`crate::classes::SeaFloor::Points`]; the lattice's floor does not read it.
     pub islands: IslandShelf,
+    /// The ground below sea level that no ocean reaches, with the same switch.
+    pub dry: DryFloor,
 }
 
 /// The parameters of a shelf that follows the size of its island ([`crate::coast_points`]).
@@ -65,10 +67,6 @@ pub struct IslandShelf {
     pub seam_km: f64,
     /// The depth in the continent value at which half of the displacement and the rounding acts: both fade to 0 at the coast, where the floor meets the land. Calibration: about 4 km off a usual coast.
     pub offshore_depth: f64,
-    /// The depth in metres that enclosed ground below sea level stays above: it is dry, and the lowest dry land on Earth lies about 430 m below sea level, at the Dead Sea. Earth state.
-    pub enclosed_depth_m: f64,
-    /// The least connected area below sea level that is an ocean, as a share of the sphere: the bake's rule ([`crate::ocean`], ADR 0041 point 2). Earth state.
-    pub ocean_min_area_fraction: f64,
 }
 
 impl IslandShelf {
@@ -88,8 +86,6 @@ impl IslandShelf {
             wander_share: 0.12,
             seam_km: 4.0,
             offshore_depth: 0.01,
-            enclosed_depth_m: 430.0,
-            ocean_min_area_fraction: planet_world_def::EARTH_OCEAN_MIN_AREA_FRACTION,
         }
     }
 
@@ -104,7 +100,6 @@ impl IslandShelf {
             self.basin_depth_m,
             self.wander_km,
             self.offshore_depth,
-            self.enclosed_depth_m,
         ];
         assert!(
             positive.iter().all(|v| v.is_finite() && *v > 0.0),
@@ -117,10 +112,71 @@ impl IslandShelf {
             "the variation's limits lie on both sides of 1: {self:?}"
         );
         assert!((0.0..=0.2).contains(&self.wander_share), "the seams wander by at most a fifth of a wavelength: {self:?}");
-        assert!((0.0..=1.0).contains(&self.ocean_min_area_fraction), "the least ocean is a share of the sphere: {self:?}");
         assert!(self.seam_km.is_finite() && self.seam_km >= 0.0, "the rounding of a seam is a length: {self:?}");
         let (b0, b1) = self.basin_range;
         assert!(b0.is_finite() && b1.is_finite() && b0 < b1, "the basins' range has two ordered edges: {self:?}");
+    }
+}
+
+/// The parameters of dry basins below sea level ([`crate::dry_basin`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DryFloor {
+    /// The least connected area below sea level that is an ocean, as a share of the sphere: the bake's rule ([`crate::ocean`], ADR 0041 point 2). Earth state.
+    pub ocean_min_area_fraction: f64,
+    /// The depth in metres no basin reaches: the lowest dry land on Earth lies about 430 m below sea level, at the Dead Sea. Earth state.
+    pub depth_m: f64,
+    /// The deepest ground of the shallowest basin, in metres. Calibration: 111 to 159 m in Qattara, Turpan and Danakil, 16 m in Lake Eyre.
+    pub least_depth_m: f64,
+    /// The most depth in metres a km of a basin's width (the root of its area). Calibration: 2.7 in Turpan.
+    pub depth_per_km: f64,
+    /// How far off the field is read against the low side: a share of the basin's width, at most so many km. Calibration.
+    pub shift_share: f64,
+    pub shift_km: f64,
+    /// The share of the field's depth that shapes the ramp where that read finds land. Calibration.
+    pub far_side: f64,
+    /// The share of the basin's greatest field depth at which the pan begins. Calibration: 32 to 72 % of the ground deeper than half the depth on Earth.
+    pub pan_share: f64,
+    /// The field depth over which the ground falls from the shore: that of a usual coast about 5 km out. Calibration.
+    pub scarp_depth: f64,
+    /// The strength of the rolling ground (0: none). Calibration: relief of 1 to 12 m about 5 km wide on Earth.
+    pub rolling: f64,
+    /// The benches between the shore and the pan, and how firmly the ground keeps to them (0: not at all). Calibration.
+    pub benches: f64,
+    pub bench_weight: f64,
+    /// The height of the hills as a share of the depth under them (0: none). Calibration.
+    pub hills: f64,
+}
+
+impl DryFloor {
+    /// The Earth preset.
+    pub fn earth() -> DryFloor {
+        DryFloor {
+            ocean_min_area_fraction: planet_world_def::EARTH_OCEAN_MIN_AREA_FRACTION,
+            depth_m: 430.0,
+            least_depth_m: 80.0,
+            depth_per_km: 3.0,
+            shift_share: 0.1,
+            shift_km: 50.0,
+            far_side: 0.3,
+            pan_share: 0.7,
+            scarp_depth: 0.012,
+            rolling: 1.0,
+            benches: 5.0,
+            bench_weight: 0.7,
+            hills: 1.0,
+        }
+    }
+
+    fn check(&self) {
+        let positive = [self.depth_m, self.least_depth_m, self.depth_per_km, self.shift_km, self.pan_share, self.scarp_depth, self.benches];
+        assert!(
+            positive.iter().all(|v| v.is_finite() && *v > 0.0),
+            "the dry basins' lengths, shares and depths are positive and finite: {self:?}"
+        );
+        assert!(self.least_depth_m <= self.depth_m, "the shallowest basin is not deeper than the deepest: {self:?}");
+        let shares = [self.ocean_min_area_fraction, self.shift_share, self.far_side, self.pan_share, self.bench_weight, self.hills];
+        assert!(shares.iter().all(|v| (0.0..=1.0).contains(v)), "the dry basins' shares lie between 0 and 1: {self:?}");
+        assert!((0.0..=2.0).contains(&self.rolling), "the rolling ground is at most twice Earth's: {self:?}");
     }
 }
 
@@ -140,6 +196,7 @@ impl ShelfProfile {
             min_sea_m: 5.0,
             min_sea_ramp: 0.01,
             islands: IslandShelf::earth(),
+            dry: DryFloor::earth(),
         }
     }
 
@@ -158,6 +215,7 @@ impl ShelfProfile {
         ];
         assert!(positive.iter().all(|v| v.is_finite() && *v > 0.0), "the shelf's depths and widths are positive and finite: {p:?}");
         p.islands.check();
+        p.dry.check();
         assert!(p.break_depth_m < p.abyssal_depth_m, "the shelf break lies above the abyssal plain: {p:?}");
         assert!(
             p.break_depth_m < p.islands.basin_depth_m && p.islands.basin_depth_m <= p.abyssal_depth_m,

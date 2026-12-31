@@ -87,12 +87,17 @@ impl Provinces {
 
     /// The province terms of the class source at `d` (the ground truth the lattice samples).
     pub fn of_source(source: &ClassSource, d: Vec3) -> Provinces {
-        let p = source.eval(d);
         let t = terrain(source.seed(), d);
-        let m = p.terms;
+        // The elevation counts inland alone: over the sea the floor, the dear part of a read, is not asked for.
+        let (m, e0) = if t.inland > 0.0 {
+            let p = source.eval(d);
+            (p.terms, p.e0)
+        } else {
+            (source.terms(d), 0.0)
+        };
         let craton = smoothstep(500.0, 1100.0, m.margin_km);
         let foreland = m.flank * (1.0 - smoothstep(0.2, 0.5, m.core));
-        let basin = (1.0 - smoothstep(200.0, 700.0, p.e0)) * smoothstep(0.3, 0.7, t.inland);
+        let basin = (1.0 - smoothstep(200.0, 700.0, e0)) * smoothstep(0.3, 0.7, t.inland);
         // A divergent margin (the plates move apart) near the margin line.
         let rift = smoothstep(-0.15, -0.35, m.convergence) * (1.0 - smoothstep(100.0, 200.0, m.margin_km));
         Provinces { craton, core: m.core, foreland, basin, rift, old_margin: m.old_margin, back_arc: m.back_arc }

@@ -395,7 +395,12 @@ impl ClassSource {
     fn ocean_floor_m(&self, d: Vec3, land_depth: f64) -> f64 {
         let sea = -land_depth;
         if self.sea_floor == SeaFloor::Points {
-            return self.coast_points().floor_m(d, sea).min(-self.shelf.min_sea_m * smoothstep(0.0, self.shelf.min_sea_ramp, sea));
+            let points = self.coast_points();
+            let floor = match points.basin(d) {
+                Some(basin) => points.dry_floor_m(&basin, d, sea, &|d| -crate::global::continent_land_depth(self.seed, d)),
+                None => points.floor_m(d, sea),
+            };
+            return floor.min(-self.shelf.min_sea_m * smoothstep(0.0, self.shelf.min_sea_ramp, sea));
         }
         let (signed_km, activity) = self.coast_lattice().read(d);
         let profile = self.shelf.floor_m(signed_km.max(0.0), self.shelf.width_km(activity));
@@ -623,22 +628,32 @@ impl ClassSource {
             COAST_TOP_M * smoothstep(0.0, COAST_RAMP_DEPTH, t.land_depth)
         };
         let ridge = ridge_at(self.seed, t.warped);
-        let e0 = (coast
-            + BELT_AMPLITUDE_M * terms.core * (0.5 + 0.5 * ridge)
-            + 2000.0 * terms.back_arc
-            + 200.0 * terms.old_margin.max(0.5 * terms.flank)
-            + PLATEAU_UPLIFT_M * terms.plateau_field)
-            .clamp(MIN_ELEVATION_M, MAX_ELEVATION_M);
-        let rolling = smoothstep(0.45, 0.6, 0.5 + 0.5 * fbm(self.seed, LAYER_ROLLING, d, 3.0, 3));
+        let e0 = raised_m(coast, 0.5 + 0.5 * ridge, &terms);
         // The class decision reads the base elevation without the ridge term's fine structure, so that the weights change gently (GEN-097's step limit).
-        let e_smooth = (coast
-            + BELT_AMPLITUDE_M * terms.core * 0.75
-            + 2000.0 * terms.back_arc
-            + 200.0 * terms.old_margin.max(0.5 * terms.flank)
-            + PLATEAU_UPLIFT_M * terms.plateau_field)
-            .clamp(MIN_ELEVATION_M, MAX_ELEVATION_M);
-        let weights = class_weights(&terms, e_smooth, rolling);
+        let weights = class_weights(&terms, raised_m(coast, 0.75, &terms), self.rolling(d));
         ClassPoint { terms, land_depth: t.land_depth, e0, weights }
+    }
+
+    /// The class weights of [`eval`](Self::eval) at `d`, the same bits. They read the elevation only above [`HIGH_FROM_M`]: over a sea that would stay under it with a floor at the sea level the floor,
+    /// the dear part, is not asked for.
+    pub fn weights(&self, d: Vec3) -> [f64; CLASS_COUNT] {
+        let t = terrain(self.seed, d);
+        let terms = self.mask_terms(d, t.land_depth, t.inland);
+        if t.land_depth >= 0.0 || raised_m(0.0, 0.75, &terms) > HIGH_FROM_M {
+            return self.eval(d).weights;
+        }
+        class_weights(&terms, 0.0, self.rolling(d))
+    }
+
+    /// The mask terms of [`eval`](Self::eval) at `d`.
+    pub fn terms(&self, d: Vec3) -> MaskTerms {
+        let t = terrain(self.seed, d);
+        self.mask_terms(d, t.land_depth, t.inland)
+    }
+
+    /// The membership of the rolling plain in the plains.
+    fn rolling(&self, d: Vec3) -> f64 {
+        smoothstep(0.45, 0.6, 0.5 + 0.5 * fbm(self.seed, LAYER_ROLLING, d, 3.0, 3))
     }
 
     /// The slope of the base elevation `e0` at `d` in metres per metre (GEN-179): the length of the central differences of `e0` along two tangents, [`SLOPE_STEP_M`] either side of `d`, over twice the step.
@@ -783,6 +798,16 @@ pub fn hill_amplitude_for_k(k: f64) -> f64 {
     30.0 + 145.0 * smoothstep(1.0, 5.0, k) + 650.0 * smoothstep(5.0, 7.5, k)
 }
 
+/// The base elevation in metres over the ground `coast` of the coast's rules: the belts with the share `ridge` of their height, the back arcs, the old margins and the plateaus (GEN-096).
+fn raised_m(coast: f64, ridge: f64, terms: &MaskTerms) -> f64 {
+    (coast
+        + BELT_AMPLITUDE_M * terms.core * ridge
+        + 2000.0 * terms.back_arc
+        + 200.0 * terms.old_margin.max(0.5 * terms.flank)
+        + PLATEAU_UPLIFT_M * terms.plateau_field)
+        .clamp(MIN_ELEVATION_M, MAX_ELEVATION_M)
+}
+
 /// The default class weights from the mask terms, the class elevation `e_class` (GEN-096 without the band and the ridge factor) and the rolling-plain membership (GEN-095), summing to 1.
 pub fn class_weights(terms: &MaskTerms, e0: f64, rolling: f64) -> [f64; CLASS_COUNT] {
     // Mountains follow the core with a gain, so the flanks of a belt that is high enough to be above 2 km are mountains, not hills.
@@ -893,7 +918,7 @@ impl ClassLattice {
             (0..=n)
                 .map(|i| {
                     let s = 2.0 * i as f64 / n as f64 - 1.0;
-                    quantize_weights(&source.eval(face_to_direction(&map, Face(f as u8), s, t)).weights)
+                    quantize_weights(&source.weights(face_to_direction(&map, Face(f as u8), s, t)))
                 })
                 .collect::<Vec<_>>()
         });

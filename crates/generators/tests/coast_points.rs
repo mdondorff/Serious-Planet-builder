@@ -3,7 +3,7 @@
 use planet_core::Vec3;
 use planet_generators::classes::{ClassSource, SeaFloor, SEA_FLOOR};
 use planet_generators::coast_points::CoastPoints;
-use planet_generators::shelf::{IslandShelf, ShelfProfile};
+use planet_generators::shelf::{DryFloor, IslandShelf, ShelfProfile};
 
 const R_KM: f64 = 6371.0;
 
@@ -103,8 +103,6 @@ fn the_parameters_of_the_island_shelf_are_validated() {
         IslandShelf { wander_km: 0.0, ..earth },
         IslandShelf { wander_share: -0.1, ..earth },
         IslandShelf { offshore_depth: 0.0, ..earth },
-        IslandShelf { enclosed_depth_m: 0.0, ..earth },
-        IslandShelf { ocean_min_area_fraction: 1.5, ..earth },
         IslandShelf { seam_km: -1.0, ..earth },
     ] {
         let profile = ShelfProfile { islands: bad, ..ShelfProfile::earth() };
@@ -316,28 +314,89 @@ fn the_line_where_two_shelves_meet_is_rounded_and_wanders() {
 
 // spec: GEN-118
 #[test]
+fn the_parameters_of_the_dry_basins_are_validated() {
+    let earth = DryFloor::earth();
+    for bad in [
+        DryFloor { depth_m: 0.0, ..earth },
+        DryFloor { least_depth_m: 500.0, ..earth },
+        DryFloor { depth_per_km: f64::NAN, ..earth },
+        DryFloor { shift_share: -0.1, ..earth },
+        DryFloor { shift_km: 0.0, ..earth },
+        DryFloor { pan_share: 0.0, ..earth },
+        DryFloor { scarp_depth: -1.0, ..earth },
+        DryFloor { benches: 0.0, ..earth },
+        DryFloor { bench_weight: 1.5, ..earth },
+        DryFloor { hills: 2.0, ..earth },
+        DryFloor { rolling: 3.0, ..earth },
+        DryFloor { ocean_min_area_fraction: 1.5, ..earth },
+    ] {
+        let profile = ShelfProfile { dry: bad, ..ShelfProfile::earth() };
+        assert!(std::panic::catch_unwind(|| ShelfProfile::new(profile)).is_err(), "{bad:?} is refused");
+    }
+}
+
+// spec: GEN-118
+#[test]
 fn enclosed_ground_below_sea_level_gets_no_ocean_floor() {
-    // A sea of 500 km radius in a planet of land: an ocean for a small least area, dry for Earth's.
+    // A sea of 500 km radius in a planet of land: an ocean for a small least area, a dry basin for Earth's.
     let c = Vec3::new(1.0, 0.985, 1.012).normalized();
     let field = |d: Vec3| (libm::acos(d.dot(c).clamp(-1.0, 1.0)) * R_KM - 500.0) / 1000.0;
     let build = |ocean_min_area_fraction: f64| {
-        let islands = IslandShelf { ocean_min_area_fraction, ..IslandShelf::earth() };
-        CoastPoints::build(&field, &|_| 0.0, ShelfProfile { islands, coast_lattice_cells: 128, ..ShelfProfile::earth() }, R_KM, 7, 2)
+        let dry = DryFloor { ocean_min_area_fraction, ..DryFloor::earth() };
+        CoastPoints::build(&field, &|_| 0.0, ShelfProfile { dry, coast_lattice_cells: 128, ..ShelfProfile::earth() }, R_KM, 7, 2)
     };
-    let (dry, ocean) = (build(IslandShelf::earth().ocean_min_area_fraction), build(1e-4));
+    let (dry, ocean) = (build(DryFloor::earth().ocean_min_area_fraction), build(1e-4));
     let east = Vec3::new(-c.y, c.x, 0.0).normalized();
-    let mut last = 0.0f64;
-    for k in 0..=1000 {
-        // From the shore to the middle.
-        let a = (500.0 - f64::from(k) * 0.5) / R_KM;
+    let basin = dry.basin(c).expect("the sea is a dry basin");
+    let share = 0.5 * (1.0 - libm::cos(500.0 / R_KM));
+    assert!((basin.size / share - 1.0).abs() < 0.02 && basin.field_depth > 0.44, "{basin:?}, the cap is {share} of the sphere");
+    let (mut last, mut deepest) = (0.0f64, 0.0f64);
+    for k in -999..=999 {
+        // From shore to shore.
+        let a = f64::from(k) * 0.5 / R_KM;
         let d = c * libm::cos(a) + east * libm::sin(a);
         let sea = (-field(d)).max(0.0);
-        let (h, deep) = (dry.floor_m(d, sea), ocean.floor_m(d, sea));
-        assert!(dry.is_enclosed(d) && !ocean.is_enclosed(d));
-        assert!(h <= 0.0 && h >= deep && h > -430.0, "{h} m for a sea floor of {deep} m");
-        assert!(deep < -40.0 || h < 0.9 * deep, "near the shore the ground stays: {h} against {deep} m");
-        last = deep.min(last);
+        assert!(dry.basin(d) == Some(basin) && ocean.basin(d).is_none(), "one basin, or an ocean");
+        let h = dry.dry_floor_m(&basin, d, sea, &|d| -field(d));
+        assert!((-430.0..=0.0).contains(&h), "{h} m");
+        (last, deepest) = (ocean.floor_m(d, sea).min(last), deepest.min(h));
     }
-    let middle = dry.floor_m(c, 0.5);
-    assert!(last < -4000.0 && middle < -350.0, "the ocean's floor {last} m, the dry floor {middle} m");
+    assert!(last < -4000.0 && deepest < -70.0, "the ocean's floor {last} m, the dry floor {deepest} m");
+}
+
+// spec: GEN-118
+#[test]
+fn dry_ground_of_the_default_source_stays_below_sea_level_and_has_no_step() {
+    let s = source(2);
+    let (mut dry, mut worst) = (0usize, 0.0f64);
+    for i in 0..60_000 {
+        let d = fib(i, 60_000);
+        let a = s.eval(d);
+        if a.land_depth >= 0.0 || s.coast_points().basin(d).is_none() {
+            continue;
+        }
+        dry += 1;
+        assert!((-430.0..=0.0).contains(&a.e0), "{} m at {d:?}", a.e0);
+        let b = s.eval((d + Vec3::new(1e-6, -1e-6, 0.0)).normalized());
+        if b.land_depth < 0.0 {
+            worst = worst.max((a.e0 - b.e0).abs());
+        }
+    }
+    assert!(dry > 100, "dry ground among the reads: {dry}");
+    assert!(worst < 5.0, "a step of {worst} m over 9 m");
+}
+
+// spec: GEN-095
+#[test]
+fn the_weights_alone_are_the_bits_of_the_whole_read() {
+    let s = source(2);
+    let (mut sea, mut high) = (0usize, 0usize);
+    for i in 0..20_000 {
+        let d = fib(i, 20_000);
+        let a = s.eval(d);
+        assert_eq!(a.weights.map(f64::to_bits), s.weights(d).map(f64::to_bits), "at {d:?}");
+        sea += usize::from(a.land_depth < 0.0);
+        high += usize::from(a.weights[planet_generators::classes::HIGH_MOUNTAINS] > 0.0);
+    }
+    assert!(sea > 5000 && high > 20, "the reads cover the sea and high mountains: {sea}, {high}");
 }
