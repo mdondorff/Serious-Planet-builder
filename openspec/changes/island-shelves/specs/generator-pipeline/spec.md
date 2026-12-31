@@ -7,13 +7,14 @@ Status: active
 Source: owner 2026-11-05 (planner inbox #83), SPIKE-102, ADR 0107, ADR 0108, planner inbox #84; the shelf by island size: owner 2026-12-30, its seams: owner 2026-12-31, ADR 0118
 
 Detail:
-- Two sea floors (`SeaFloor`); a product uses `SEA_FLOOR`, today `Lattice`. Changing it raises `CLASS_SOURCE_VERSION` and `GLOBAL_VERSION`.
+- Two sea floors (`SeaFloor`); a product uses `SEA_FLOOR`, `Points` since class source version 12. Changing it raises `CLASS_SOURCE_VERSION` and `GLOBAL_VERSION`.
 - `Lattice`: the statement above.
 - `Points`: every coast point (GEN-136) carries its own profile, and the floor is the shallowest of them at the direction. No distance is stored on a lattice.
 - `Points`, width: with `s` twice the share of land around the point (weight `(1 - (r / 150 km)^2)^2`; 1 at a long straight coast, near 0 at a small island), the shelf width is the margin's width times `sqrt(min(s, 1)) (1 + 0.4 max(s - 1, 0))`, at least 0.5 km, and the slope width the preset's times `0.35 + 0.65 sqrt(min(s, 1))`.
 - `Points`, variation: the distance `x` km to a point counts as `x / f`. `f` is `sqrt(0.0038 u^(3/4) / depth)`, `depth` the sea's depth in the continent value and `u = sqrt(e^2 + 0.25)`, `e` the distance in km scaled to Earth's radius; it levels off towards 0.5 and 1.6 without a corner. Ground that nearly surfaces widens a shelf, deep ground narrows it.
 - `Points`, basins: the floor beyond the slopes, and the end of every slope, is `1,500 + (abyssal - 1,500) smoothstep(0.02, 0.2, depth)` m deep: shallower between islands, the abyss in the open sea.
 - `Points`, shoals: the floor does not lie under that depth times `smoothstep(0, 0.04, depth)`. This replaces the coast ramp; the minimum of water stays.
+- `Points`, enclosed ground: a connected area below sea level under the ocean's least area (ADR 0041 point 2: 1 million km2 on Earth) lies dry and gets no ocean floor. Its floor `h` m deep becomes `h c / (h + c)`, `c` 430 m: the ground near its shore stays, nothing reaches `c`. The areas are found on the samples of the coast points; no ground changes sides of the sea level.
 - `Points`, seams: a line where two shelves meet has no ruled course and no edge. The floor is read at a direction displaced by a noise (4 octaves from 48 km, each component at most 0.12 of the octave's wavelength, by the world's seed), as the mean of 12 reads of the formula within 4 km of it. Both fade to 0 at the coast by `depth / (depth + 0.01)`. The rounding stays under the finest wavelength of the continent value (31 km). No stored result is smoothed.
 
 The Earth preset of `ShelfProfile`:
@@ -30,6 +31,7 @@ The Earth preset of `ShelfProfile`:
 | typical depth at 1 km (`Points`) | 0.0038 | measured on the continent value of seeds 14 and 1 |
 | variation, cone depth (`Points`) | 0.5 to 1.6, 0.04 | calibration |
 | basin depth and its range (`Points`) | 1,500 m, 0.02 to 0.2 | calibration on ETOPO1: Bahamas, Bohol Sea, basins off California |
+| depth of enclosed dry ground stays under, least ocean (`Points`) | 430 m, 0.196 % of the sphere | Earth state (shore of the Dead Sea; ADR 0041) |
 | wandering, its share, rounding, their fade at the coast (`Points`) | 48 km, 0.12, 4 km, 0.01 | calibration |
 
 #### Scenario: Profile
@@ -46,7 +48,7 @@ The Earth preset of `ShelfProfile`:
 
 #### Scenario: Parameters
 - **WHEN** a parameter set has a non-positive or non-finite depth or width, a break not above the abyssal plain, a ramp with equal or reversed edges, or cells that are not a power of two
-- **THEN** construction refuses it, and so it does for the `Points` parameters: a length, share or depth that is not positive and finite (the wandering share and the rounding may be 0: no wandering, no rounding), a slope share over 1, a negative bay widening, a variation whose limits do not lie on both sides of 1, a basin above the shelf break or under the abyssal plain, a basin range without two ordered edges, a wandering share under 0 or over 0.2, or a negative rounding
+- **THEN** construction refuses it, and so it does for the `Points` parameters: a length, share or depth that is not positive and finite (the wandering share and the rounding may be 0: no wandering, no rounding), a slope share over 1, a negative bay widening, a variation whose limits do not lie on both sides of 1, a basin above the shelf break or under the abyssal plain, a basin range without two ordered edges, a wandering share under 0 or over 0.2, a least ocean over the sphere, or a negative rounding
 
 #### Scenario: The preview
 - **WHEN** `generate --shelf-preview DIR [--seed N | --world F] [--km N]` is run, and combined with another generate command or with `--world` and `--seed`
@@ -63,6 +65,10 @@ The Earth preset of `ShelfProfile`:
 #### Scenario: Bays, basins and other radii
 - **WHEN** without wandering and rounding the shelf of a round sea of 120 km radius is read with and without the bay widening, the floor without a coast over the field's depth, and an island of 30 km radius on a planet of 3,000 km radius
 - **THEN** the widening makes the shelf wider by 4 to 40 %, the floor falls from about 1,500 m to the abyss with the field and never rises, and the island's shelf is within 8 % of its width on Earth's radius
+
+#### Scenario: Enclosed ground
+- **WHEN** a sea of 500 km radius lies in a planet of land, with Earth's least ocean and with a smaller one, a basin covers a cube corner with and without a channel to the ocean, and a noise's areas are compared with the bake's ocean rule (GEN-022) on the same samples
+- **THEN** the sea is dry and above -430 m everywhere, or an ocean of over 4,000 m; the basin is one area and the channel makes it ocean; and no sample below sea level differs from the bake's rule
 
 #### Scenario: Seams
 - **WHEN** the slopes of two islands meet, with and without the wandering and the rounding
@@ -81,7 +87,7 @@ Source: planner inbox #84, #89, GEN-118, ADR 0107, ADR 0108
 
 Detail:
 - With `SeaFloor::Points` (GEN-118, switched off) the coast is a set of points instead: a cell of the lattice with a corner within 0.06 of sea level in the continent value, or with land and sea among its corners, is sampled 8 times finer, and every sign change on an edge between two samples is a coast point.
-- An index over the lattice's cells lists the points that can decide the floor in a cell. It SHALL drop only points that never decide: a read has the bits of one over every point. It marks the cells no point reaches even from a displaced direction; there the floor is the open sea's.
+- An index over the lattice's cells lists the points that can decide the floor in a cell. It SHALL drop only points that never decide: a read has the bits of one over every point. It is built in blocks of 4 x 4 cells on their first read. It marks the cells no point reaches even from a displaced direction; there the floor is the open sea's.
 
 #### Scenario: Exactness
 - **WHEN** the field is a circular island and the lattice is read at points within the cap

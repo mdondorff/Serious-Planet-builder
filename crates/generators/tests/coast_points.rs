@@ -103,6 +103,8 @@ fn the_parameters_of_the_island_shelf_are_validated() {
         IslandShelf { wander_km: 0.0, ..earth },
         IslandShelf { wander_share: -0.1, ..earth },
         IslandShelf { offshore_depth: 0.0, ..earth },
+        IslandShelf { enclosed_depth_m: 0.0, ..earth },
+        IslandShelf { ocean_min_area_fraction: 1.5, ..earth },
         IslandShelf { seam_km: -1.0, ..earth },
     ] {
         let profile = ShelfProfile { islands: bad, ..ShelfProfile::earth() };
@@ -310,4 +312,32 @@ fn the_line_where_two_shelves_meet_is_rounded_and_wanders() {
     let other = build(earth, 8);
     let apart = along.iter().map(|&y| (bend(&made, y).1 - bend(&other, y).1).abs()).fold(0.0, f64::max);
     assert!(apart > 0.5, "another seed gives another line: {apart} km apart at most");
+}
+
+// spec: GEN-118
+#[test]
+fn enclosed_ground_below_sea_level_gets_no_ocean_floor() {
+    // A sea of 500 km radius in a planet of land: an ocean for a small least area, dry for Earth's.
+    let c = Vec3::new(1.0, 0.985, 1.012).normalized();
+    let field = |d: Vec3| (libm::acos(d.dot(c).clamp(-1.0, 1.0)) * R_KM - 500.0) / 1000.0;
+    let build = |ocean_min_area_fraction: f64| {
+        let islands = IslandShelf { ocean_min_area_fraction, ..IslandShelf::earth() };
+        CoastPoints::build(&field, &|_| 0.0, ShelfProfile { islands, coast_lattice_cells: 128, ..ShelfProfile::earth() }, R_KM, 7, 2)
+    };
+    let (dry, ocean) = (build(IslandShelf::earth().ocean_min_area_fraction), build(1e-4));
+    let east = Vec3::new(-c.y, c.x, 0.0).normalized();
+    let mut last = 0.0f64;
+    for k in 0..=1000 {
+        // From the shore to the middle.
+        let a = (500.0 - f64::from(k) * 0.5) / R_KM;
+        let d = c * libm::cos(a) + east * libm::sin(a);
+        let sea = (-field(d)).max(0.0);
+        let (h, deep) = (dry.floor_m(d, sea), ocean.floor_m(d, sea));
+        assert!(dry.is_enclosed(d) && !ocean.is_enclosed(d));
+        assert!(h <= 0.0 && h >= deep && h > -430.0, "{h} m for a sea floor of {deep} m");
+        assert!(deep < -40.0 || h < 0.9 * deep, "near the shore the ground stays: {h} against {deep} m");
+        last = deep.min(last);
+    }
+    let middle = dry.floor_m(c, 0.5);
+    assert!(last < -4000.0 && middle < -350.0, "the ocean's floor {last} m, the dry floor {middle} m");
 }

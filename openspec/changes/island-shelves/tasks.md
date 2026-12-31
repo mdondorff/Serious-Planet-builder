@@ -10,7 +10,8 @@
 ## 2. Switching on (owner, 2026-12-31)
 - [x] 2.1 Build cost: the cells near the coast are sampled in quarters, the index is built in blocks on their first read; same points, same floor
 - [x] 2.2 `SEA_FLOOR` to `Points`, `CLASS_SOURCE_VERSION` 12, `GLOBAL_VERSION` 10
-- [ ] 2.3 Enclosed dry basins get no ocean floor (the points deepen some: seed 14, 8 N, 38 W, 1,955 to 4,500 m)
+- [x] 2.3 Enclosed dry ground gets no ocean floor (`enclosed.rs`)
+- [ ] 2.3b Owner's look at the dry basins
 - [ ] 2.4 Pinned values, goldens through `golden-review`
 - [ ] 2.5 Statements of GEN-118 and GEN-136
 - [ ] 2.6 Reviews, `verifier`, archive

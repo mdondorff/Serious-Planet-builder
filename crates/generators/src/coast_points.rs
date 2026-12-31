@@ -6,10 +6,12 @@
 //! - **Seams:** where two shelves meet, the shallower one wins. The line wanders (a noise displaces the direction) and is rounded over a few km (a mean over [`SEAM_POINTS`] displaced reads of the formula).
 //! - **Basins:** the floor beyond the slopes is shallower where the continent value is shallow, as between islands.
 //! - **Variation:** a sea shallower in the continent field than the usual one at its distance from the coast counts as nearer to it, a deeper one as farther ([`crate::shelf::IslandShelf::typical_depth`]).
+//! - **Enclosed ground:** below sea level without a link to an ocean the bake leaves the ground dry; its floor levels off at [`crate::shelf::IslandShelf::enclosed_depth_m`].
 //! - **Shoals:** the floor never lies under a cone of the field's own depth ([`crate::shelf::IslandShelf::cone_depth`]): it meets the land at 0, and an island too small for the samples stands on a slope instead of a wall.
 //!
 //! GPU-free, `libm`, integer indices: the same bytes for any thread count (CON-14).
 
+use crate::enclosed::{Cell, Enclosed};
 use crate::height::layer_noise_turned;
 use crate::shelf::ShelfProfile;
 use planet_core::cube::{direction_to_face, face_to_direction, TangentWarp};
@@ -43,6 +45,14 @@ struct CoastPoint {
     at: Vec3,
     shelf_km: f64,
     slope_km: f64,
+    /// The two widths to the power of twice [`RATIO_EXPONENT`]: the index compares squared distances by them.
+    power: [f64; 2],
+}
+
+impl CoastPoint {
+    fn new(at: Vec3, shelf_km: f64, slope_km: f64) -> CoastPoint {
+        CoastPoint { at, shelf_km, slope_km, power: [shelf_km, slope_km].map(|w| libm::pow(w, 2.0 * RATIO_EXPONENT)) }
+    }
 }
 
 /// The coast points of a field and, per cell of an index over the cube faces, the points that can give the floor there.
@@ -51,6 +61,7 @@ pub struct CoastPoints {
     points: Vec<CoastPoint>,
     cells: usize,
     index: Index,
+    enclosed: Enclosed,
     profile: ShelfProfile,
     radius_km: f64,
     seed: u64,
@@ -145,8 +156,8 @@ fn face_dir(f: usize, x: f64, y: f64, n: usize) -> Vec3 {
     face_to_direction(&TangentWarp, Face(f as u8), 2.0 * x / n as f64 - 1.0, 2.0 * y / n as f64 - 1.0)
 }
 
-/// The coast crossings of `signed` and the land share of every lattice cell (face, row, column).
-fn crossings(signed: &(dyn Fn(Vec3) -> f64 + Sync), n: usize, par: &dyn Par) -> (Vec<Vec3>, Vec<f64>) {
+/// The coast crossings of `signed`, and of every lattice cell (face, row, column) the land share and the sides of its samples.
+fn crossings(signed: &(dyn Fn(Vec3) -> f64 + Sync), n: usize, par: &dyn Par) -> (Vec<Vec3>, Vec<f64>, Vec<Cell>) {
     let nodes = par::map(par, 6 * (n + 1), &|r| {
         let (f, j) = (r / (n + 1), r % (n + 1));
         (0..=n).map(|i| signed(face_dir(f, i as f64, j as f64, n))).collect::<Vec<f64>>()
@@ -157,11 +168,12 @@ fn crossings(signed: &(dyn Fn(Vec3) -> f64 + Sync), n: usize, par: &dyn Par) -> 
     };
     let rows = par::map(par, 6 * n, &|r| {
         let (f, j) = (r / n, r % n);
-        let (mut found, mut land) = (Vec::new(), Vec::with_capacity(n));
+        let (mut found, mut land, mut sides) = (Vec::new(), Vec::with_capacity(n), Vec::with_capacity(n));
         for i in 0..n {
             let c = corners(f, i, j);
             if !finer(&c, FIELD_REACH) {
                 land.push(if c[0] < 0.0 { 0.0 } else { 1.0 });
+                sides.push(if c[0] < 0.0 { Cell::Sea } else { Cell::Land });
                 continue;
             }
             let mut cell = Samples { value: [f64::NAN; SIDE * SIDE], land: [false; SIDE * SIDE] };
@@ -191,17 +203,23 @@ fn crossings(signed: &(dyn Fn(Vec3) -> f64 + Sync), n: usize, par: &dyn Par) -> 
                 }
             }
             land.push(on_land as f64 / (SUBCELLS * SUBCELLS) as f64);
+            sides.push(match (cell.land.contains(&true), cell.land.contains(&false)) {
+                (true, false) => Cell::Land,
+                (false, _) => Cell::Sea,
+                _ => Cell::Both(Box::new(cell.land)),
+            });
         }
-        (found, land)
+        (found, land, sides)
     });
-    let (mut points, mut land) = (Vec::new(), Vec::with_capacity(6 * n * n));
-    for (p, l) in rows {
+    let (mut points, mut land, mut sides) = (Vec::new(), Vec::with_capacity(6 * n * n), Vec::with_capacity(6 * n * n));
+    for (p, l, s) in rows {
         points.extend(p);
         land.extend(l);
+        sides.extend(s);
     }
     points.sort_unstable_by_key(|p: &(u64, Vec3)| p.0);
     points.dedup_by_key(|p| p.0);
-    (points.into_iter().map(|p| p.1).collect(), land)
+    (points.into_iter().map(|p| p.1).collect(), land, sides)
 }
 
 /// Whether a square is sampled finer: land and sea among its corners, or a corner within `reach` of sea level.
@@ -210,7 +228,7 @@ fn finer(corners: &[f64; 4], reach: f64) -> bool {
 }
 
 /// The samples along an edge of a finely sampled cell.
-const SIDE: usize = SUBCELLS + 1;
+pub(crate) const SIDE: usize = SUBCELLS + 1;
 
 /// The samples of a finely sampled cell: NaN where none was taken, and there the side of the square around it.
 struct Samples {
@@ -252,6 +270,18 @@ impl Samples {
 /// `2^(-1/4)`.
 const QUARTER_ROOT: f64 = 0.840_896_415_253_714_6;
 
+/// The areas of the cells of a face of the tangent warp, up to a constant.
+pub(crate) fn areas(n: usize) -> Vec<f64> {
+    let line: Vec<f64> = (0..n).map(|i| libm::tan((2.0 * (i as f64 + 0.5) / n as f64 - 1.0) * core::f64::consts::FRAC_PI_4)).collect();
+    (0..n * n)
+        .map(|c| {
+            let (x, y) = (line[c % n], line[c / n]);
+            let q = 1.0 + x * x + y * y;
+            (1.0 + x * x) * (1.0 + y * y) / (q * libm::sqrt(q))
+        })
+        .collect()
+}
+
 impl CoastPoints {
     /// The coast points of the field `signed` (land at 0 and above, sea below) on a planet of `radius_km` with the widths of `profile`, the margin activity read from `activity` at every point, on
     /// `threads` threads (the bytes do not depend on the count). `seed` drives the noise of the seams.
@@ -267,16 +297,20 @@ impl CoastPoints {
         let profile = ShelfProfile::new(profile);
         let n = profile.coast_lattice_cells;
         let par: &dyn Par = &threads;
-        let (coast, land) = crossings(signed, n, par);
-        let points = Self::with_widths(&coast, &land, activity, &profile, radius_km, par);
+        let (coast, land, sides) = crossings(signed, n, par);
+        let cell_area = areas(n);
+        let sphere: f64 = cell_area.iter().sum::<f64>() * 6.0;
+        let enclosed = Enclosed::new(&sides, n, profile.islands.ocean_min_area_fraction, &|c| cell_area[c % (n * n)] / sphere);
+        let points = Self::with_widths(&coast, &land, &cell_area, activity, &profile, radius_km, par);
         let index = Self::index(&points, n, profile.islands.variation.1 / radius_km, displacement(&profile) / radius_km);
-        CoastPoints { points, cells: n, index, profile, radius_km, seed, around: spiral() }
+        CoastPoints { points, cells: n, index, enclosed, profile, radius_km, seed, around: spiral() }
     }
 
     /// Every coast point with its widths: from the margin's activity and the land around it.
     fn with_widths(
         coast: &[Vec3],
         land: &[f64],
+        cell_area: &[f64],
         activity: &(dyn Fn(Vec3) -> f64 + Sync),
         profile: &ShelfProfile,
         radius_km: f64,
@@ -284,13 +318,6 @@ impl CoastPoints {
     ) -> Vec<CoastPoint> {
         let n = profile.coast_lattice_cells;
         let centre: Vec<Vec3> = (0..6 * n * n).map(|c| face_dir(c / (n * n), (c % n) as f64 + 0.5, (c / n % n) as f64 + 0.5, n)).collect();
-        // The area of a cell of the tangent warp, up to a constant.
-        let line: Vec<f64> = (0..n).map(|i| libm::tan((2.0 * (i as f64 + 0.5) / n as f64 - 1.0) * core::f64::consts::FRAC_PI_4)).collect();
-        let area = |c: usize| {
-            let (x, y) = (line[c % n], line[c / n % n]);
-            let q = 1.0 + x * x + y * y;
-            (1.0 + x * x) * (1.0 + y * y) / (q * libm::sqrt(q))
-        };
         // On a lattice too coarse for the reach (a test's), at least the cells next to the point count.
         let reach = (profile.islands.land_reach_km / radius_km).max(2.0 * core::f64::consts::FRAC_PI_2 / n as f64);
         let cells = Buckets::new(&centre, reach);
@@ -300,7 +327,7 @@ impl CoastPoints {
                 let c = c as usize;
                 let u = 1.0 - chord2(at, centre[c]) / (reach * reach);
                 if u > 0.0 {
-                    let w = u * u * area(c);
+                    let w = u * u * cell_area[c % (n * n)];
                     all += w;
                     on_land += w * land[c];
                 }
@@ -309,11 +336,11 @@ impl CoastPoints {
             let share = 2.0 * on_land / all;
             let size = libm::sqrt(share.min(1.0));
             let bay = 1.0 + profile.islands.bay_widening * (share - 1.0).max(0.0);
-            CoastPoint {
+            CoastPoint::new(
                 at,
-                shelf_km: (profile.width_km(activity(at)) * size * bay).max(profile.islands.min_shelf_km),
-                slope_km: profile.slope_width_km * (profile.islands.min_slope_share + (1.0 - profile.islands.min_slope_share) * size),
-            }
+                (profile.width_km(activity(at)) * size * bay).max(profile.islands.min_shelf_km),
+                profile.slope_width_km * (profile.islands.min_slope_share + (1.0 - profile.islands.min_slope_share) * size),
+            )
         };
         let chunks =
             par::map(par, coast.len().div_ceil(CHUNK), &|c| coast[c * CHUNK..].iter().take(CHUNK).map(|&p| widths(p)).collect::<Vec<_>>());
@@ -324,7 +351,7 @@ impl CoastPoints {
     fn index(points: &[CoastPoint], n: usize, farthest: f64, displacement: f64) -> Index {
         let widest = points.iter().map(|p| (p.shelf_km + p.slope_km) * farthest).fold(0.0, f64::max);
         let half_diagonal = core::f64::consts::FRAC_PI_2 / n as f64 * HALF_DIAGONAL;
-        let buckets = Buckets::new(&points.iter().map(|p| p.at).collect::<Vec<_>>(), widest + half_diagonal + displacement);
+        let buckets = Buckets::new(&points.iter().map(|p| p.at).collect::<Vec<_>>(), widest + half_diagonal * BLOCK as f64 + displacement);
         let edge = n.div_ceil(BLOCK);
         Index { buckets, farthest, displacement, blocks: (0..6 * edge * edge).map(|_| OnceLock::new()).collect() }
     }
@@ -336,52 +363,25 @@ impl CoastPoints {
     /// that never decide, and the floor does not depend on the index.
     fn block(&self, f: usize, column: usize, row: usize) -> Block {
         let (n, points, Index { buckets, farthest, displacement, .. }) = (self.cells, &self.points, &self.index);
-        let reach = |p: &CoastPoint| (p.shelf_km + p.slope_km) * farthest;
-        let half_diagonal = core::f64::consts::FRAC_PI_2 / n as f64 * HALF_DIAGONAL;
         let mut block = Block::default();
-        let mut near: Vec<(f64, u32)> = Vec::new();
+        // First for the block as a whole: a point that never decides in it never decides in a cell of it.
+        let whole = Square::new(f, (column * BLOCK, row * BLOCK), BLOCK, n);
+        let mut reaching: Vec<u32> = Vec::new();
+        buckets.around(whole.centre, |q| {
+            if !whole.is_out_of_reach(&points[q as usize], *farthest, *displacement) {
+                reaching.push(q);
+            }
+        });
+        let near = whole.deciding(points, &reaching, *farthest);
         for k in 0..BLOCK * BLOCK {
             let (i, j) = (column * BLOCK + k % BLOCK, row * BLOCK + k / BLOCK);
             if i < n && j < n {
-                let centre = face_dir(f, i as f64 + 0.5, j as f64 + 0.5, n);
-                let corners = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(a, b)| face_dir(f, (i + a) as f64, (j + b) as f64, n));
-                let cell = corners.iter().map(|c| arc(chord2(centre, *c))).fold(0.0, f64::max) * (1.0 + 1e-9);
-                debug_assert!(cell <= half_diagonal, "a cell of {cell} rad, over the bound {half_diagonal}");
-                near.clear();
-                let mut open = true;
-                buckets.around(centre, |q| {
-                    let p = &points[q as usize];
-                    let d = arc(chord2(centre, p.at));
-                    open &= d - cell - displacement >= reach(p);
-                    if d - cell < reach(p) {
-                        near.push(((d + cell) / p.shelf_km, q));
-                    }
-                });
-                near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-                let rules_out = |q: &([f64; 4], u32), p: &([f64; 4], u32)| {
-                    let (a, b) = (&points[q.1 as usize], &points[p.1 as usize]);
-                    let ratio = (a.shelf_km / b.shelf_km).min(a.slope_km / b.slope_km).min(1.0);
-                    // Most pairs fail on the distance alone; the power is taken only for the rest.
-                    if (0..4).any(|c| q.0[c] > p.0[c]) {
-                        return false;
-                    }
-                    let z2 = if ratio < 1.0 { libm::pow(ratio, 2.0 * RATIO_EXPONENT) } else { 1.0 };
-                    // The margin keeps a point that a rounding could make the deciding one.
-                    (0..4).all(|c| q.0[c] <= z2 * p.0[c] * (1.0 - 1e-12))
-                };
-                let mut kept: Vec<([f64; 4], u32)> = Vec::new();
-                for &(_, q) in &near {
-                    let p = (corners.map(|c| chord2(c, points[q as usize].at)), q);
-                    if !kept.iter().any(|k| rules_out(k, &p)) {
-                        kept.push(p);
-                    }
-                }
-                // Backwards over the kept ones: a later point can rule out an earlier one (never both each other: the margin).
-                let mut list: Vec<u32> =
-                    (0..kept.len()).filter(|&e| !kept[e + 1..].iter().any(|k| rules_out(k, &kept[e]))).map(|e| kept[e].1).collect();
+                let cell = Square::new(f, (i, j), 1, n);
+                let mut list = cell.deciding(points, &near, *farthest);
                 list.sort_unstable();
                 block.ids.extend(list);
-                block.open[k] = open;
+                let reached = |q: &u32| !cell.is_out_of_reach(&points[*q as usize], *farthest, *displacement);
+                block.open[k] = !near.iter().any(reached) && !reaching.iter().any(reached);
             }
             block.end[k] = u32::try_from(block.ids.len()).expect("the index fits u32");
         }
@@ -419,16 +419,27 @@ impl CoastPoints {
             + std::mem::size_of_val(&index.blocks[..])
             + 4 * (index.buckets.start.len() + index.buckets.ids.len())
             + built
+            + self.enclosed.bytes()
     }
 
     /// The sea floor in metres (at most 0) at the unit direction `d` of field depth `sea` (positive in the sea): the shallowest profile of the coast points, not under the cone of `sea`, with the
     /// lines between two shelves wandering and rounded.
     pub fn floor_m(&self, d: Vec3, sea: f64) -> f64 {
         let sea = sea.max(0.0);
-        if self.listed(d).1 {
-            return self.shallowest([].into_iter(), d, sea);
+        let floor = if self.listed(d).1 { self.shallowest([].into_iter(), d, sea) } else { self.displaced_floor_m(d, sea) };
+        if self.is_enclosed(d) {
+            // The floor `h` of a sea becomes `h c / (h + c)`: the same near the shore, never `c` deep.
+            let c = self.profile.islands.enclosed_depth_m;
+            return floor * c / (c - floor);
         }
-        self.displaced_floor_m(d, sea)
+        floor
+    }
+
+    /// Whether the sea side of the field at `d` is enclosed ground below sea level, dry, and not a part of an ocean.
+    pub fn is_enclosed(&self, d: Vec3) -> bool {
+        let (face, s, t) = direction_to_face(&TangentWarp, d);
+        let at = |s: f64| ((s + 1.0) * 0.5 * self.cells as f64).max(0.0);
+        self.enclosed.at(face.0 as usize, at(s), at(t))
     }
 
     /// [`floor_m`](Self::floor_m) through the displaced reads, also where no point is in reach.
@@ -490,6 +501,61 @@ impl CoastPoints {
             }
         }
         floor
+    }
+}
+
+/// A square of cells of a face.
+struct Square {
+    centre: Vec3,
+    corners: [Vec3; 4],
+    /// The farthest corner from the centre in radians.
+    radius: f64,
+}
+
+impl Square {
+    /// The square of `size` cells an edge from cell `(i, j)`, within a face of `n` cells an edge.
+    fn new(f: usize, (i, j): (usize, usize), size: usize, n: usize) -> Square {
+        let (right, down) = ((i + size).min(n), (j + size).min(n));
+        let centre = face_dir(f, (i + right) as f64 * 0.5, (j + down) as f64 * 0.5, n);
+        let corners = [(i, j), (right, j), (right, down), (i, down)].map(|(a, b)| face_dir(f, a as f64, b as f64, n));
+        let radius = corners.iter().map(|c| arc(chord2(centre, *c))).fold(0.0, f64::max) * (1.0 + 1e-9);
+        debug_assert!(
+            radius <= core::f64::consts::FRAC_PI_2 / n as f64 * HALF_DIAGONAL * size as f64,
+            "a square of {radius} rad, over the bound of {size} cells"
+        );
+        Square { centre, corners, radius }
+    }
+
+    fn is_out_of_reach(&self, p: &CoastPoint, farthest: f64, displacement: f64) -> bool {
+        arc(chord2(self.centre, p.at)) - self.radius - displacement >= (p.shelf_km + p.slope_km) * farthest
+    }
+
+    /// The points of `among` that can give the floor somewhere in the square ([`CoastPoints::block`]).
+    fn deciding(&self, points: &[CoastPoint], among: &[u32], farthest: f64) -> Vec<u32> {
+        let mut near: Vec<(f64, u32)> = Vec::new();
+        for &q in among {
+            let p = &points[q as usize];
+            let d = arc(chord2(self.centre, p.at));
+            if d - self.radius < (p.shelf_km + p.slope_km) * farthest {
+                near.push(((d + self.radius) / p.shelf_km, q));
+            }
+        }
+        near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let rules_out = |q: &([f64; 4], u32), p: &([f64; 4], u32)| {
+            let (a, b) = (&points[q.1 as usize], &points[p.1 as usize]);
+            // `z^2 = min(a / b, 1)` of the powers, without the division; the margin keeps a point that a rounding could make the deciding one.
+            let below = |a: f64, b: f64| (0..4).all(|c| q.0[c] * b <= a * p.0[c] * (1.0 - 1e-12));
+            below(1.0, 1.0) && below(a.power[0], b.power[0]) && below(a.power[1], b.power[1])
+        };
+        let mut kept: Vec<([f64; 4], u32)> = Vec::new();
+        for &(_, q) in &near {
+            let p = (self.corners.map(|c| chord2(c, points[q as usize].at)), q);
+            if !kept.iter().any(|k| rules_out(k, &p)) {
+                kept.push(p);
+            }
+        }
+        // Backwards over the kept ones: a later point can rule out an earlier one (never both each other: the margin).
+        (0..kept.len()).filter(|&e| !kept[e + 1..].iter().any(|k| rules_out(k, &kept[e]))).map(|e| kept[e].1).collect()
     }
 }
 
@@ -584,9 +650,18 @@ mod tests {
                         let out = (tip - centre * tip.dot(centre)).normalized();
                         let to_tip = libm::acos(tip.dot(centre).clamp(-1.0, 1.0));
                         let at = centre * libm::cos(to_tip + beyond) + out * libm::sin(to_tip + beyond);
-                        let points = vec![CoastPoint { at, shelf_km, slope_km }];
+                        let points = vec![CoastPoint::new(at, shelf_km, slope_km)];
                         let index = CoastPoints::index(&points, n, farthest, 0.0);
-                        let c = CoastPoints { points, cells: n, index, profile, radius_km, seed: 7, around: spiral() };
+                        let c = CoastPoints {
+                            points,
+                            cells: n,
+                            index,
+                            enclosed: Enclosed::new(&vec![Cell::Sea; 6 * n * n], n, 0.0, &|_| 1.0),
+                            profile,
+                            radius_km,
+                            seed: 7,
+                            around: spiral(),
+                        };
                         let (indexed, all) = (c.sharp_floor_m(tip, sea), c.shallowest(c.points.iter(), tip, sea));
                         assert_eq!(
                             indexed.to_bits(),
@@ -657,7 +732,16 @@ mod tests {
     fn of_points(points: Vec<CoastPoint>, profile: ShelfProfile, radius_km: f64, seed: u64) -> CoastPoints {
         let n = profile.coast_lattice_cells;
         let index = CoastPoints::index(&points, n, profile.islands.variation.1 / radius_km, displacement(&profile) / radius_km);
-        CoastPoints { points, cells: n, index, profile, radius_km, seed, around: spiral() }
+        CoastPoints {
+            points,
+            cells: n,
+            index,
+            enclosed: Enclosed::new(&vec![Cell::Sea; 6 * n * n], n, 0.0, &|_| 1.0),
+            profile,
+            radius_km,
+            seed,
+            around: spiral(),
+        }
     }
 
     // spec: GEN-136
@@ -686,7 +770,7 @@ mod tests {
             let points = (0..200)
                 .map(|_| {
                     let at = (centre + r.direction() * (r.next() * 0.15)).normalized();
-                    CoastPoint { at, shelf_km: 0.5 + 112.0 * r.next() * r.next(), slope_km: 31.5 + 58.5 * r.next() }
+                    CoastPoint::new(at, 0.5 + 112.0 * r.next() * r.next(), 31.5 + 58.5 * r.next())
                 })
                 .collect();
             let islands = crate::shelf::IslandShelf {
@@ -725,7 +809,7 @@ mod tests {
             let beyond = (shelf_km + slope_km) * islands.variation.1 / 6371.0 * (1.0 + 0.1 * r.next());
             let out = (tip - centre * tip.dot(centre)).normalized();
             let a = libm::acos(tip.dot(centre).clamp(-1.0, 1.0)) + beyond;
-            let point = CoastPoint { at: centre * libm::cos(a) + out * libm::sin(a), shelf_km, slope_km };
+            let point = CoastPoint::new(centre * libm::cos(a) + out * libm::sin(a), shelf_km, slope_km);
             let c = of_points(vec![point], profile, 6371.0, t as u64);
             for k in 0..20 {
                 let d = (tip + (centre - tip) * (f64::from(k) * 0.015)).normalized();
@@ -783,7 +867,7 @@ mod tests {
                 base
             }
         };
-        let (points, _) = crossings(&field, n, &1usize);
+        let (points, _, _) = crossings(&field, n, &1usize);
         let on_border = points
             .iter()
             .filter(|p| {

@@ -65,6 +65,10 @@ pub struct IslandShelf {
     pub seam_km: f64,
     /// The depth in the continent value at which half of the displacement and the rounding acts: both fade to 0 at the coast, where the floor meets the land. Calibration: about 4 km off a usual coast.
     pub offshore_depth: f64,
+    /// The depth in metres that enclosed ground below sea level stays above: it is dry, and the lowest dry land on Earth lies about 430 m below sea level, at the Dead Sea. Earth state.
+    pub enclosed_depth_m: f64,
+    /// The least connected area below sea level that is an ocean, as a share of the sphere: the bake's rule ([`crate::ocean`], ADR 0041 point 2). Earth state.
+    pub ocean_min_area_fraction: f64,
 }
 
 impl IslandShelf {
@@ -84,6 +88,8 @@ impl IslandShelf {
             wander_share: 0.12,
             seam_km: 4.0,
             offshore_depth: 0.01,
+            enclosed_depth_m: 430.0,
+            ocean_min_area_fraction: planet_world_def::EARTH_OCEAN_MIN_AREA_FRACTION,
         }
     }
 
@@ -98,6 +104,7 @@ impl IslandShelf {
             self.basin_depth_m,
             self.wander_km,
             self.offshore_depth,
+            self.enclosed_depth_m,
         ];
         assert!(
             positive.iter().all(|v| v.is_finite() && *v > 0.0),
@@ -110,6 +117,7 @@ impl IslandShelf {
             "the variation's limits lie on both sides of 1: {self:?}"
         );
         assert!((0.0..=0.2).contains(&self.wander_share), "the seams wander by at most a fifth of a wavelength: {self:?}");
+        assert!((0.0..=1.0).contains(&self.ocean_min_area_fraction), "the least ocean is a share of the sphere: {self:?}");
         assert!(self.seam_km.is_finite() && self.seam_km >= 0.0, "the rounding of a seam is a length: {self:?}");
         let (b0, b1) = self.basin_range;
         assert!(b0.is_finite() && b1.is_finite() && b0 < b1, "the basins' range has two ordered edges: {self:?}");
