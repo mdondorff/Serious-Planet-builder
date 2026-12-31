@@ -21,6 +21,7 @@ mod regions;
 mod render;
 mod rivers;
 mod smooth_courses;
+mod spline;
 mod valleys;
 mod voronoi;
 mod water_plan;
@@ -387,6 +388,7 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
 fn cmd_border(args: &[String]) -> Result<(), String> {
     let region_sel = arg_val(args, "--region").unwrap_or_else(|| "M1b,F1".into());
     let shift_reg: usize = arg_val(args, "--shift").and_then(|s| s.parse().ok()).unwrap_or(96);
+    let shared_only = args.iter().any(|a| a == "--shared-only");
     let params = parse_params(args)?;
     let out_root = PathBuf::from(arg_val(args, "--out").unwrap_or_else(|| "target/proto-runs/g2-border".into()));
     let ctrl_root = PathBuf::from(arg_val(args, "--control-dir").unwrap_or_else(|| "target/proto-runs/g0".into()));
@@ -407,7 +409,7 @@ fn cmd_border(args: &[String]) -> Result<(), String> {
             params.threads
         );
         let (def, inputs) = get_or_build_seed(&mut seed_cache, reg.seed, params.threads);
-        let (stats, visuals) = run_border_test(def, inputs, reg, shift_reg, &params, &cache_dir, &ctrl_root)?;
+        let (stats, visuals) = run_border_test(def, inputs, reg, shift_reg, &params, &cache_dir, &ctrl_root, shared_only)?;
         println!(
             "\n=== G2 BORDER OVERLAP: {} (15km inner guard) ===\n{:<20} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7}",
             reg.name, "mode", "in_max", "in_p99", "in_rms", "in>1m%", "in>10%", "riv_ok%", "riv_p99", "riv_max"

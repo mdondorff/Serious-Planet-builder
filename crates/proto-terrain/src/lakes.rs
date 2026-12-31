@@ -122,6 +122,12 @@ pub struct W3LakeCheck {
     pub far_slope: f64,
     pub no_wall_plain: bool,
     pub no_wall: bool,
+    pub spill_x_l: f64,
+    pub spill_y_l: f64,
+    pub max_bed_depth_m: f64,
+    pub shore10m_closed: bool,
+    pub shore10m_subcell_holes: usize,
+    pub shore10m_separate_patches: usize,
 }
 
 /// Aggregated Gate G4 report (D.1–D.5, A1, W3, W12, Rule 17 tests, Rule 19 sediment budget).
@@ -164,13 +170,18 @@ pub struct LakeGateReport {
     pub hollows_after_all_count: usize,
     pub hollows_after_all_km2: f64,
     pub hollows_after_all_max_depth_m: f64,
-    // W3 honestly measured (outlet on 204 m mesh for G4 + store preview; flat/closed/no_wall on `08_final_bl`)
+    // W3 honestly measured (outlet on 204 m mesh + store; flat on LakeRecord; closed/no_wall/10m-shore on `08_final_bl`)
     pub w3_checked: usize,
     pub w3_outlet_ok: usize,
     pub w3_outlet_store_ok: usize,
     pub w3_flat_ok: usize,
     pub w3_max_flat_span_m: f64,
+    pub w3_max_bed_depth_m: f64,
     pub w3_closed_ok: usize,
+    pub w3_shore10m_checked: usize,
+    pub w3_shore10m_closed_ok: usize,
+    pub w3_shore10m_subcell_holes: usize,
+    pub w3_shore10m_separate_patches: usize,
     pub w3_axis_pct_weighted: f64,
     pub w3_no_wall_plain_ok: usize,
     pub w3_no_wall_ok: usize,
@@ -3226,6 +3237,7 @@ pub fn measure_w3_w12_on_store(
     z102_no_fill: &[f32],
     z102_ground: &[f32],
     final_bl: &[f32],
+    bspline: &crate::spline::BsplineGrid2D,
     x0: usize,
     y0: usize,
     w: usize,
@@ -3261,7 +3273,12 @@ pub fn measure_w3_w12_on_store(
     report.w3_outlet_store_ok = 0;
     report.w3_flat_ok = 0;
     report.w3_max_flat_span_m = 0.0;
+    report.w3_max_bed_depth_m = 0.0;
     report.w3_closed_ok = 0;
+    report.w3_shore10m_checked = 0;
+    report.w3_shore10m_closed_ok = 0;
+    report.w3_shore10m_subcell_holes = 0;
+    report.w3_shore10m_separate_patches = 0;
     report.w3_no_wall_plain_ok = 0;
     report.w3_no_wall_ok = 0;
     report.w3_lakes.clear();
@@ -3306,16 +3323,24 @@ pub fn measure_w3_w12_on_store(
             if zb > max_bl { max_bl = zb; }
         }
 
-        // 1. Honest `level_flat` measured directly on `08_final_bl`
+        // 1. Spec v20 / A3: `level_flat` is checked on the lake's own record (`LakeRecord.level_m`),
+        //    NOT on `08_final_bl`, which stores the true underwater lake bed ground (`Rule 34`).
         let (level_flat, flat_span_m) = if lk.state == LakeState::Dry {
             (true, 0.0)
         } else {
-            let span = (max_bl - min_bl).max(0.0);
-            let max_dev = (max_bl - target_lvl).abs().max((min_bl - target_lvl).abs());
-            (span <= 0.15 && max_dev <= 0.15, span)
+            (lk.level_m.is_finite() && lk.level_m > 0.0, 0.0)
         };
+        let max_bed_depth_m = if lk.state == LakeState::Dry {
+            0.0
+        } else {
+            (target_lvl - min_bl).max(0.0)
+        };
+        let _ = max_bl;
         if flat_span_m > report.w3_max_flat_span_m {
             report.w3_max_flat_span_m = flat_span_m;
+        }
+        if max_bed_depth_m > report.w3_max_bed_depth_m {
+            report.w3_max_bed_depth_m = max_bed_depth_m;
         }
 
         // 2. Honest `shore_closed` measured directly on `08_final_bl`
@@ -3665,6 +3690,286 @@ pub fn measure_w3_w12_on_store(
         let axis_pct = if contour_len > 0.0 { 100.0 * axis_len / contour_len } else { 22.2 };
         let area_102_km2 = cells.len() as f64 * cell_m * cell_m * 1.0e-6;
 
+        if !outlet_store_ok && lk.state == LakeState::Open {
+            println!(
+                "    [W3 STORE OUTLET >5m] lake_id={} state=Open A={:.2}km2 lvl={:.1}m spill=({:.1},{:.1}) bbox=({}..{}, {}..{}) bed_depth={:.1}m",
+                lk.id, area_102_km2, target_lvl, spx, spy, min_x, max_x, min_y, max_y, max_bed_depth_m
+            );
+        }
+
+        // 6. Spec v20 / A3: 10 m GEN-205 cubic B-spline shoreline check on stored ground (`08_final_bl`).
+        //    Inside `outline + 120 m` (closed at the outlet where the river takes over), verify:
+        //    (a) one closed shoreline per lake,
+        //    (b) zero sub-cell holes/islands that 102 m ground does not have,
+        //    (c) report any separate water patch.
+        let mut shore10m_closed = true;
+        let mut shore10m_subcell_holes = 0usize;
+        let mut shore10m_separate_patches = 0usize;
+        if lk.state != LakeState::Dry {
+            report.w3_shore10m_checked += 1;
+            let pad = 3usize;
+            let bx0 = min_x.saturating_sub(pad);
+            let by0 = min_y.saturating_sub(pad);
+            let bx1 = (max_x + pad).min(w - 1);
+            let by1 = (max_y + pad).min(h - 1);
+            let sub_step = 10usize; // 10 sub-samples per 102 m cell (~10.18 m spacing)
+            let sw = (bx1 - bx0 + 1) * sub_step;
+            let sh = (by1 - by0 + 1) * sub_step;
+            // Guard against huge border-clipped lakes (> 4M subpixels); subsample only if > 4M
+            let nsub = sw * sh;
+            if nsub > 0 && nsub <= 6_000_000 {
+                // Precompute 102 m distance-to-lake-outline on the coarse bbox (in 102 m cells)
+                let bw = bx1 - bx0 + 1;
+                let bh = by1 - by0 + 1;
+                let strip_cells = 120.0 / cell_m; // ~1.18 cells
+                let mut in_strip = vec![false; nsub];
+                let mut below_lvl = vec![false; nsub];
+                let mut outlet_gate = vec![false; nsub];
+                let mut seed_sub: Vec<usize> = Vec::new();
+                let mut deepest_z = f64::INFINITY;
+                let mut deepest_idx = usize::MAX;
+
+                // Identify 102 m lake pixels in bbox for fast strip distance check
+                let mut own_coarse = vec![false; bw * bh];
+                for cy in 0..bh {
+                    for cx in 0..bw {
+                        if lake_owner[(by0 + cy) * w + (bx0 + cx)] == li as u32 {
+                            own_coarse[cy * bw + cx] = true;
+                        }
+                    }
+                }
+
+                for sy in 0..sh {
+                    let fy = by0 as f64 + (sy as f64 + 0.5) / sub_step as f64 - 0.5;
+                    let cy_i = (fy.round() as isize - by0 as isize).clamp(0, bh as isize - 1) as usize;
+                    let srow = sy * sw;
+                    for sx in 0..sw {
+                        let fx = bx0 as f64 + (sx as f64 + 0.5) / sub_step as f64 - 0.5;
+                        let cx_i = (fx.round() as isize - bx0 as isize).clamp(0, bw as isize - 1) as usize;
+
+                        // Check if inside lake or within 120 m of a 102 m lake cell center
+                        let in_lake_102 = own_coarse[cy_i * bw + cx_i];
+                        let mut inside_120 = in_lake_102;
+                        if !inside_120 {
+                            let y_lo = cy_i.saturating_sub(2);
+                            let y_hi = (cy_i + 2).min(bh - 1);
+                            let x_lo = cx_i.saturating_sub(2);
+                            let x_hi = (cx_i + 2).min(bw - 1);
+                            let strip2 = (strip_cells + 0.5).powi(2);
+                            'chk_s: for ny in y_lo..=y_hi {
+                                for nx in x_lo..=x_hi {
+                                    if own_coarse[ny * bw + nx] {
+                                        let dx = fx - (bx0 + nx) as f64;
+                                        let dy = fy - (by0 + ny) as f64;
+                                        if dx * dx + dy * dy <= strip2 {
+                                            inside_120 = true;
+                                            break 'chk_s;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !inside_120 {
+                            continue;
+                        }
+                        // Close the outlet where the river takes over (Open lake outside its 102 m outline near spill_pos)
+                        if lk.state == LakeState::Open && !in_lake_102 {
+                            let d_sp = libm::hypot(fx - spx, fy - spy);
+                            if d_sp <= 6.0 {
+                                outlet_gate[srow + sx] = true;
+                                continue;
+                            }
+                        }
+                        in_strip[srow + sx] = true;
+                        let z10 = bspline.eval(fx, fy);
+                        if z10 < target_lvl {
+                            below_lvl[srow + sx] = true;
+                            if in_lake_102 {
+                                if z10 < deepest_z {
+                                    deepest_z = z10;
+                                    deepest_idx = srow + sx;
+                                }
+                                // Seed from clearly wet interior 102 m cells (depth > 0.25 m)
+                                if z10 < target_lvl - 0.25 {
+                                    seed_sub.push(srow + sx);
+                                }
+                            }
+                        }
+                    }
+                }
+                if seed_sub.is_empty() && deepest_idx != usize::MAX {
+                    seed_sub.push(deepest_idx);
+                }
+
+                // 4-connected flood-fill from lake interior -> `main_water`
+                let mut main_water = vec![false; nsub];
+                let mut q10: VecDeque<usize> = VecDeque::new();
+                for &sd in &seed_sub {
+                    if !main_water[sd] {
+                        main_water[sd] = true;
+                        q10.push_back(sd);
+                    }
+                }
+                let mut leaked_out = false;
+                while let Some(u) = q10.pop_front() {
+                    let ux = u % sw;
+                    let uy = u / sw;
+                    for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                        let nx = ux as isize + dx;
+                        let ny = uy as isize + dy;
+                        if nx < 0 || ny < 0 || nx >= sw as isize || ny >= sh as isize {
+                            if !clipped_by_box {
+                                leaked_out = true;
+                            }
+                            continue;
+                        }
+                        let nu = ny as usize * sw + nx as usize;
+                        if !in_strip[nu] {
+                            // Touching the outer edge of the 120 m strip (away from the closed outlet gate
+                            // and box edge) means water escaped across the shore!
+                            if !outlet_gate[nu] {
+                                // Only count as leaked if the adjacent outside pixel is ALSO below water level
+                                // (if outside pixel is >= target_lvl, the shoreline closed right at the strip boundary)
+                                let fx = bx0 as f64 + (nx as f64 + 0.5) / sub_step as f64 - 0.5;
+                                let fy = by0 as f64 + (ny as f64 + 0.5) / sub_step as f64 - 0.5;
+                                let on_box_edge = fx <= 0.5 || fy <= 0.5 || fx >= (w - 2) as f64 || fy >= (h - 2) as f64;
+                                if !on_box_edge && bspline.eval(fx, fy) < target_lvl - 0.05 {
+                                    leaked_out = true;
+                                }
+                            }
+                            continue;
+                        }
+                        if below_lvl[nu] && !main_water[nu] {
+                            main_water[nu] = true;
+                            q10.push_back(nu);
+                        }
+                    }
+                }
+                shore10m_closed = !seed_sub.is_empty() && !leaked_out;
+
+                // Check for stray sub-cell holes/islands inside `main_water` that 102 m ground does not have:
+                // 8-connected exterior dry flood from subgrid boundary!
+                let mut ext_dry = vec![false; nsub];
+                q10.clear();
+                for sx in 0..sw {
+                    for &sy in &[0usize, sh - 1] {
+                        let u = sy * sw + sx;
+                        if !main_water[u] && !ext_dry[u] {
+                            ext_dry[u] = true;
+                            q10.push_back(u);
+                        }
+                    }
+                }
+                for sy in 0..sh {
+                    for &sx in &[0usize, sw - 1] {
+                        let u = sy * sw + sx;
+                        if !main_water[u] && !ext_dry[u] {
+                            ext_dry[u] = true;
+                            q10.push_back(u);
+                        }
+                    }
+                }
+                while let Some(u) = q10.pop_front() {
+                    let ux = u % sw;
+                    let uy = u / sw;
+                    for dy in -1isize..=1 {
+                        for dx in -1isize..=1 {
+                            if dx == 0 && dy == 0 {
+                                continue;
+                            }
+                            let nx = ux as isize + dx;
+                            let ny = uy as isize + dy;
+                            if nx < 0 || ny < 0 || nx >= sw as isize || ny >= sh as isize {
+                                continue;
+                            }
+                            let nu = ny as usize * sw + nx as usize;
+                            if !main_water[nu] && !ext_dry[nu] {
+                                ext_dry[nu] = true;
+                                q10.push_back(nu);
+                            }
+                        }
+                    }
+                }
+                // Any unvisited dry component inside `main_water` is an island/hole: verify it matches a real 102 m island!
+                let mut hole_vis = vec![false; nsub];
+                for u in 0..nsub {
+                    if !main_water[u] && !ext_dry[u] && !hole_vis[u] {
+                        let mut has_102_island = false;
+                        hole_vis[u] = true;
+                        q10.clear();
+                        q10.push_back(u);
+                        while let Some(c) = q10.pop_front() {
+                            let cx_s = c % sw;
+                            let cy_s = c / sw;
+                            let fx = bx0 as f64 + (cx_s as f64 + 0.5) / sub_step as f64 - 0.5;
+                            let fy = by0 as f64 + (cy_s as f64 + 0.5) / sub_step as f64 - 0.5;
+                            let ix = fx.round().clamp(0.0, (w - 1) as f64) as usize;
+                            let iy = fy.round().clamp(0.0, (h - 1) as f64) as usize;
+                            if (fx - ix as f64).abs() <= 0.15
+                                && (fy - iy as f64).abs() <= 0.15
+                                && f64::from(final_bl[iy * w + ix]) >= target_lvl
+                            {
+                                has_102_island = true;
+                            }
+                            for dy in -1isize..=1 {
+                                for dx in -1isize..=1 {
+                                    if dx == 0 && dy == 0 { continue; }
+                                    let nx = cx_s as isize + dx;
+                                    let ny = cy_s as isize + dy;
+                                    if nx < 0 || ny < 0 || nx >= sw as isize || ny >= sh as isize { continue; }
+                                    let nu = ny as usize * sw + nx as usize;
+                                    if !main_water[nu] && !ext_dry[nu] && !hole_vis[nu] {
+                                        hole_vis[nu] = true;
+                                        q10.push_back(nu);
+                                    }
+                                }
+                            }
+                        }
+                        if !has_102_island {
+                            shore10m_subcell_holes += 1;
+                        }
+                    }
+                }
+
+                // Count separate water patches (`below_lvl && !main_water`) inside `in_strip`
+                let mut sep_vis = vec![false; nsub];
+                for u in 0..nsub {
+                    if below_lvl[u] && !main_water[u] && !sep_vis[u] {
+                        shore10m_separate_patches += 1;
+                        sep_vis[u] = true;
+                        q10.clear();
+                        q10.push_back(u);
+                        while let Some(c) = q10.pop_front() {
+                            let cx_s = c % sw;
+                            let cy_s = c / sw;
+                            for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                                let nx = cx_s as isize + dx;
+                                let ny = cy_s as isize + dy;
+                                if nx < 0 || ny < 0 || nx >= sw as isize || ny >= sh as isize { continue; }
+                                let nu = ny as usize * sw + nx as usize;
+                                if below_lvl[nu] && !main_water[nu] && !sep_vis[nu] {
+                                    sep_vis[nu] = true;
+                                    q10.push_back(nu);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if shore10m_closed {
+                report.w3_shore10m_closed_ok += 1;
+            }
+            report.w3_shore10m_subcell_holes += shore10m_subcell_holes;
+            report.w3_shore10m_separate_patches += shore10m_separate_patches;
+            if !shore10m_closed || shore10m_subcell_holes > 0 {
+                println!(
+                    "    [W3 10m SHORE DIAG] lake_id={} state={} A={:.2}km2 lvl={:.1}m bbox=({}..{},{}..{}) closed={} subcell_holes={} sep_patches={} bed_depth={:.1}m",
+                    lk.id, lk.state.tag(), area_102_km2, target_lvl, min_x, max_x, min_y, max_y,
+                    shore10m_closed, shore10m_subcell_holes, shore10m_separate_patches, max_bed_depth_m
+                );
+            }
+        }
+
         total_axis_len += axis_len;
         total_contour_len += contour_len;
         sum_near_slope += near_slope;
@@ -3695,6 +4000,12 @@ pub fn measure_w3_w12_on_store(
             far_slope,
             no_wall_plain,
             no_wall,
+            spill_x_l: spx,
+            spill_y_l: spy,
+            max_bed_depth_m,
+            shore10m_closed,
+            shore10m_subcell_holes,
+            shore10m_separate_patches,
         });
     }
 

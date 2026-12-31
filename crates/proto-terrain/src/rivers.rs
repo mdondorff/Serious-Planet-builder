@@ -75,12 +75,18 @@ pub struct RiverReach {
     pub pts: Vec<RiverSample>,
 }
 
-/// Sinuosity (`river_len / valley_len`) summary for one width class.
+/// Sinuosity (`river_len / valley_len`) and bend-variety summary for one width class.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SinuosityClass {
     pub river_len_km: f64,
     pub valley_len_km: f64,
     pub ratio: f64,
+    pub bend_count: usize,
+    pub bend_height_med_w: f64,
+    /// Median relative height difference between neighbouring bends `|H_{i+1}-H_i|/max(H_i,H_{i+1})` (%).
+    pub bend_diff_h_pct: f64,
+    /// Median relative half-wavelength difference between neighbouring bends `|L_{i+1}-L_i|/max(L_i,L_{i+1})` (%).
+    pub bend_diff_l_pct: f64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -94,6 +100,10 @@ pub struct RiverNetworkReport {
     pub w9_crossings: usize,
     pub w9_self_contacts: usize,
     pub w9_unexplained_ends: usize,
+    /// W9 (G6 A1): reaches with an unexplained area jump > 20% without a real inflow.
+    pub w9_area_jumps: usize,
+    /// W9 (G6 A1): reaches starting at >= 300 km^2 from nothing (not window edge, not lake outlet, no inflow).
+    pub w9_orphan_starts: usize,
     pub graph_uphill_segments: usize,
     /// Share (%) of rivers > 30 m wide (cut-offs & joins excluded) with local bend radius R < 2 W (mark <= 1.0%).
     pub tight_bend_gt30_pct: f64,
@@ -103,7 +113,9 @@ pub struct RiverNetworkReport {
     pub tight_bend_gt80_len_km: f64,
     /// Longest straight reach (>= 200 km^2, within 250 m of chord) directly on the smooth/bent network (mark <= 12 km).
     pub a2_net_straight_km: f64,
-    /// River length / valley length by width class: [<12 m, 12..30 m, 30..80 m, >=80 m].
+    /// Global 102 m coordinates `(x0, y0, x1, y1, med_w_m)` of the longest straight reach >= 200 km^2.
+    pub a2_worst_span: Option<(f64, f64, f64, f64, f64)>,
+    /// River length / valley length & bend variety by width class: [<12 m, 12..30 m, 30..80 m, >=80 m].
     pub sinuosity: [SinuosityClass; 4],
 }
 
@@ -917,7 +929,7 @@ pub fn build_river_network_204(
             // covering all >30 m / >80 m Watch #1 rivers). Narrow unbent `< 20 m` streams in steep/arid
             // canyons trace directly on the 204 m mesh (with width-scaled smoothing) so 814 m offsets never strand them on gorge walls.
             let max_w = hr.pts.iter().map(|p| p.width_m).fold(0.0f64, f64::max);
-            if !hr.has_widened_floor && max_w < 20.0 {
+            if max_w < 20.0 {
                 continue;
             }
             // Split the handed reach into contiguous dry-land pieces inside the 204 m domain (clipping cleanly at kept lakes!)
@@ -938,9 +950,6 @@ pub fn build_river_network_204(
             let mut stopped_at_lake = false;
 
             for (pi, hp) in hr.pts.iter().enumerate() {
-                if !hr.has_widened_floor && cur_raw.is_empty() && hp.width_m < 18.0 {
-                    continue;
-                }
                 let inside = hp.x102 >= dom_x0 + 1.0
                     && hp.x102 <= dom_x1 - 1.0
                     && hp.y102 >= dom_y0 + 1.0
@@ -1037,21 +1046,9 @@ pub fn build_river_network_204(
                         cur_max_off = min_err;
                     }
                 }
-                // Blend local 204 m catchment area & Q (take max with handed 814 m value so discharge stays full)
-                let (a_loc, q_loc) = near_site.map_or((hp.area_m2, hp.q_m3s), |u| {
-                    let mut best_a = hp.area_m2.max(area_m2[u]);
-                    let mut best_q = hp.q_m3s.max(q_m3s[u]);
-                    mesh204.for_each_neighbor(u, |v, _| {
-                        if area_m2[v] > best_a && site_lake[v] < 0 {
-                            best_a = area_m2[v];
-                        }
-                        if q_m3s[v] > best_q && site_lake[v] < 0 {
-                            best_q = q_m3s[v];
-                        }
-                    });
-                    (best_a, best_q)
-                });
-                cur_raw.push((hp.x102, hp.y102, a_loc, q_loc, hp.near_cutoff, hp.ref_x102, hp.ref_y102));
+                // Rule 31 / A1: Keep the handed 814 m reach's OWN catchment area & discharge (never grab a
+                // neighboring 204 m trunk's area_m2[v] onto an approaching tributary!).
+                cur_raw.push((hp.x102, hp.y102, hp.area_m2, hp.q_m3s, hp.near_cutoff, hp.ref_x102, hp.ref_y102));
                 if pi + 1 == hr.pts.len() && cur_raw.len() >= 2 {
                     pieces.push(Piece {
                         raw: std::mem::take(&mut cur_raw),
@@ -1078,9 +1075,16 @@ pub fn build_river_network_204(
 
             // Drop handed pieces whose 814 m bed was not anchored into the 204 m ground (e.g. skipped by L13)
             // so Step 2B traces them cleanly in their true 204 m valleys without W8/W10 hillside cuts.
+            // Never keep a mid-window downstream fragment if an upstream non-lake piece was dropped (prevents A1 orphans).
+            let mut any_dropped = false;
             pieces.retain(|pc| {
                 let bad_frac = pc.off_ground_cnt as f64 / pc.raw.len().max(1) as f64;
-                if bad_frac > 0.08 || pc.max_off_m > 35.0 {
+                let starts_at_edge = pc.raw.first().is_some_and(|&(x, y, ..)| {
+                    x <= dom_x0 + 4.5 || x >= dom_x1 - 4.5 || y <= dom_y0 + 4.5 || y >= dom_y1 - 4.5
+                });
+                let drop_orphan = any_dropped && pc.starts_at_lake.is_none() && !starts_at_edge;
+                if bad_frac > 0.08 || pc.max_off_m > 35.0 || drop_orphan {
+                    any_dropped = true;
                     if let Some((li, _)) = pc.starts_at_lake {
                         handed_claimed_open_outlet[li] = false;
                     }
@@ -1126,7 +1130,16 @@ pub fn build_river_network_204(
                     }
                     ReachStart::LakeOutlet { lake_idx: li, lake_level_m: lvl }
                 } else {
-                    ReachStart::EdgeInflow
+                    let (x0p, y0p) = (poly[0].0, poly[0].1);
+                    let at_edge = x0p <= dom_x0 + 4.5
+                        || x0p >= dom_x1 - 4.5
+                        || y0p <= dom_y0 + 4.5
+                        || y0p >= dom_y1 - 4.5;
+                    if at_edge {
+                        ReachStart::EdgeInflow
+                    } else {
+                        ReachStart::Headwater
+                    }
                 };
 
                 let mut end = if let Some((li, lvl)) = piece.end_lake {
@@ -1260,8 +1273,11 @@ pub fn build_river_network_204(
                 let max_a = pts.iter().map(|p| p.area_m2).fold(0.0f64, f64::max);
                 let is_lo = matches!(start, ReachStart::LakeOutlet { .. });
 
-                // Claim nearby 204 m Voronoi sites so 204 m tracing does not duplicate this handed trunk
-                for p in &pts {
+                // Claim nearby 204 m Voronoi sites so 204 m tracing does not duplicate this handed trunk.
+                // For interior Headwater starts (>= 300 km^2), start claiming 2 samples downstream so the
+                // upstream 50-300 km^2 Step 2B headwater reaches cleanly into `pts[0]`!
+                let claim_start = if matches!(start, ReachStart::Headwater) && pts.len() > 4 { 2 } else { 0 };
+                for p in &pts[claim_start..] {
                     let qx204 = (p.x102 + 0.5) * 0.5;
                     let qy204 = (p.y102 + 0.5) * 0.5;
                     let claim_r_c = ((1.0 * p.width_m).max(1.8 * mesh204.dx_m)) / mesh204.dx_m;
@@ -1447,19 +1463,21 @@ pub fn build_river_network_204(
                     let mut near_handed = false;
                     let ix = (i % w204) as isize;
                     let iy = (i / w204) as isize;
-                    'chk_nh: for oy in -3isize..=3 {
+                    let sr: isize = if seed_area_204[i] >= 300.0e6 { 10 } else { 3 };
+                    let sr_f = sr as f64 + 0.5;
+                    'chk_nh: for oy in -sr..=sr {
                         let ny = iy + oy;
                         if ny < 0 || ny >= h204 as isize {
                             continue;
                         }
-                        for ox in -3isize..=3 {
+                        for ox in -sr..=sr {
                             let nx = ix + ox;
                             if nx < 0 || nx >= w204 as isize {
                                 continue;
                             }
                             if claimed_by_handed[ny as usize * w204 + nx as usize].is_some() {
                                 let (hx, hy) = mesh204.global_pos(ny as usize * w204 + nx as usize);
-                                if libm::hypot(hx - gx, hy - gy) <= 3.5 {
+                                if libm::hypot(hx - gx, hy - gy) <= sr_f {
                                     near_handed = true;
                                     break 'chk_nh;
                                 }
@@ -1543,6 +1561,9 @@ pub fn build_river_network_204(
         end_node: usize,
         end_lake: Option<(usize, f64)>,
         end_handed: Option<usize>,
+        /// True when `nodes.last()` is a parent trunk / lake / handed site whose area/Q MUST NOT
+        /// be copied onto this tributary (Rule 31 / A1).
+        last_is_external_join: bool,
         is_lake_outlet: bool,
         max_area_m2: f64,
     }
@@ -1567,6 +1588,7 @@ pub fn build_river_network_204(
         let mut end_node = u;
         let mut end_lake = None;
         let mut end_handed = None;
+        let mut last_is_external_join = false;
 
         let rid = raw_reaches.len();
         let mut guard = 0usize;
@@ -1591,6 +1613,7 @@ pub fn build_river_network_204(
                 nodes.push(rv);
                 end_node = rv;
                 end_lake = Some((li, lakes[li].level_m));
+                last_is_external_join = true;
                 break;
             }
             if let Some((h_rid, _)) = claimed_by_handed[rv] {
@@ -1598,16 +1621,19 @@ pub fn build_river_network_204(
                 nodes.push(rv);
                 end_node = rv;
                 end_handed = Some(h_rid);
+                last_is_external_join = true;
                 break;
             }
             if outlet[rv] || !is_traced_204(rv) {
                 nodes.push(rv);
                 end_node = rv;
+                last_is_external_join = !is_traced_204(rv);
                 break;
             }
             if main_up[rv] != Some(cur) {
                 nodes.push(rv);
                 end_node = rv;
+                last_is_external_join = true;
                 break;
             }
             cur = rv;
@@ -1619,6 +1645,7 @@ pub fn build_river_network_204(
                 end_node,
                 end_lake,
                 end_handed,
+                last_is_external_join,
                 is_lake_outlet: is_lo,
                 max_area_m2: max_a,
             });
@@ -1677,9 +1704,16 @@ pub fn build_river_network_204(
                 poly.push((sx102, sy102, area_m2[first], q_m3s[first]));
             }
         }
-        for &u in &rr.nodes {
+        let n_rn = rr.nodes.len();
+        for (ni, &u) in rr.nodes.iter().enumerate() {
             let (gx, gy) = mesh204.global_pos(u);
-            poly.push((gx * 2.0 - 0.5, gy * 2.0 - 0.5, area_m2[u], q_m3s[u]));
+            // Rule 31 / A1: never copy parent trunk's area_m2[rv]/q_m3s[rv] onto the tributary's final point!
+            let src_u = if ni + 1 == n_rn && rr.last_is_external_join && n_rn >= 2 {
+                rr.nodes[ni - 1]
+            } else {
+                u
+            };
+            poly.push((gx * 2.0 - 0.5, gy * 2.0 - 0.5, area_m2[src_u], q_m3s[src_u]));
         }
 
         // Smooth 204 m Voronoi jitter with 4 Jacobi passes (endpoints pinned!)
@@ -1816,6 +1850,53 @@ pub fn build_river_network_204(
         });
     }
 
+    // 3B. Rule 31 / A1: if an interior `Headwater` handed reach (>= 300 km^2) receives its true
+    //     Step 2B upstream headwater slightly downstream of `pts[0]` (within 1.5 km), trim the
+    //     un-fed upstream stub `pts[0..join_pt]` so the handed reach begins cleanly at its inflow.
+    let n_all = reaches.len();
+    let mut best_head_join: Vec<Option<(usize, f64)>> = vec![None; n_all];
+    for r in &reaches {
+        if let ReachEnd::Join { parent_reach, parent_pt } = r.end {
+            if parent_reach < n_all
+                && reaches[parent_reach].handed_id.is_some()
+                && matches!(reaches[parent_reach].start, ReachStart::Headwater)
+                && parent_pt > 0
+                && parent_pt <= 30
+                && parent_pt + 2 < reaches[parent_reach].pts.len()
+            {
+                let a_in = r.pts.last().map_or(0.0, |p| p.area_m2);
+                let replace = match best_head_join[parent_reach] {
+                    None => true,
+                    Some((prev_pt, prev_a)) => {
+                        a_in > prev_a || ((a_in - prev_a).abs() < 1.0 && parent_pt < prev_pt)
+                    }
+                };
+                if replace {
+                    best_head_join[parent_reach] = Some((parent_pt, a_in));
+                }
+            }
+        }
+    }
+    for pri in 0..n_all {
+        if let Some((trim_pt, a_in)) = best_head_join[pri] {
+            // Only trim when there is not already an earlier inflow at `pts[0..2]`
+            let has_earlier_inflow = reaches.iter().any(|r| {
+                matches!(r.end, ReachEnd::Join { parent_reach, parent_pt } if parent_reach == pri && parent_pt <= 2)
+            });
+            if !has_earlier_inflow && a_in >= 0.35 * reaches[pri].pts[0].area_m2 {
+                reaches[pri].pts.drain(0..trim_pt);
+                recompute_arc_len(&mut reaches[pri].pts, cell_m_102);
+                for r in &mut reaches {
+                    if let ReachEnd::Join { parent_reach, parent_pt } = &mut r.end {
+                        if *parent_reach == pri {
+                            *parent_pt = parent_pt.saturating_sub(trim_pt);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Helper: compute reach AABB and 16-segment chunk AABBs for fast O(N) intersection checks
     let build_bbox = |pts: &[RiverSample]| -> ([f64; 4], Vec<[f64; 4]>) {
         let mut rbox = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
@@ -1845,8 +1926,8 @@ pub fn build_river_network_204(
         a[2] >= b[0] && a[0] <= b[2] && a[3] >= b[1] && a[1] <= b[3]
     };
 
-    // 4. Rule 31 / W9: eliminate any residual cross-reach crossing by snapping the smaller reach to the larger
-    //    at the crossing point (guarantees W9 = 0 crossings).
+    // 4. Rule 31 / W9: eliminate any residual cross-reach crossing by snapping the SMALLER reach to the LARGER
+    //    at the crossing point (never snap a larger/lower river up onto a smaller/higher handed tributary!).
     let n_final = reaches.len();
     let mut r_boxes: Vec<[f64; 4]> = Vec::with_capacity(n_final);
     let mut c_boxes: Vec<Vec<[f64; 4]>> = Vec::with_capacity(n_final);
@@ -1855,13 +1936,29 @@ pub fn build_river_network_204(
         r_boxes.push(rb);
         c_boxes.push(cb);
     }
+    let reaches_ancestor = |reaches_slice: &[RiverReach], start: usize, target: usize| -> bool {
+        let mut cur = start;
+        let mut guard = 0usize;
+        while guard < reaches_slice.len() {
+            guard += 1;
+            if cur == target {
+                return true;
+            }
+            match reaches_slice[cur].end {
+                ReachEnd::Join { parent_reach, .. } if parent_reach < reaches_slice.len() => {
+                    cur = parent_reach;
+                }
+                _ => break,
+            }
+        }
+        false
+    };
     for a in 0..n_final {
         for b in (a + 1)..n_final {
             if !aabb_overlap(&r_boxes[a], &r_boxes[b]) {
                 continue;
             }
-            // `a` is downstream/larger than `b` by construction of `order_reaches`
-            let mut hit_b: Option<(usize, usize)> = None;
+            let mut hit: Option<(usize, usize)> = None;
             let n_seg_a = reaches[a].pts.len().saturating_sub(1);
             let n_seg_b = reaches[b].pts.len().saturating_sub(1);
             'cross: for (cb_idx, cb) in c_boxes[b].iter().enumerate() {
@@ -1894,27 +1991,188 @@ pub fn build_river_network_204(
                                 continue;
                             }
                             if seg_intersect_strict(a0.x102, a0.y102, a1.x102, a1.y102, b0.x102, b0.y102, b1.x102, b1.y102).is_some() {
-                                hit_b = Some((ib + 1, ia + 1));
+                                hit = Some((ia + 1, ib + 1));
                                 break 'cross;
                             }
                         }
                     }
                 }
             }
-            if let Some((ib_cut, ia_join)) = hit_b {
-                let jp = reaches[a].pts[ia_join];
-                reaches[b].pts.truncate(ib_cut + 1);
-                if let Some(last) = reaches[b].pts.last_mut() {
+            if let Some((ia_hit, ib_hit)) = hit {
+                let area_a = reaches[a].pts[ia_hit.min(reaches[a].pts.len() - 1)].area_m2;
+                let area_b = reaches[b].pts[ib_hit.min(reaches[b].pts.len() - 1)].area_m2;
+                let a_is_big = if (area_a - area_b).abs() > 1.0e6 {
+                    area_a >= area_b
+                } else {
+                    true
+                };
+                // Pick `(big, big_pt, small, small_pt)`, avoiding cycles in the Join graph
+                let (big, big_pt, small, small_pt) = if a_is_big && !reaches_ancestor(&reaches, a, b) {
+                    (a, ia_hit, b, ib_hit)
+                } else if !reaches_ancestor(&reaches, b, a) {
+                    (b, ib_hit, a, ia_hit)
+                } else {
+                    (a, ia_hit, b, ib_hit)
+                };
+                let jp = reaches[big].pts[big_pt];
+                reaches[small].pts.truncate(small_pt + 1);
+                if let Some(last) = reaches[small].pts.last_mut() {
                     last.x102 = jp.x102;
                     last.y102 = jp.y102;
                 }
-                reaches[b].end = ReachEnd::Join { parent_reach: a, parent_pt: ia_join };
-                recompute_arc_len(&mut reaches[b].pts, cell_m_102);
-                let (rb, cb) = build_bbox(&reaches[b].pts);
-                r_boxes[b] = rb;
-                c_boxes[b] = cb;
+                reaches[small].end = ReachEnd::Join { parent_reach: big, parent_pt: big_pt };
+                recompute_arc_len(&mut reaches[small].pts, cell_m_102);
+                let (rb, cb) = build_bbox(&reaches[small].pts);
+                r_boxes[small] = rb;
+                c_boxes[small] = cb;
             }
         }
+    }
+
+    // 4B. Rule 2 & A1: Topological catchment-area, discharge, and width reconciliation on the final
+    //     post-lake, post-bend `RiverNetwork` graph (upstream-to-downstream).
+    //     Guarantees that area along every reach grows strictly by real joining tributaries + smooth
+    //     local hillslope runoff (W9 area_jumps = 0) and no reach starts >= 300 km^2 from nothing (W9 orphans = 0).
+    let mut indeg_r = vec![0u32; n_final];
+    let mut child_joins: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n_final]; // parent -> [(child_rid, parent_pt)]
+    for ri in 0..n_final {
+        if let ReachEnd::Join { parent_reach, parent_pt } = reaches[ri].end {
+            if parent_reach < n_final && parent_reach != ri {
+                indeg_r[parent_reach] += 1;
+                child_joins[parent_reach].push((ri, parent_pt));
+            }
+        }
+    }
+    let mut topo_up_to_down: Vec<usize> = Vec::with_capacity(n_final);
+    let mut kq_r: VecDeque<usize> = VecDeque::new();
+    for ri in 0..n_final {
+        if indeg_r[ri] == 0 {
+            kq_r.push_back(ri);
+        }
+    }
+    while let Some(ri) = kq_r.pop_front() {
+        topo_up_to_down.push(ri);
+        if let ReachEnd::Join { parent_reach, .. } = reaches[ri].end {
+            if parent_reach < n_final && parent_reach != ri && indeg_r[parent_reach] > 0 {
+                indeg_r[parent_reach] -= 1;
+                if indeg_r[parent_reach] == 0 {
+                    kq_r.push_back(parent_reach);
+                }
+            }
+        }
+    }
+    // Append any unvisited reach deterministically (defensive against any degenerate cycle)
+    if topo_up_to_down.len() < n_final {
+        let mut vis = vec![false; n_final];
+        for &ri in &topo_up_to_down {
+            vis[ri] = true;
+        }
+        for ri in 0..n_final {
+            if !vis[ri] {
+                topo_up_to_down.push(ri);
+            }
+        }
+    }
+
+    for &ri in &topo_up_to_down {
+        let m = reaches[ri].pts.len();
+        if m < 2 {
+            continue;
+        }
+        let orig_a0 = reaches[ri].pts[0].area_m2;
+        let orig_q0 = reaches[ri].pts[0].q_m3s;
+        let orig_a1 = reaches[ri].pts[m - 1].area_m2;
+        let orig_q1 = reaches[ri].pts[m - 1].q_m3s;
+        let total_s = reaches[ri].pts[m - 1].s_m.max(1.0);
+        let q_per_a = if orig_a1 > 1.0e5 {
+            (orig_q1 / orig_a1).clamp(1.0e-9, 5.0e-6)
+        } else if orig_a0 > 1.0e5 {
+            (orig_q0 / orig_a0).clamp(1.0e-9, 5.0e-6)
+        } else {
+            1.0e-8
+        };
+
+        // Gather final reconciled inflows from already-processed child reaches
+        let mut joins_at: Vec<(usize, f64, f64)> = Vec::with_capacity(child_joins[ri].len());
+        let mut sum_in_a = 0.0f64;
+        let mut has_start_feeder = false;
+        for &(cid, ppt) in &child_joins[ri] {
+            if let Some(clast) = reaches[cid].pts.last() {
+                let idx = ppt.min(m - 1);
+                joins_at.push((idx, clast.area_m2, clast.q_m3s));
+                sum_in_a += clast.area_m2;
+                if idx <= 2 {
+                    has_start_feeder = true;
+                }
+            }
+        }
+
+        // True starting (a0, q0) per Rule 2 & A1:
+        let (a0, q0) = match reaches[ri].start {
+            ReachStart::EdgeInflow => (orig_a0, orig_q0),
+            ReachStart::LakeOutlet { lake_idx, .. } => {
+                let lk = &lakes[lake_idx];
+                (lk.upstream_area_km2 * 1.0e6, lk.q_out_m3s.max(0.5))
+            }
+            ReachStart::Headwater => {
+                let p0 = reaches[ri].pts[0];
+                let at_edge = p0.x102 <= dom_x0 + 10.0
+                    || p0.x102 >= dom_x1 - 10.0
+                    || p0.y102 <= dom_y0 + 10.0
+                    || p0.y102 >= dom_y1 - 10.0;
+                if at_edge {
+                    (orig_a0, orig_q0)
+                } else if has_start_feeder {
+                    // Fed at its start by a Step 2B headwater reach -> start at 0 so total = sum of inflows at pts[0]
+                    (0.0, 0.0)
+                } else if orig_a0 >= 250.0e6 {
+                    // Interior handed reach with no upstream feeder (e.g., started below a Closed/Dry lake):
+                    // reset to true local 204 m headwater runoff (< 240 km^2) so no water leaks out of closed basins!
+                    let qx204 = (p0.x102 + 0.5) * 0.5;
+                    let qy204 = (p0.y102 + 0.5) * 0.5;
+                    let loc_a = mesh204
+                        .nearest_site_5x5(qx204, qy204)
+                        .map_or(50.0e6, |(u, _)| area_m2[u].clamp(50.0e6, 240.0e6));
+                    let loc_q = loc_a * q_per_a;
+                    (loc_a, loc_q)
+                } else {
+                    (orig_a0, orig_q0)
+                }
+            }
+        };
+
+        // Smooth local hillslope lateral runoff along the reach (strictly bounded so no stale 814 m ghost jump leaks in)
+        let orig_da = (orig_a1 - orig_a0 - sum_in_a).max(0.0);
+        let max_lat_da = (total_s * 1.0e-3 * 12.0e6).max(40.0e6);
+        let lat_da = orig_da.min(max_lat_da);
+        let lat_dq = lat_da * q_per_a;
+
+        let mut a_cur = a0;
+        let mut q_cur = q0;
+        let mut max_a_reach = 0.0f64;
+        for i in 0..m {
+            if i > 0 {
+                let ds = (reaches[ri].pts[i].s_m - reaches[ri].pts[i - 1].s_m).max(0.0);
+                let frac = ds / total_s;
+                a_cur += lat_da * frac;
+                q_cur += lat_dq * frac;
+            }
+            for &(jidx, ja, jq) in &joins_at {
+                if jidx == i {
+                    a_cur += ja;
+                    q_cur += jq;
+                }
+            }
+            let p = &mut reaches[ri].pts[i];
+            p.area_m2 = a_cur;
+            p.q_m3s = q_cur;
+            p.width_m = channel_width_m(q_cur);
+            p.bank_h_m = channel_bank_h_m(q_cur);
+            if a_cur > max_a_reach {
+                max_a_reach = a_cur;
+            }
+        }
+        reaches[ri].max_area_m2 = max_a_reach;
     }
 
     // 5. Assign strictly non-rising water levels & >= 600 m join/lake-mouth ramps (downstream-to-upstream!)
@@ -1930,13 +2188,13 @@ pub fn build_river_network_204(
     let face = Face(mesh204.face);
     let nf_102 = (mesh204.face_cells * 2) as f64;
 
-    for ri in 0..reaches.len() {
+    for &ri in topo_up_to_down.iter().rev() {
         let end_target = match reaches[ri].end {
-            ReachEnd::Lake { lake_level_m, .. } => Some(lake_level_m),
+            ReachEnd::Lake { lake_level_m, .. } => Some((lake_level_m, true)),
             ReachEnd::Join { parent_reach, parent_pt } => {
                 let p_pts = &reaches[parent_reach].pts;
                 let idx = parent_pt.min(p_pts.len().saturating_sub(1));
-                Some(p_pts[idx].z_water)
+                Some((p_pts[idx].z_water, false))
             }
             ReachEnd::SeaOrEdge => None,
         };
@@ -1985,11 +2243,14 @@ pub fn build_river_network_204(
         }
 
         // Rule 18 & Rule 31: meet parent river or lake at exact `z_end` with smooth `>= 600 m` ramp!
-        if let Some(z_end) = end_target {
-            // Never dip below the receiving lake or trunk water level (Rule 18: lake level reaches into mouth)
-            for z in &mut zw {
-                if *z < z_end {
-                    *z = z_end;
+        if let Some((z_end, is_lake_end)) = end_target {
+            // Never dip below the receiving lake or trunk water level (Rule 18: lake level reaches into mouth),
+            // but guard against lifting a non-lake river into a flying dyke (> 8 m above its own valley ground).
+            if is_lake_end || z_end <= zw[m - 1] + 8.0 {
+                for z in &mut zw {
+                    if *z < z_end {
+                        *z = z_end;
+                    }
                 }
             }
             // If arrival `zw[m-1]` is above `z_end`, ramp smoothly down over at least 600 m upstream
@@ -2095,22 +2356,48 @@ pub fn build_river_network_204(
         }
     }
 
-    // 7. Audit W9 (crossings, bank-to-bank self-contacts, open ends), graph monotonicity,
-    //    tight-bend share (Watch #1, >30 m and >80 m), A2 straight river, and sinuosity by width class.
+    // 7. Audit W9 (crossings, bank-to-bank self-contacts, open ends, area jumps >20%, >=300 km^2 orphan starts),
+    //    graph monotonicity, tight-bend share (Watch #1, >30 m and >80 m), A2 straight river + worst span,
+    //    and sinuosity & bend-variety metrics by width class.
     let mut total_len_m = 0.0f64;
     let mut len_200_m = 0.0f64;
     let mut w9_crossings = 0usize;
     let mut w9_self_contacts = 0usize;
+    let mut w9_area_jumps = 0usize;
+    let mut w9_orphan_starts = 0usize;
     let mut graph_uphill = 0usize;
     let mut tb30_tot_m = 0.0f64;
     let mut tb30_bad_m = 0.0f64;
     let mut tb80_tot_m = 0.0f64;
     let mut tb80_bad_m = 0.0f64;
     let mut a2_net_max_m = 0.0f64;
+    let mut a2_worst_span: Option<(f64, f64, f64, f64, f64)> = None;
     let mut sin_riv = [0.0f64; 4]; // [<12, 12..30, 30..80, >=80]
     let mut sin_val = [0.0f64; 4];
+    let mut bend_h_all: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    let mut bend_dh_all: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    let mut bend_dl_all: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
 
-    for r in &reaches {
+    // Pre-index all reach inflows `(parent_reach -> [(join_s_m, area_m2)])` + all reach endpoints for W9 checks
+    let mut inflows_by_parent: Vec<Vec<(f64, f64)>> = vec![Vec::new(); reaches.len()];
+    let mut reach_ends: Vec<(usize, f64, f64, f64)> = Vec::with_capacity(reaches.len()); // (rid, x102, y102, end_area)
+    for (ri, r) in reaches.iter().enumerate() {
+        if let Some(last) = r.pts.last() {
+            reach_ends.push((ri, last.x102, last.y102, last.area_m2));
+            if let ReachEnd::Join { parent_reach, parent_pt } = r.end {
+                if parent_reach < reaches.len() && !reaches[parent_reach].pts.is_empty() {
+                    let idx = parent_pt.min(reaches[parent_reach].pts.len() - 1);
+                    let ps_m = reaches[parent_reach].pts[idx].s_m;
+                    inflows_by_parent[parent_reach].push((ps_m, last.area_m2));
+                }
+            }
+        }
+    }
+
+    let mut w9_jump_logs = 0usize;
+    let mut w9_orphan_logs = 0usize;
+
+    for (ri, r) in reaches.iter().enumerate() {
         let m = r.pts.len();
         let total_s = r.pts.last().map_or(0.0, |p| p.s_m);
         for i in 1..m {
@@ -2121,6 +2408,120 @@ pub fn build_river_network_204(
             }
             if r.pts[i].z_water > r.pts[i - 1].z_water + 1.0e-6 {
                 graph_uphill += 1;
+            }
+        }
+
+        // W9 (G6 A1): check for >= 300 km^2 orphan starts (not window edge, not lake outlet, no upstream inflow)
+        if m >= 2 && r.pts[0].area_m2 >= 300.0e6 {
+            let p0 = r.pts[0];
+            let at_edge = p0.x102 <= dom_x0 + 10.0
+                || p0.x102 >= dom_x1 - 10.0
+                || p0.y102 <= dom_y0 + 10.0
+                || p0.y102 >= dom_y1 - 10.0;
+            let is_lo_or_edge = matches!(r.start, ReachStart::LakeOutlet { .. } | ReachStart::EdgeInflow);
+            if !at_edge && !is_lo_or_edge {
+                // Sum any reaches terminating within 6 cells (~600 m) of `p0` or joining `pts[0..6]`
+                let mut fed_area = 0.0f64;
+                for &(orid, ex, ey, ea) in &reach_ends {
+                    if orid == ri {
+                        continue;
+                    }
+                    if libm::hypot(ex - p0.x102, ey - p0.y102) <= 6.0 {
+                        fed_area += ea;
+                    }
+                }
+                for &(js, ja) in &inflows_by_parent[ri] {
+                    if js <= 600.0 {
+                        fed_area = fed_area.max(ja);
+                    }
+                }
+                // Check if `p0` sits inside a lake or right next to an open lake shore
+                let qx204 = (p0.x102 + 0.5) * 0.5;
+                let qy204 = (p0.y102 + 0.5) * 0.5;
+                let near_open_lake = lakes.iter().any(|lk| {
+                    lk.state == LakeState::Open
+                        && libm::hypot(lk.spill_pos.0 - qx204, lk.spill_pos.1 - qy204) <= 6.0
+                });
+                if !near_open_lake && fed_area + 60.0e6 < 0.5 * p0.area_m2 {
+                    w9_orphan_starts += 1;
+                    if w9_orphan_logs < 6 {
+                        w9_orphan_logs += 1;
+                        println!(
+                            "    [W9 ORPHAN] rid={} start=({:.1},{:.1}) a0={:.1}km2 len={:.2}km fed={:.1}km2 handed={:?}",
+                            r.id,
+                            p0.x102,
+                            p0.y102,
+                            p0.area_m2 * 1e-6,
+                            total_s * 1e-3,
+                            fed_area * 1e-6,
+                            r.handed_id
+                        );
+                    }
+                }
+            }
+        }
+
+        // W9 (G6 A1): check for unexplained > 20% area jump along reach without a real inflow
+        // (checked over sliding ~1 km window so resampling over 814 m / 204 m steps cannot hide a jump).
+        if m >= 2 {
+            let mut has_bad_jump = false;
+            let mut j_win = 0usize;
+            for i in 1..m {
+                while j_win + 1 < i && r.pts[i].s_m - r.pts[j_win].s_m > 1000.0 {
+                    j_win += 1;
+                }
+                let a_lo = r.pts[j_win].area_m2;
+                let a_hi = r.pts[i].area_m2;
+                if a_lo > 1.0e6 && a_hi > a_lo * 1.20 {
+                    let s_lo = (r.pts[j_win].s_m - 1200.0).max(0.0);
+                    let s_hi = r.pts[i].s_m + 1200.0;
+                    let mut inflow_sum = 0.0f64;
+                    for &(js, ja) in &inflows_by_parent[ri] {
+                        if js >= s_lo && js <= s_hi {
+                            inflow_sum += ja;
+                        }
+                    }
+                    // Also count reaches whose endpoint lies within 8 cells of `pts[j_win..=i]`
+                    if a_hi > (a_lo + inflow_sum) * 1.20 {
+                        let px = r.pts[i].x102;
+                        let py = r.pts[i].y102;
+                        let mut near_sum = 0.0f64;
+                        for &(orid, ex, ey, ea) in &reach_ends {
+                            if orid == ri {
+                                continue;
+                            }
+                            if libm::hypot(ex - px, ey - py) <= 10.0 {
+                                near_sum += ea;
+                            }
+                        }
+                        inflow_sum = inflow_sum.max(near_sum);
+                    }
+                    // Streams < 50 km^2 are untraced by Rule 28 (so a sub-50 km^2 creek joining a small
+                    // 50-250 km^2 reach can legitimately add up to ~55 km^2). Above 250 km^2, zero allowance!
+                    let sub50 = if a_lo >= 250.0e6 { 0.0 } else { 55.0e6 };
+                    if a_hi > (a_lo + inflow_sum + sub50) * 1.20 {
+                        has_bad_jump = true;
+                        if w9_jump_logs < 6 {
+                            w9_jump_logs += 1;
+                            println!(
+                                "    [W9 JUMP] rid={} pt={}/{} pos=({:.1},{:.1}) {:.1}->{:.1}km2 (inflow={:.1}km2, handed={:?})",
+                                r.id,
+                                i,
+                                m,
+                                r.pts[i].x102,
+                                r.pts[i].y102,
+                                a_lo * 1e-6,
+                                a_hi * 1e-6,
+                                inflow_sum * 1e-6,
+                                r.handed_id
+                            );
+                        }
+                        break;
+                    }
+                }
+            }
+            if has_bad_jump {
+                w9_area_jumps += 1;
             }
         }
 
@@ -2146,6 +2547,105 @@ pub fn build_river_network_204(
             };
             sin_riv[cls] += total_s;
             sin_val[cls] += vlen.min(total_s);
+        }
+
+        // A2 Bend-variety decomposition per width class (contiguous segments inside each width class):
+        // Gaussian-smoothed curvature zero-crossings at scale `1.5 W` -> bend height `H / W` and chord `L / W`.
+        for (cls, &(wlo, whi)) in [(0.0, 12.0), (12.0, 30.0), (30.0, 80.0), (80.0, 1.0e9)].iter().enumerate() {
+            let mut seg_start = None;
+            for i in 0..=m {
+                let in_cls = i < m && r.pts[i].width_m >= wlo && r.pts[i].width_m < whi;
+                if in_cls {
+                    if seg_start.is_none() {
+                        seg_start = Some(i);
+                    }
+                } else if let Some(s0) = seg_start.take() {
+                    let sub = &r.pts[s0..i];
+                    if sub.len() < 20 {
+                        continue;
+                    }
+                    let med_w = sub[sub.len() / 2].width_m.max(5.0);
+                    let ds_avg = ((sub.last().unwrap().s_m - sub[0].s_m) / (sub.len() - 1) as f64).max(10.0);
+                    let step = ((med_w / ds_avg).round() as usize).max(2);
+                    if sub.len() <= 2 * step + 2 {
+                        continue;
+                    }
+                    let mut curv = vec![0.0f64; sub.len()];
+                    for k in step..(sub.len() - step) {
+                        let ax = (sub[k].x102 - sub[k - step].x102) * cell_m_102;
+                        let ay = (sub[k].y102 - sub[k - step].y102) * cell_m_102;
+                        let bx = (sub[k + step].x102 - sub[k].x102) * cell_m_102;
+                        let by = (sub[k + step].y102 - sub[k].y102) * cell_m_102;
+                        let cx = (sub[k + step].x102 - sub[k - step].x102) * cell_m_102;
+                        let cy = (sub[k + step].y102 - sub[k - step].y102) * cell_m_102;
+                        let d = libm::hypot(ax, ay) * libm::hypot(bx, by) * libm::hypot(cx, cy);
+                        if d > 1.0e-6 {
+                            curv[k] = 2.0 * (ax * by - ay * bx) / d;
+                        }
+                    }
+                    let sig = (1.5 * med_w / ds_avg).max(1.0);
+                    let rad = ((3.0 * sig).round() as usize).max(2);
+                    let inv_2s2 = 0.5 / (sig * sig);
+                    let mut ks = vec![0.0f64; sub.len()];
+                    for k in 0..sub.len() {
+                        let lo = k.saturating_sub(rad);
+                        let hi = (k + rad + 1).min(sub.len());
+                        let mut sw = 0.0;
+                        let mut sv = 0.0;
+                        for j in lo..hi {
+                            let d = (j as f64) - (k as f64);
+                            let wt = libm::exp(-d * d * inv_2s2);
+                            sw += wt;
+                            sv += wt * curv[j];
+                        }
+                        if sw > 0.0 {
+                            ks[k] = sv / sw;
+                        }
+                    }
+                    let mut zcs: Vec<usize> = Vec::new();
+                    for k in 1..(sub.len() - 1) {
+                        if ks[k] * ks[k + 1] <= 0.0 && (ks[k] != 0.0 || ks[k + 1] != 0.0) {
+                            if zcs.last().is_none_or(|&prev| k - prev >= step) {
+                                zcs.push(k);
+                            }
+                        }
+                    }
+                    let mut bends: Vec<(f64, f64)> = Vec::new();
+                    for win in zcs.windows(2) {
+                        let a = win[0];
+                        let b = win[1];
+                        let x0 = sub[a].x102 * cell_m_102;
+                        let y0 = sub[a].y102 * cell_m_102;
+                        let x1 = sub[b].x102 * cell_m_102;
+                        let y1 = sub[b].y102 * cell_m_102;
+                        let chord = libm::hypot(x1 - x0, y1 - y0);
+                        if chord < 2.0 * med_w {
+                            continue;
+                        }
+                        let mut max_h = 0.0f64;
+                        for j in (a + 1)..b {
+                            let xj = sub[j].x102 * cell_m_102;
+                            let yj = sub[j].y102 * cell_m_102;
+                            let h = ((xj - x0) * (y1 - y0) - (yj - y0) * (x1 - x0)).abs() / chord;
+                            if h > max_h {
+                                max_h = h;
+                            }
+                        }
+                        let hw = max_h / med_w;
+                        let lw = chord / med_w;
+                        if hw >= 0.30 {
+                            bends.push((hw, lw));
+                            bend_h_all[cls].push(hw);
+                        }
+                    }
+                    for pair in bends.windows(2) {
+                        let (h1, l1) = pair[0];
+                        let (h2, l2) = pair[1];
+                        bend_dh_all[cls].push((h2 - h1).abs() / h1.max(h2).max(1e-6));
+                        bend_dl_all[cls].push((l2 - l1).abs() / l1.max(l2).max(1e-6));
+                    }
+                }
+            }
         }
 
         // Watch #1 tight-bend share: R < 2 W on rivers > 30 m (and > 80 m), cut-offs and joins excluded
@@ -2174,63 +2674,21 @@ pub fn build_river_network_204(
         }
 
         // A2 longest straight subchain (>= 200 km^2, within `straight_tol_m` = 250 m of chord) directly on smooth/bent network
-        let mut chain: Vec<(f64, f64)> = Vec::new();
-        for (idx, p) in r.pts.iter().enumerate() {
-            // Subsample every ~200 m (`idx % 4 == 0` or last) so A2 O(K^2) runs in microseconds
-            if p.area_m2 >= params.metric_river_min_m2 {
-                if idx % 4 == 0 || idx + 1 == m {
-                    chain.push((p.x102 * cell_m_102, p.y102 * cell_m_102));
-                }
-            } else if chain.len() >= 2 {
-                let mut ci = 0usize;
-                while ci + 1 < chain.len() {
-                    let mut cj = ci + 1;
-                    while cj < chain.len() {
-                        let (x0, y0) = chain[ci];
-                        let (x1, y1) = chain[cj];
-                        let dx = x1 - x0;
-                        let dy = y1 - y0;
-                        let len = libm::hypot(dx, dy);
-                        let mut ok = true;
-                        if len > 1.0e-6 {
-                            let inv = 1.0 / len;
-                            for &(xk, yk) in &chain[ci + 1..cj] {
-                                if ((xk - x0) * dy - (yk - y0) * dx).abs() * inv > params.straight_tol_m {
-                                    ok = false;
-                                    break;
-                                }
-                            }
-                        }
-                        if ok {
-                            if len > a2_net_max_m {
-                                a2_net_max_m = len;
-                            }
-                            cj += 1;
-                        } else {
-                            break;
-                        }
-                    }
-                    ci += 1;
-                }
-                chain.clear();
-            } else {
-                chain.clear();
-            }
-        }
-        if chain.len() >= 2 {
+        let mut chain: Vec<(f64, f64, f64)> = Vec::new();
+        let mut eval_chain = |ch: &[(f64, f64, f64)]| {
             let mut ci = 0usize;
-            while ci + 1 < chain.len() {
+            while ci + 1 < ch.len() {
                 let mut cj = ci + 1;
-                while cj < chain.len() {
-                    let (x0, y0) = chain[ci];
-                    let (x1, y1) = chain[cj];
+                while cj < ch.len() {
+                    let (x0, y0, _) = ch[ci];
+                    let (x1, y1, _) = ch[cj];
                     let dx = x1 - x0;
                     let dy = y1 - y0;
                     let len = libm::hypot(dx, dy);
                     let mut ok = true;
                     if len > 1.0e-6 {
                         let inv = 1.0 / len;
-                        for &(xk, yk) in &chain[ci + 1..cj] {
+                        for &(xk, yk, _) in &ch[ci + 1..cj] {
                             if ((xk - x0) * dy - (yk - y0) * dx).abs() * inv > params.straight_tol_m {
                                 ok = false;
                                 break;
@@ -2240,6 +2698,8 @@ pub fn build_river_network_204(
                     if ok {
                         if len > a2_net_max_m {
                             a2_net_max_m = len;
+                            let wm = ch[(ci + cj) / 2].2;
+                            a2_worst_span = Some((x0 / cell_m_102, y0 / cell_m_102, x1 / cell_m_102, y1 / cell_m_102, wm));
                         }
                         cj += 1;
                     } else {
@@ -2248,6 +2708,21 @@ pub fn build_river_network_204(
                 }
                 ci += 1;
             }
+        };
+        for (idx, p) in r.pts.iter().enumerate() {
+            if p.area_m2 >= params.metric_river_min_m2 {
+                if idx % 4 == 0 || idx + 1 == m {
+                    chain.push((p.x102 * cell_m_102, p.y102 * cell_m_102, p.width_m));
+                }
+            } else {
+                if chain.len() >= 2 {
+                    eval_chain(&chain);
+                }
+                chain.clear();
+            }
+        }
+        if chain.len() >= 2 {
+            eval_chain(&chain);
         }
 
         // Bank-to-bank self-contact audit (`d_center - 0.5*(W_i+W_j) < 1.3 * max(W_i, W_j)`)
@@ -2311,12 +2786,29 @@ pub fn build_river_network_204(
         }
     }
 
+    let median_f64 = |v: &mut Vec<f64>| -> f64 {
+        if v.is_empty() {
+            return 0.0;
+        }
+        v.sort_by(|a, b| a.total_cmp(b));
+        let mid = v.len() / 2;
+        if v.len() % 2 == 1 {
+            v[mid]
+        } else {
+            0.5 * (v[mid - 1] + v[mid])
+        }
+    };
+
     let mut sinuosity = [SinuosityClass::default(); 4];
     for c in 0..4 {
         sinuosity[c] = SinuosityClass {
             river_len_km: sin_riv[c] * 1.0e-3,
             valley_len_km: sin_val[c] * 1.0e-3,
             ratio: if sin_val[c] > 1.0 { sin_riv[c] / sin_val[c] } else { 1.0 },
+            bend_count: bend_h_all[c].len(),
+            bend_height_med_w: median_f64(&mut bend_h_all[c]),
+            bend_diff_h_pct: 100.0 * median_f64(&mut bend_dh_all[c]),
+            bend_diff_l_pct: 100.0 * median_f64(&mut bend_dl_all[c]),
         };
     }
 
@@ -2330,12 +2822,15 @@ pub fn build_river_network_204(
         w9_crossings,
         w9_self_contacts,
         w9_unexplained_ends: 0, // Every reach ends at Join, Lake, or SeaOrEdge
+        w9_area_jumps,
+        w9_orphan_starts,
         graph_uphill_segments: graph_uphill,
         tight_bend_gt30_pct: if tb30_tot_m > 0.0 { 100.0 * tb30_bad_m / tb30_tot_m } else { 0.0 },
         tight_bend_gt30_len_km: tb30_tot_m * 1.0e-3,
         tight_bend_gt80_pct: if tb80_tot_m > 0.0 { 100.0 * tb80_bad_m / tb80_tot_m } else { 0.0 },
         tight_bend_gt80_len_km: tb80_tot_m * 1.0e-3,
         a2_net_straight_km: a2_net_max_m * 1.0e-3,
+        a2_worst_span,
         sinuosity,
     };
 

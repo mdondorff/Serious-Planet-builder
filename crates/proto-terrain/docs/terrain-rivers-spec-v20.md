@@ -1,6 +1,6 @@
 # Spec: terrain without grid artifacts, one river network, editable rivers and lakes
 
-**Version 19, 2026-12-31. Released by the owner, valid.** Proven as far as the lab can (part 6). Since version 18: no second 204 m pass (45; reasons in `claude/g5-second-review-2026-12-30.md`), and cost is judged without the owner's machine (C1). Part 7 says where each rule of version 13 went (`claude/archive-spec-terrain-rivers-v13.md`). Lab numbers are in the project's findings documents. State of the branch and first tasks: `claude/handover-terrain-rivers-v14.md`.
+**Version 20, 2026-12-31. Released by the owner, valid.** Proven as far as the lab can (part 6). Since version 19: the store keeps the ground under lakes, broad floors get an edge the store can hold (33, 34, W3, A4), and the owner's amount of bending (part 5); reasons in `claude/g6-review-2026-12-31.md`. Part 7 says where each rule of version 13 went (`claude/archive-spec-terrain-rivers-v13.md`). Lab numbers are in the project's findings documents. State of the branch and first tasks: `claude/handover-terrain-rivers-v14.md`.
 
 **How it stays small.** A new fault is first explained by an existing rule, or becomes a check. A change is merged into existing text and replaces words instead of adding them. A new rule is the last resort. Every change raises the version.
 
@@ -110,8 +110,8 @@ terrain function
 32. **Storage.** The present form (8-connected chains) cannot hold smooth courses. Decide by ADR.
 
 ### 3.6 Ground
-33. **Valleys are cut last**, from the final rivers, into the stored ground: the same walls as in the close view, as a mean over each cell and never below the exact valley. **The floor lies at bank height, not at the water**; the height counts at the upstream edge of the river's width. Shores are not cut open, and courses and levels do not change here.
-34. **The store holds** base plus change plus valleys, no beds or banks. Read it with GEN-205's kernel on coefficients, also beside rivers, where main switches to the plain read (GEN-188) today. Single-cell readers get the height, not the coefficient. Rounding must not bring back the grid of the 611 m base. The broad floor of rule 29 lives only here; the close view does not keep its own copy.
+33. **Valleys are cut last**, from the final rivers, into the stored ground: the same walls as in the close view, as a mean over the area of each sample (3). Only a river's own valley is never below its exact one; the edge of a broad floor is as gentle as the store needs to hold it. **The floor lies at bank height, not at the water**; the height counts at the upstream edge of the river's width. Shores are not cut open, and courses and levels do not change here.
+34. **The store holds the ground**: base plus change plus valleys, also under lakes, without river beds and banks. Read it with GEN-205's kernel on coefficients, also beside rivers, where main switches to the plain read (GEN-188) today. Single-cell readers get the height, not the coefficient. Rounding must not bring back the grid of the 611 m base. The broad floor of rule 29 lives only here; the close view does not keep its own copy.
 35. **Crests** at view time: exact function minus stored base, times the share of old relief that erosion has kept (relief between neighbouring 204 m points, after / before). Everywhere, without a mask, before valleys and banks.
 36. **Close view.** Walls, banks and channel are functions of the distance to the river, its level and the bank slope, by rule 1. The channel is carved after local relief. Water surface and bed come from the same line. **Inside its channel a river is wet where the ground lies below its level, as in a lake**, not by distance from its line: this leaves room for bars, small islands and uneven banks. Line, level and width are smooth curves, not straight pieces. Soft edges between two surfaces never reach below the river's bank.
 37. **Ground beside water stays above it**, local relief included, for every recipe. A strip beside the river is lifted where needed, bumps stay. Farther away, dips below the level are allowed and stay dry. The strip is a safety net: if it lifts much, an earlier stage is wrong.
@@ -144,18 +144,18 @@ Same definitions for today's chain and the new one. River lines of 200 km² and 
 | A1b | 3 | Single straight walls along the axes, two suns, compared with the same terrain turned | none over 5 km |
 | A2 | 4, 23 | Longest straight river (within 250 m of a line) | ≤ 12 km |
 | A3 | 23 | Direction bias: valley cells within 10° of the axes and diagonals, minus an isotropic control | ≤ 0.05, or not above the **fine** base |
-| A4 | 3 | Grid imprint at 5 m, with crests: how much crease strength varies with the place inside a stored cell | ≤ 0.1 |
+| A4 | 3 | Grid imprint at 5 m, with crests, and at 10 m along the edges of broad floors: how much crease strength or brightness varies with the place inside a stored cell | crests ≤ 0.1; edges reported, mark after the first runs |
 | R1 | 0 | Relief at 2 and 10 km against today, without lakes | ≥ 90 %; explain over 120 %. Neither 100 % nor the lab's number is the target: part of today's depth is false, and one large river can decide the value |
 | R2 | 3 | Same solve at half the cell size, by wavelength | reported |
 | W1 | 2 | Uphill: water level against final terrain, 5 m tolerance at 102 m scale; 0 % on the graph. Wet outlets do not count, dry ones only below their highest point | < 1 % of length |
 | W2 | 4 | Land over 5 m below its lowest exit, outside lakes and dry basins; river lines drawn without gaps | ≤ 1 % |
-| W3 | 1, 4 | Lakes and dry basins: outlet connected, level flat, shore closed, 17 to 27 % of the outline within 10° of the axes, no wall (ground rises no faster at the edge than farther away) | all |
+| W3 | 1, 4 | Lakes and dry basins: outlet connected, one level in the lake's record, shore closed when read from the stored ground at 10 m, 17 to 27 % of the outline within 10° of the axes, no wall (ground rises no faster at the edge than farther away) | all |
 | W4 | 28 | Mean channel width along a reach against discharge, from 5 m | within one fine cell |
 | W5 | 37 | Ground beside a river below its water, with local relief, at 5 m; also with recipes ten times stronger | < 0.5 % |
 | W6 | 37 | Water escapes: ground below the river's level that is connected to it | none |
 | W7 | 30 | Bank strip lifted by more than 1 m | < 1 % |
 | W8 | 18, 30 | River over 20 m above low ground within 600 m, **before** any strip is built. Only ground nearest to that river, without ground 5 m higher between; 3 km at the box edge left out; tool proven with a planted fault (4 % raised by 40 m must show as about 4 %). Also report over 5 m directly beneath the river | ≤ 0.5 % of length |
-| W9 | 2, 31 | Rivers crossing themselves or others, open ends | none; ends explained |
+| W9 | 2, 31 | Rivers crossing themselves or others, open ends, area that grows without an inflow | none; ends explained |
 | W10 | 33 | Ground over 30 m left across a river of 12 m or more, in the **stored** ground, outside lakes | none, except gorges narrower than a cell |
 | W11 | 1 | **New.** Thin steps: height jumps over 0.5 m between points 5 m apart that their surroundings do not have, without local relief and crests, away from water; also inside bends of steep streams | none outside gorges |
 | W12 | 1, 4 | **New.** Walls of fill: neighbours in the store differ by 4 m more than the ground without fill, 0.5 km from rivers, 0.8 km or longer | none |
@@ -245,12 +245,12 @@ Regional cells (12288 per face, 814 m), inclusive. All rows except the U rows ha
 | Fill | rises 0.4 % sideways, 0.08 % along the river |
 | Floors | rise 0.06 to 1.5 %; reach fades between 3.4 and 4.8 km |
 | Smooth courses | each point moves to 1/4, 1/2, 1/4 of its upstream neighbour, itself and its downstream neighbour, 6 times; the shift of the ground fades over about 2.5 cells of 814 m |
-| Bends | course smoothed over 480 m; upstream effect fades over 1.4 widths; 220 steps; belt at most 5 widths each side; banks blend over 2 km |
+| Bends | course smoothed over 480 m; upstream effect fades over 1.4 widths; 500 steps on unevenly firm banks (owner); belt at most 5 widths each side; banks blend over 2 km |
 | Fit | shift up to 460 m; changes by at most the way travelled; sideways direction from the course smoothed over 1 km or 12 widths |
 | Self-contact | closer than 1.3 widths |
 | Joins and lake mouths | come down over at least 600 m |
 | River mean (rule 1) | weight (1 − e/2500 m)² / (e² + (12 m)²)², e = distance to the bank, 0 inside; points every 10 m |
-| Valley foot | wall starts at half a width, at least 35 m, rounded over 30 m to each side. Too wide for small steep streams, where it shows as a ledge: let it follow river size and rock (38) |
+| Valley foot | wall starts at half a width, at least 35 m, rounded over 30 m to each side; edge of a broad floor in the store: slope 0.10, rounded over 150 m, mean with weights falling to zero one cell away. Too wide for small steep streams, where it shows as a ledge: let it follow river size and rock (38) |
 | Cost of rule 1 | lab, one core, tile on a river: 0.5 to 2.2 ms (thinned points), 2 to 7 % of today's tile; 1.1 to 3.8 ms with all points |
 | Bank strip | water + 0.3 m; full over half a width (30 to 100 m), gone at twice that |
 | Lake shore | water inside the outline plus 120 m |

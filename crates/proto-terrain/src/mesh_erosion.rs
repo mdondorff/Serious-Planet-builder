@@ -2245,7 +2245,7 @@ pub fn solve_shared_204_hydro(
         let rs = t_riv.elapsed().as_secs_f64();
         let rrep = &net.report;
         println!(
-            "  [STEP 6 RIVERS] reaches={} open_lake_outlets={} len={:.1}km (>=200km2: {:.1}km) fit_shift(mean={:.1}m, max={:.1}m) | W9: cross={} self={} open_ends={} graph_up={} ({:.2}s)",
+            "  [STEP 6 RIVERS] reaches={} open_lake_outlets={} len={:.1}km (>=200km2: {:.1}km) fit_shift(mean={:.1}m, max={:.1}m) | W9: cross={} self={} open_ends={} jumps={} orphans={} graph_up={} ({:.2}s)",
             rrep.reaches,
             rrep.open_lake_outlets,
             rrep.total_len_km,
@@ -2255,6 +2255,8 @@ pub fn solve_shared_204_hydro(
             rrep.w9_crossings,
             rrep.w9_self_contacts,
             rrep.w9_unexplained_ends,
+            rrep.w9_area_jumps,
+            rrep.w9_orphan_starts,
             rrep.graph_uphill_segments,
             rs,
         );
@@ -2276,6 +2278,12 @@ pub fn solve_shared_204_hydro(
             s2.river_len_km,
             s3.ratio,
             s3.river_len_km,
+        );
+        println!(
+            "  [STEP 7 BENDS VAR] 30-80m: n={} medH={:.2}W dH={:.1}% dL={:.1}% | >=80m: n={} medH={:.2}W dH={:.1}% dL={:.1}% | <12m: n={} medH={:.2}W",
+            s2.bend_count, s2.bend_height_med_w, s2.bend_diff_h_pct, s2.bend_diff_l_pct,
+            s3.bend_count, s3.bend_height_med_w, s3.bend_diff_h_pct, s3.bend_diff_l_pct,
+            s0.bend_count, s0.bend_height_med_w,
         );
         (Some(net), rs)
     } else {
@@ -2421,9 +2429,9 @@ pub fn finish_tile_102_from_204(
     }
 
     // Stage 7 (Step 6 — Rule 33 Analytical Valleys cut LAST into 102 m stored ground)
+    let z102_pre_valley = surf_102_ground_curr.clone();
     let mut valley_cut_stats: Option<(crate::valleys::ValleyCutStats, f64)> = None;
     if let Some(net) = hydro.rivers.as_ref() {
-
         let t7 = Instant::now();
         let lakes_slice = hydro.post.as_ref().map_or(&[][..], |p| p.lakes.as_slice());
         let (zg_val, zw_val, cut_stats) = crate::valleys::cut_analytical_valleys_102(
@@ -2447,14 +2455,17 @@ pub fn finish_tile_102_from_204(
         tile.stages.push(StageSurface {
             id: "07_valleys".into(),
             title: "7 VALLEYS (102M)".into(),
-            z: surf_102_water_curr.clone(),
+            z: surf_102_ground_curr.clone(),
             elapsed_s: t7_s,
         });
         valley_cut_stats = Some((cut_stats, t7_s));
     }
-    let surf_102_final = surf_102_water_curr;
+    let _ = surf_102_water_curr;
+    // Spec v20 Rule 34 & A3: store the GROUND (including underwater lake beds!), NOT flat lake water!
+    // Lake water levels live exclusively in `LakeRecord`.
+    let surf_102_final = surf_102_ground_curr.clone();
 
-    // Stage 8: Spec v16 Rule 34 storage (`L = surf_102_final - B_611m`), per-tile i16 range-adaptive step
+    // Stage 8: Spec v20 Rule 34 storage (`L = surf_102_final - B_611m`), per-tile i16 range-adaptive step
     let t_store = Instant::now();
     let l_vs_stored: Vec<f32> = surf_102_final.iter().zip(&tile.stored_base_l).map(|(&z, &b)| z - b).collect();
     let tile_px = 768usize;
@@ -2519,8 +2530,25 @@ pub fn finish_tile_102_from_204(
     let final_bl: Vec<f32> = tile.stored_base_l.iter().zip(&stored_l).map(|(&b, &l)| b + l).collect();
     crate::cost_audit::add_ns(&crate::cost_audit::C1.stage_storage_ns, t_store);
 
+    // Build exact GEN-205 cubic B-spline store reader ONCE for A3 (10 m lake shores) and A4 (10 m broad-floor edges)
+    let bspline_bl = crate::spline::BsplineGrid2D::from_f32(&final_bl, w, h);
+
     if let (Some(net), Some((cut_stats, t7_s))) = (hydro.rivers.as_ref(), valley_cut_stats) {
         let t_chk2 = Instant::now();
+        if let Some((ax0, ay0, ax1, ay1, aw)) = net.report.a2_worst_span {
+            if net.report.a2_net_straight_km > 12.0 {
+                println!(
+                    "  [A2 >12km LOC {}] len={:.2}km w={:.1}m span=({:.0},{:.0})->({:.0},{:.0})",
+                    tile.region.name,
+                    net.report.a2_net_straight_km,
+                    aw,
+                    ax0 - x0 as f64,
+                    ay0 - y0 as f64,
+                    ax1 - x0 as f64,
+                    ay1 - y0 as f64,
+                );
+            }
+        }
         let vrep = crate::valleys::measure_w8_w10_on_store(
             net,
             &final_bl,
@@ -2558,6 +2586,28 @@ pub fn finish_tile_102_from_204(
             vrep.w8_seg_max_m,
             vrep.w8_under_5m_pct,
             vrep.w8_under_max_m,
+        );
+        let a4_rep = crate::valleys::measure_a4_broad_floor_dots_10m(
+            net,
+            &bspline_bl,
+            &z102_pre_valley,
+            &final_bl,
+            &lake_mask_l,
+            x0,
+            y0,
+            w,
+            h,
+            cell_m,
+        );
+        println!(
+            "  [A4 BROAD-FLOOR 10m {}] edge_cells={} dot_mean={:.2} dot_p95={:.2} worst_patch={:.2} at ({},{})",
+            tile.region.name,
+            a4_rep.edge_cells,
+            a4_rep.dot_strength_mean,
+            a4_rep.dot_strength_p95,
+            a4_rep.worst_patch_strength,
+            a4_rep.worst_x,
+            a4_rep.worst_y,
         );
         let (w2_lakes_pct, w2_lakes_mean_m) = crate::valleys::measure_w2_with_lakes_and_rivers(
             net,
@@ -2609,6 +2659,7 @@ pub fn finish_tile_102_from_204(
             &surf_102_pre_lake,
             &surf_102_ground_curr,
             &final_bl,
+            &bspline_bl,
             x0,
             y0,
             w,
@@ -2661,14 +2712,17 @@ pub fn finish_tile_102_from_204(
             rep.hollows_after_all_max_depth_m,
         );
         println!(
-            "  [W3/W12 STORE {}] W3 checked={} outlet_204m={}/{} (store={}/{}) flat={}/{} (max_span={:.3}m) closed={}/{} no_wall(plain={}/{}, tol={}/{}, near={:.4}/far={:.4}) axis={:.1}% | shore_raise={}px(max={:.1}m) rej_slope={} | W12 walls={} max_run={:.2}km max_exc={:.1}m",
+            "  [W3/W12 STORE {}] W3 checked={} outlet_204m={}/{} (store={}/{}) flat_rec={}/{} (max_bed_depth={:.1}m) closed_102={}/{} | 10m_shore: closed={}/{} holes={} sep_patches={} | no_wall(plain={}/{}, tol={}/{}, near={:.4}/far={:.4}) axis={:.1}% | shore_raise={}px(max={:.1}m) rej_slope={} | W12 walls={} max_run={:.2}km max_exc={:.1}m",
             tile.region.name,
             rep.w3_checked,
             rep.w3_outlet_ok, rep.w3_checked,
             rep.w3_outlet_store_ok, rep.w3_checked,
             rep.w3_flat_ok, rep.w3_checked,
-            rep.w3_max_flat_span_m,
+            rep.w3_max_bed_depth_m,
             rep.w3_closed_ok, rep.w3_checked,
+            rep.w3_shore10m_closed_ok, rep.w3_shore10m_checked,
+            rep.w3_shore10m_subcell_holes,
+            rep.w3_shore10m_separate_patches,
             rep.w3_no_wall_plain_ok, rep.w3_checked,
             rep.w3_no_wall_ok, rep.w3_checked,
             rep.w3_mean_near_slope, rep.w3_mean_far_slope,
@@ -2937,6 +2991,7 @@ pub fn run_border_test(
     params: &Params,
     cache_dir: &Path,
     ctrl_root: &Path,
+    shared_only: bool,
 ) -> Result<(Vec<BorderStats>, Vec<BorderVisual>), String> {
     let box_a = region;
     let box_b = RegionDef {
@@ -3001,22 +3056,24 @@ pub fn run_border_test(
     mp.switches.fine_base = true;
     mp.switches.mesh_erosion = true;
     mp.switches.fixed_rivers = true;
-    println!("  [G2 2/3] Mesh Approach C independent 814m windows...");
-    let ma_ind = run_mesh_approach_c(def, inputs, box_a, &mp, cache_dir)?;
-    let mb_ind = run_mesh_approach_c(def, inputs, box_b, &mp, cache_dir)?;
-    let (si, vi) = measure_overlap(
-        &ma_ind.stage("08_final_bl").expect("final").z,
-        &mb_ind.stage("08_final_bl").expect("final").z,
-        ma_ind.w,
-        ma_ind.h,
-        shift_l,
-        guard_l,
-        "mesh_c_indep_814",
-        "MESH INDEP",
-        params,
-    );
-    all_stats.push(si);
-    visuals.push(vi);
+    if !shared_only {
+        println!("  [G2 2/3] Mesh Approach C independent 814m windows...");
+        let ma_ind = run_mesh_approach_c(def, inputs, box_a, &mp, cache_dir)?;
+        let mb_ind = run_mesh_approach_c(def, inputs, box_b, &mp, cache_dir)?;
+        let (si, vi) = measure_overlap(
+            &ma_ind.stage("08_final_bl").expect("final").z,
+            &mb_ind.stage("08_final_bl").expect("final").z,
+            ma_ind.w,
+            ma_ind.h,
+            shift_l,
+            guard_l,
+            "mesh_c_indep_814",
+            "MESH INDEP",
+            params,
+        );
+        all_stats.push(si);
+        visuals.push(vi);
+    }
 
     // 3. Mesh Approach C (Spec v18 Rule 45 / B3: ONE shared 814 m landmass + independent per-tile 204 m ground
     //    with 15 km overlap + ONE shared 204 m hollow/lake graph across tiles + independent per-tile 102 m extraction)

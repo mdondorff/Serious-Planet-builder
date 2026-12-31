@@ -133,8 +133,7 @@ pub fn cut_analytical_valleys_102(
         .map(|b| b.hw0_m.max(b.hw1_m))
         .fold(0.0f64, f64::max);
     let r_reach_m = params.valley_reach_m;
-    let r_reach_c = r_reach_m / cell_m;
-    let pad_c = libm::ceil((r_reach_m + max_belt_hw) / cell_m) as f64 + 2.0;
+    let pad_c = libm::ceil((r_reach_m.max(950.0) + max_belt_hw) / cell_m) as f64 + 3.0;
 
     // Collect river segments overlapping this tile's padded bounding box
     let tx0 = x0 as f64 - pad_c;
@@ -338,8 +337,9 @@ pub fn cut_analytical_valleys_102(
         }
     }
 
-    // Active bins within `r_reach` of at least one river segment
-    let r_bins = libm::ceil(r_reach_c / bin_c) as isize;
+    // Active bins within `r_reach_belt` of at least one river or belt segment
+    let r_reach_belt_m = r_reach_m.max(950.0);
+    let r_bins = libm::ceil((r_reach_belt_m / cell_m) / bin_c) as isize;
     let mut active_bin = vec![false; nbins];
     for by in 0..bh {
         for bx in 0..bw {
@@ -358,11 +358,13 @@ pub fn cut_analytical_valleys_102(
     }
 
     let s_wall = params.valley_wall_slope; // 0.45 (~24 deg lower bank, steepening quadratically)
-    let r_round = params.valley_foot_round_m; // 30.0 m (Spec v18 line 251)
+    let r_round = params.valley_foot_round_m; // 30.0 m (Spec v20)
+    let s_belt = params.belt_wall_slope; // 0.10 (Spec v20 A4 broad-floor edge slope)
+    let r_belt_round = params.belt_wall_round_m; // 150.0 m (Spec v20 A4 broad-floor edge rounding)
     let r_reach2_m = r_reach_m * r_reach_m;
-    let r_prefilter2_m = (r_reach_m + 120.0) * (r_reach_m + 120.0);
+    let r_prefilter2_m = (r_reach_m + 140.0) * (r_reach_m + 140.0);
     let inv_2500 = 1.0 / 2500.0;
-    let min_area_full_foot = params.metric_river_min_m2; // 200 km^2 rivers get Spec v18 35 m foot even in arid regions
+    let min_area_full_foot = params.metric_river_min_m2; // 200 km^2 rivers get Spec v20 35 m foot even in arid regions
     let threads = params.threads.max(1);
     let rows_t = h.div_ceil(threads).max(1);
 
@@ -376,16 +378,15 @@ pub fn cut_analytical_valleys_102(
     let mut cut_sums = vec![0.0f64; threads];
     let mut cut_maxs = vec![0.0f64; threads];
 
-    // Exact Rule 1 + Rule 33 valley elevation at one point `(gx, gy)` in global 102 m cell coordinates
-    let eval_valley_pt = |gx: f64, gy: f64, cand: &[u32]| -> f64 {
+    // Exact Rule 1 + Rule 33 river-valley elevation at one point `(gx, gy)` (non-belt segments only)
+    let eval_river_pt = |gx: f64, gy: f64, cand_riv: &[u32]| -> (f64, f64) {
         let mut sum_w = 0.0f64;
         let mut sum_zb = 0.0f64;
         let mut min_wall_offset = f64::INFINITY;
         let mut min_raw_valley = f64::INFINITY;
-        let mut min_belt_valley = f64::INFINITY;
         let mut trib_guard_z = f64::NEG_INFINITY;
 
-        for &si in cand {
+        for &si in cand_riv {
             let sg = &segs_ref[si as usize];
             let vx = sg.x1 - sg.x0;
             let vy = sg.y1 - sg.y0;
@@ -398,35 +399,17 @@ pub fn cut_analytical_valleys_102(
             let dx_m = (gx - (sg.x0 + t * vx)) * cell_m;
             let dy_m = (gy - (sg.y0 + t * vy)) * cell_m;
             let d2_m = dx_m * dx_m + dy_m * dy_m;
-            let w_m = sg.w0 + t * (sg.w1 - sg.w0);
-            let zb = sg.zb0 + t * (sg.zb1 - sg.zb0);
-
-            if sg.is_belt {
-                // Rule 29 & Rule 33/34: widened meander-belt valley floor at bank height, rising with the
-                // same C^2 quadratic-steepening valley wall past `hw_belt` (`> 2,400 m` before `r_reach_m` -> zero cutoff cliffs).
-                let hw_belt = 0.5 * w_m;
-                let max_r = hw_belt + r_reach_m;
-                if d2_m >= max_r * max_r {
-                    continue;
-                }
-                let d_m = d2_m.sqrt();
-                let wall_off = smooth_wall_offset(d_m, hw_belt, 60.0, s_wall, r_reach_m);
-                let bv = zb + wall_off;
-                if bv < min_belt_valley {
-                    min_belt_valley = bv;
-                }
-                continue;
-            }
-
             if d2_m >= r_reach2_m {
                 continue;
             }
             let d_m = d2_m.sqrt();
+            let w_m = sg.w0 + t * (sg.w1 - sg.w0);
+            let zb = sg.zb0 + t * (sg.zb1 - sg.zb0);
             let a_m2 = sg.a0 + t * (sg.a1 - sg.a0);
 
-            // Rule 1 distance to bank (`e = 0` inside channel) and exact Spec v19 weight
+            // Rule 1 distance to bank (`e = 0` inside channel) and exact Spec v20 weight
             let e_m = (d_m - 0.5 * w_m).max(0.0);
-            // Continuous 3% tributary protection envelope (never creates a step jump; prevents belts from undercutting higher tributaries)
+            // Continuous 3% tributary protection envelope (prevents belts from undercutting higher tributaries)
             let g_z = zb - 0.5 - 0.03 * e_m;
             if g_z > trib_guard_z {
                 trib_guard_z = g_z;
@@ -439,8 +422,6 @@ pub fn cut_analytical_valleys_102(
                 sum_zb += wt * zb;
             }
 
-            // Spec v19: wall starts at half a width, at least 35 m for >= 12 m rivers, >= 200 km^2 rivers,
-            // and open lake outlets; scales cleanly down to 16 m for small steep headwater streams (no ledge).
             let min_foot = if sg.is_lake_outlet || a_m2 >= min_area_full_foot {
                 35.0
             } else {
@@ -463,13 +444,108 @@ pub fn cut_analytical_valleys_102(
         } else {
             f64::INFINITY
         };
-        let belt_v = if min_belt_valley.is_finite() && trib_guard_z.is_finite() {
+        (river_v, trib_guard_z)
+    };
+
+    // Spec v20 Rule 33 / A4 broad meander-floor elevation at one point `(gx, gy)` with gentler edge
+    // (`0.10` slope and `150 m` rounding) so the 102 m store holds it cleanly without cell-step dots.
+    let eval_belt_pt = |gx: f64, gy: f64, cand_belt: &[u32], cand_riv: &[u32]| -> f64 {
+        let mut min_belt_valley = f64::INFINITY;
+        for &si in cand_belt {
+            let sg = &segs_ref[si as usize];
+            let vx = sg.x1 - sg.x0;
+            let vy = sg.y1 - sg.y0;
+            let len2 = vx * vx + vy * vy;
+            let t = if len2 > 1e-12 {
+                (((gx - sg.x0) * vx + (gy - sg.y0) * vy) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let dx_m = (gx - (sg.x0 + t * vx)) * cell_m;
+            let dy_m = (gy - (sg.y0 + t * vy)) * cell_m;
+            let d2_m = dx_m * dx_m + dy_m * dy_m;
+            let w_m = sg.w0 + t * (sg.w1 - sg.w0);
+            let hw_belt = 0.5 * w_m;
+            let max_r = hw_belt + r_reach_belt_m;
+            if d2_m >= max_r * max_r {
+                continue;
+            }
+            let zb = sg.zb0 + t * (sg.zb1 - sg.zb0);
+            let d_m = d2_m.sqrt();
+            let wall_off = smooth_wall_offset(d_m, hw_belt, r_belt_round, s_belt, r_reach_belt_m);
+            let bv = zb + wall_off;
+            if bv < min_belt_valley {
+                min_belt_valley = bv;
+            }
+        }
+        if !min_belt_valley.is_finite() {
+            return f64::INFINITY;
+        }
+        // Apply continuous 3% tributary guard so a broad floor never undercuts a higher tributary valley
+        let mut trib_guard_z = f64::NEG_INFINITY;
+        for &si in cand_riv {
+            let sg = &segs_ref[si as usize];
+            let vx = sg.x1 - sg.x0;
+            let vy = sg.y1 - sg.y0;
+            let len2 = vx * vx + vy * vy;
+            let t = if len2 > 1e-12 {
+                (((gx - sg.x0) * vx + (gy - sg.y0) * vy) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let dx_m = (gx - (sg.x0 + t * vx)) * cell_m;
+            let dy_m = (gy - (sg.y0 + t * vy)) * cell_m;
+            let d2_m = dx_m * dx_m + dy_m * dy_m;
+            if d2_m >= r_reach2_m {
+                continue;
+            }
+            let d_m = d2_m.sqrt();
+            let w_m = sg.w0 + t * (sg.w1 - sg.w0);
+            let zb = sg.zb0 + t * (sg.zb1 - sg.zb0);
+            let e_m = (d_m - 0.5 * w_m).max(0.0);
+            let g_z = zb - 0.5 - 0.03 * e_m;
+            if g_z > trib_guard_z {
+                trib_guard_z = g_z;
+            }
+        }
+        if trib_guard_z.is_finite() {
             min_belt_valley.max(trib_guard_z)
         } else {
             min_belt_valley
-        };
-        river_v.min(belt_v)
+        }
     };
+
+    // Bilinear sampler for pre-valley 102 m ground so the 9x9 tent mean clips smoothly across cell borders
+    let sample_bg_bilin = |fx: f64, fy: f64| -> f64 {
+        let xc = fx.clamp(0.0, (w - 1) as f64);
+        let yc = fy.clamp(0.0, (h - 1) as f64);
+        let x0i = (xc.floor() as usize).min(w - 2);
+        let y0i = (yc.floor() as usize).min(h - 2);
+        let tx = (xc - x0i as f64).clamp(0.0, 1.0);
+        let ty = (yc - y0i as f64).clamp(0.0, 1.0);
+        let r0 = y0i * w;
+        let r1 = (y0i + 1) * w;
+        let z00 = f64::from(z102_ground_in[r0 + x0i]);
+        let z10 = f64::from(z102_ground_in[r0 + x0i + 1]);
+        let z01 = f64::from(z102_ground_in[r1 + x0i]);
+        let z11 = f64::from(z102_ground_in[r1 + x0i + 1]);
+        (z00 * (1.0 - tx) + z10 * tx) * (1.0 - ty) + (z01 * (1.0 - tx) + z11 * tx) * ty
+    };
+
+    // Precompute 1D quadrature nodes and weights:
+    // - River valley: 9 points uniform over [-0.5, +0.5]
+    // - Broad floor (A4): 9 points over [-1.0, +1.0] with bilinear tent weights `(1 - |d|)`
+    let mut riv_offs = [0.0f64; 9];
+    let mut belt_offs = [0.0f64; 9];
+    let mut belt_wts = [0.0f64; 9];
+    for k in 0..9 {
+        riv_offs[k] = (k as f64 - 4.0) / 9.0;
+        let o = -1.0 + (k as f64 + 0.5) * (2.0 / 9.0);
+        belt_offs[k] = o;
+        belt_wts[k] = (1.0 - o.abs()).max(0.0);
+    }
+    let belt_w_sum_1d: f64 = belt_wts.iter().sum();
+    let inv_belt_w_sum_2d = 1.0 / (belt_w_sum_1d * belt_w_sum_1d);
 
     std::thread::scope(|s| {
         for (ti, (((zg_chunk, zw_chunk), (cc, cs)), cm)) in z_ground
@@ -479,11 +555,14 @@ pub fn cut_analytical_valleys_102(
             .zip(cut_maxs.iter_mut())
             .enumerate()
         {
-            let eval_ref = &eval_valley_pt;
+            let eval_riv_ref = &eval_river_pt;
+            let eval_belt_ref = &eval_belt_pt;
+            let sample_bg_ref = &sample_bg_bilin;
             s.spawn(move || {
                 let y_start = ti * rows_t;
                 let n_rows = zg_chunk.len() / w;
-                let mut near_cand: Vec<u32> = Vec::with_capacity(64);
+                let mut near_riv: Vec<u32> = Vec::with_capacity(64);
+                let mut near_belt: Vec<u32> = Vec::with_capacity(32);
                 let mut seen_mark: Vec<u32> = vec![0u32; segs_ref.len()];
                 let mut stamp: u32 = 0;
 
@@ -507,8 +586,9 @@ pub fn cut_analytical_valleys_102(
 
                         let z_orig = f64::from(zg_chunk[row + lx]);
 
-                        // Gather and pre-filter unique segments within `r_reach + 120 m` of cell center
-                        near_cand.clear();
+                        // Gather and pre-filter unique river & belt segments separately
+                        near_riv.clear();
+                        near_belt.clear();
                         stamp = stamp.wrapping_add(1);
                         if stamp == 0 {
                             seen_mark.fill(0);
@@ -532,44 +612,66 @@ pub fn cut_analytical_valleys_102(
                                         let my = 0.5 * (sg.y0 + sg.y1);
                                         let dx_m = (gx_c - mx) * cell_m;
                                         let dy_m = (gy_c - my) * cell_m;
-                                        let pre2 = if sg.is_belt {
-                                            let r_b = r_reach_m + 0.5 * sg.w0.max(sg.w1) + 0.5 * sg.ds_m + 120.0;
-                                            r_b * r_b
-                                        } else {
-                                            r_prefilter2_m
-                                        };
-                                        if dx_m * dx_m + dy_m * dy_m <= pre2 {
-                                            near_cand.push(si);
+                                        if sg.is_belt {
+                                            let r_b = r_reach_belt_m + 0.5 * sg.w0.max(sg.w1) + 0.5 * sg.ds_m + 220.0;
+                                            if dx_m * dx_m + dy_m * dy_m <= r_b * r_b {
+                                                near_belt.push(si);
+                                            }
+                                        } else if dx_m * dx_m + dy_m * dy_m <= r_prefilter2_m {
+                                            near_riv.push(si);
                                         }
                                     }
                                 }
                             }
                         }
-                        if near_cand.is_empty() {
+                        if near_riv.is_empty() && near_belt.is_empty() {
                             continue;
                         }
 
-                        // Quick center check before 3x3 quadrature
-                        let z_center = eval_ref(gx_c, gy_c, &near_cand);
-                        if !z_center.is_finite() || z_center > z_orig + 35.0 {
-                            continue;
-                        }
-
-                        // Rule 33: 3x3 sub-cell mean, clamped never below exact valley at center
-                        let mut sum_v = 0.0f64;
-                        for sy in 0..3 {
-                            let qy = gy_c + (sy as f64 - 1.0) / 3.0;
-                            for sx in 0..3 {
-                                let qx = gx_c + (sx as f64 - 1.0) / 3.0;
-                                let v = eval_ref(qx, qy, &near_cand);
-                                if v.is_finite() {
-                                    sum_v += v.min(z_orig);
-                                } else {
-                                    sum_v += z_orig;
+                        // 1. River valley (Rule 33 + A4): 9x9 cell mean over [-0.5, +0.5]^2, clamped >= center
+                        let mut z_cut = z_orig;
+                        if !near_riv.is_empty() {
+                            let (z_rc, _) = eval_riv_ref(gx_c, gy_c, &near_riv);
+                            if z_rc.is_finite() && z_rc < z_orig + 35.0 {
+                                let mut sum_rv = 0.0f64;
+                                for &oy in &riv_offs {
+                                    let qy = gy_c + oy;
+                                    for &ox in &riv_offs {
+                                        let (v, _) = eval_riv_ref(gx_c + ox, qy, &near_riv);
+                                        sum_rv += if v.is_finite() { v.min(z_orig) } else { z_orig };
+                                    }
+                                }
+                                let z_riv = (sum_rv / 81.0).max(z_rc);
+                                if z_riv < z_cut {
+                                    z_cut = z_riv;
                                 }
                             }
                         }
-                        let mut z_cut = (sum_v / 9.0).max(z_center);
+
+                        // 2. Broad meander floor (Rule 33 + A4): 9x9 tent-weighted mean over [-1, +1]^2,
+                        //    NO clamp to center, gentler 0.10 slope / 150 m rounding -> zero cell-step dots!
+                        if !near_belt.is_empty() {
+                            let z_bc = eval_belt_ref(gx_c, gy_c, &near_belt, &near_riv);
+                            if z_bc.is_finite() && z_bc < z_orig + 120.0 {
+                                let mut sum_bv = 0.0f64;
+                                for (iy, &oy) in belt_offs.iter().enumerate() {
+                                    let qy = gy_c + oy;
+                                    let wy = belt_wts[iy];
+                                    let fy = ly as f64 + oy;
+                                    for (ix, &ox) in belt_offs.iter().enumerate() {
+                                        let wt = wy * belt_wts[ix];
+                                        let z_bg = sample_bg_ref(lx as f64 + ox, fy);
+                                        let bv = eval_belt_ref(gx_c + ox, qy, &near_belt, &near_riv);
+                                        let val = if bv.is_finite() { bv.min(z_bg) } else { z_bg };
+                                        sum_bv += wt * val;
+                                    }
+                                }
+                                let z_belt = sum_bv * inv_belt_w_sum_2d;
+                                if z_belt < z_cut {
+                                    z_cut = z_belt;
+                                }
+                            }
+                        }
 
                         // Rule 33: never cut non-outlet lake shores open!
                         let s_fl = shore_ref[p_glob];
@@ -1054,6 +1156,12 @@ pub fn measure_w8_w10_on_store(
                     }
                     if max_drop > 20.0 {
                         w8_over_20_m += ds_m;
+                        if w8_over_20_m <= ds_m * 8.0 {
+                            println!(
+                                "    [W8 >20m LOC] rid={} pos=({:.1},{:.1}) w={:.1}m z_riv={:.1}m drop={:.1}m",
+                                r.id, lx, ly, p.width_m, p.z_water, max_drop
+                            );
+                        }
                     }
                 }
             }
@@ -1565,5 +1673,206 @@ pub fn measure_w2_with_lakes_and_rivers(
         );
     }
     (pct, mean_m)
+}
+
+/// Result of Spec v20 Check A4 along broad meander-floor edges read at 10 m with GEN-205's cubic B-spline kernel.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct A4BroadFloorReport {
+    /// Number of 102 m cells lying along broad-floor edges inside the region box.
+    pub edge_cells: usize,
+    /// Mean cell-to-cell NW hillshade brightness modulation (0..255 scale) across broad-floor edge cells
+    /// (`rms` of high-frequency sub-cell variation along the edge; FootW lab baseline: 4.0 -> 0.9).
+    pub dot_strength_mean: f64,
+    /// 95th-percentile per-cell NW hillshade dot strength along broad-floor edges.
+    pub dot_strength_p95: f64,
+    /// Worst 16x16-cell patch mean dot strength (for locating the worst place to photograph).
+    pub worst_patch_strength: f64,
+    /// Local 102 m coordinates `(x, y)` of the worst broad-floor edge patch.
+    pub worst_x: usize,
+    pub worst_y: usize,
+}
+
+/// Spec v20 Check A4: along every broad-floor edge, reads stored ground at 10 m using GEN-205's
+/// cubic B-spline kernel on prefiltered coefficients and measures how strongly NW hillshade
+/// brightness varies from cell to cell (beads/dots at cell period).
+#[allow(clippy::too_many_arguments)]
+pub fn measure_a4_broad_floor_dots_10m(
+    net: &RiverNetwork,
+    bspline: &crate::spline::BsplineGrid2D,
+    z102_pre_valley: &[f32],
+    final_bl: &[f32],
+    lake_mask: &[u8],
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+    cell_m: f64,
+) -> A4BroadFloorReport {
+    if net.belt_segs.is_empty() || w < 16 || h < 16 {
+        return A4BroadFloorReport::default();
+    }
+
+    // Identify broad-floor edge cells: within [-20 m, +240 m] of a belt outer edge (`hw_belt`)
+    // AND actively cut by the broad floor (`z_pre - z_final > 0.5 m` at cell or 3x3 neighbor).
+    let mut is_edge = vec![false; w * h];
+    let x0f = x0 as f64;
+    let y0f = y0 as f64;
+    for bs in &net.belt_segs {
+        let bx0 = bs.x0 - x0f;
+        let by0 = bs.y0 - y0f;
+        let bx1 = bs.x1 - x0f;
+        let by1 = bs.y1 - y0f;
+        let hw_max_c = (bs.hw0_m.max(bs.hw1_m) + 260.0) / cell_m;
+        let lx_lo = (bx0.min(bx1) - hw_max_c).floor().max(6.0) as usize;
+        let lx_hi = (bx0.max(bx1) + hw_max_c).ceil().min((w - 7) as f64) as isize;
+        let ly_lo = (by0.min(by1) - hw_max_c).floor().max(6.0) as usize;
+        let ly_hi = (by0.max(by1) + hw_max_c).ceil().min((h - 7) as f64) as isize;
+        if lx_hi < lx_lo as isize || ly_hi < ly_lo as isize {
+            continue;
+        }
+        let vx = bx1 - bx0;
+        let vy = by1 - by0;
+        let len2 = vx * vx + vy * vy;
+        for ly in ly_lo..=(ly_hi as usize) {
+            let fy = ly as f64;
+            for lx in lx_lo..=(lx_hi as usize) {
+                let p = ly * w + lx;
+                if lake_mask[p] != 0 || is_edge[p] {
+                    continue;
+                }
+                let fx = lx as f64;
+                let t = if len2 > 1e-12 {
+                    (((fx - bx0) * vx + (fy - by0) * vy) / len2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let d_m = libm::hypot(fx - (bx0 + t * vx), fy - (by0 + t * vy)) * cell_m;
+                let hw_m = bs.hw0_m + t * (bs.hw1_m - bs.hw0_m);
+                let u = d_m - hw_m;
+                if (-20.0..=240.0).contains(&u) {
+                    let mut cut_here = f64::from(z102_pre_valley[p] - final_bl[p]) > 0.5;
+                    if !cut_here {
+                        for oy in -1isize..=1 {
+                            for ox in -1isize..=1 {
+                                let np = (ly as isize + oy) as usize * w + (lx as isize + ox) as usize;
+                                if f64::from(z102_pre_valley[np] - final_bl[np]) > 1.5 {
+                                    cut_here = true;
+                                }
+                            }
+                        }
+                    }
+                    if cut_here {
+                        is_edge[p] = true;
+                    }
+                }
+            }
+        }
+    }
+
+    // NW sun vector `(-1, -1, 1.2)` normalized (matches renderer hillshade)
+    let sun_norm = libm::sqrt(1.0 + 1.0 + 1.2 * 1.2);
+    let sx = -1.0 / sun_norm;
+    let sy = -1.0 / sun_norm;
+    let sz = 1.2 / sun_norm;
+    let inv_cell = 1.0 / cell_m;
+
+    let eval_hs_255 = |x: f64, y: f64| -> f64 {
+        let (_, gx_c, gy_c) = bspline.eval_val_grad(x, y);
+        let dzdx = gx_c * inv_cell;
+        let dzdy = gy_c * inv_cell;
+        let nx = -dzdx;
+        let ny = -dzdy;
+        let nz = 1.0;
+        let nlen = libm::sqrt(nx * nx + ny * ny + 1.0);
+        let dot = ((nx * sx + ny * sy + nz * sz) / nlen).clamp(0.0, 1.0);
+        255.0 * dot
+    };
+
+    // For every edge cell `(lx, ly)`, evaluate 10 m NW hillshade at 10 sub-samples across the cell
+    // (`0.05..0.95` step `0.10`), and compare each sub-sample against the smooth linear trend between
+    // `(lx-0.5)` and `(lx+0.5)` / `(ly-0.5)` and `(ly+0.5)` — measuring pure cell-period bead/dot amplitude!
+    let mut cell_scores: Vec<f64> = Vec::new();
+    let patch_sz = 16usize;
+    let pw = w.div_ceil(patch_sz);
+    let ph = h.div_ceil(patch_sz);
+    let mut patch_sum = vec![0.0f64; pw * ph];
+    let mut patch_cnt = vec![0usize; pw * ph];
+
+    for ly in 6..(h - 6) {
+        let row = ly * w;
+        for lx in 6..(w - 6) {
+            if !is_edge[row + lx] {
+                continue;
+            }
+            // Measure cell-period hillshade oscillation along both x and y at 10 m (`step = 0.1` cell)
+            // using the residual from a cell-wide 10-point moving average (i.e., exact cell-harmonic energy).
+            let mut hs_x = [0.0f64; 10];
+            let mut hs_y = [0.0f64; 10];
+            for k in 0..10 {
+                let f = -0.45 + 0.1 * k as f64;
+                hs_x[k] = eval_hs_255(lx as f64 + f, ly as f64);
+                hs_y[k] = eval_hs_255(lx as f64, ly as f64 + f);
+            }
+            // Fit linear slope across the cell so true smooth hill curvature/ramp is not counted as dots;
+            // only periodic cell-step beads/ripples contribute!
+            let detrend_rms = |arr: &[f64; 10]| -> f64 {
+                let mean = arr.iter().sum::<f64>() * 0.1;
+                let mut num = 0.0;
+                let mut den = 0.0;
+                for (k, &v) in arr.iter().enumerate() {
+                    let t = k as f64 - 4.5;
+                    num += t * (v - mean);
+                    den += t * t;
+                }
+                let slope = num / den;
+                let mut ss = 0.0;
+                for (k, &v) in arr.iter().enumerate() {
+                    let t = k as f64 - 4.5;
+                    let r = (v - mean) - slope * t;
+                    ss += r * r;
+                }
+                (ss * 0.1).sqrt()
+            };
+            let score = detrend_rms(&hs_x).max(detrend_rms(&hs_y));
+            cell_scores.push(score);
+            let pi = (ly / patch_sz) * pw + (lx / patch_sz);
+            patch_sum[pi] += score;
+            patch_cnt[pi] += 1;
+        }
+    }
+
+    if cell_scores.is_empty() {
+        return A4BroadFloorReport::default();
+    }
+    let edge_cells = cell_scores.len();
+    let dot_strength_mean = cell_scores.iter().sum::<f64>() / edge_cells as f64;
+    cell_scores.sort_by(|a, b| a.total_cmp(b));
+    let dot_strength_p95 = cell_scores[((edge_cells - 1) as f64 * 0.95) as usize];
+
+    let mut worst_patch_strength = 0.0f64;
+    let mut worst_x = w / 2;
+    let mut worst_y = h / 2;
+    for py in 0..ph {
+        for px in 0..pw {
+            let pi = py * pw + px;
+            if patch_cnt[pi] >= 8 {
+                let m = patch_sum[pi] / patch_cnt[pi] as f64;
+                if m > worst_patch_strength {
+                    worst_patch_strength = m;
+                    worst_x = (px * patch_sz + patch_sz / 2).min(w - 1);
+                    worst_y = (py * patch_sz + patch_sz / 2).min(h - 1);
+                }
+            }
+        }
+    }
+
+    A4BroadFloorReport {
+        edge_cells,
+        dot_strength_mean,
+        dot_strength_p95,
+        worst_patch_strength,
+        worst_x,
+        worst_y,
+    }
 }
 

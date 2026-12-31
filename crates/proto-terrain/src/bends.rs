@@ -18,12 +18,185 @@
 //!      for 204 m floor fixing (Rule 29) and 102 m stored-ground valley cutting (Rule 34),
 //!    - Updated `RiverEdge204` segments along the final courses for 204 m fixed beds.
 
-use planet_core::smoothstep;
+use std::collections::HashMap;
+
+use planet_core::cube::face_to_direction;
+use planet_core::{smoothstep, Face, TangentWarp};
 use planet_generators::bake::inputs::BakeInputs;
 
 use crate::lakes::PreErosionLakes814;
 use crate::params::Params;
 use crate::voronoi::CompactVoronoi;
+
+const PLANET_RADIUS_M: f64 = 6_371_000.0;
+
+#[inline]
+fn hash_lattice_3d(ix: i64, iy: i64, iz: i64, seed: u64) -> f64 {
+    let mut h = seed
+        ^ (ix as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (iy as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+        ^ (iz as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^= h >> 31;
+    // Uniform in [-0.5, +0.5]
+    ((h >> 11) as f64) * (1.0 / ((1u64 << 53) as f64)) - 0.5
+}
+
+/// Smooth C^1 trilinear lattice value noise on 3D coordinates, returning values in `[-0.5, +0.5]`.
+#[inline]
+fn value_noise_3d(x: f64, y: f64, z: f64, seed: u64) -> f64 {
+    let fx = libm::floor(x);
+    let fy = libm::floor(y);
+    let fz = libm::floor(z);
+    let ix = fx as i64;
+    let iy = fy as i64;
+    let iz = fz as i64;
+    let tx = x - fx;
+    let ty = y - fy;
+    let tz = z - fz;
+    let ux = tx * tx * (3.0 - 2.0 * tx);
+    let uy = ty * ty * (3.0 - 2.0 * ty);
+    let uz = tz * tz * (3.0 - 2.0 * tz);
+
+    let c000 = hash_lattice_3d(ix, iy, iz, seed);
+    let c100 = hash_lattice_3d(ix + 1, iy, iz, seed);
+    let c010 = hash_lattice_3d(ix, iy + 1, iz, seed);
+    let c110 = hash_lattice_3d(ix + 1, iy + 1, iz, seed);
+    let c001 = hash_lattice_3d(ix, iy, iz + 1, seed);
+    let c101 = hash_lattice_3d(ix + 1, iy, iz + 1, seed);
+    let c011 = hash_lattice_3d(ix, iy + 1, iz + 1, seed);
+    let c111 = hash_lattice_3d(ix + 1, iy + 1, iz + 1, seed);
+
+    let x00 = c000 + ux * (c100 - c000);
+    let x10 = c010 + ux * (c110 - c010);
+    let x01 = c001 + ux * (c101 - c001);
+    let x11 = c011 + ux * (c111 - c011);
+    let y0 = x00 + uy * (x10 - x00);
+    let y1 = x01 + uy * (x11 - x01);
+    y0 + uz * (y1 - y0)
+}
+
+/// Rule 6 planet-position-seeded multi-scale bank noise scaled with river width `W` (`[2 W, 80 W]`).
+/// Uses fixed planet-global dyadic wavelengths `100 * 2^k` m blended smoothly by `log2(L_k / W)`
+/// so neighbouring reaches and windows share an exact, seamless, zero-window-dependence field.
+fn planet_bank_noise_scaled(dir: planet_core::Vec3, w_m: f64, seed: u64) -> f64 {
+    const LOG2_LAMBDAS: [f64; 8] = [
+        6.643_856_189_774_724,
+        7.643_856_189_774_724,
+        8.643_856_189_774_724,
+        9.643_856_189_774_724,
+        10.643_856_189_774_724,
+        11.643_856_189_774_724,
+        12.643_856_189_774_724,
+        13.643_856_189_774_724,
+    ];
+    const SCALES: [f64; 8] = [
+        PLANET_RADIUS_M / 100.0,
+        PLANET_RADIUS_M / 200.0,
+        PLANET_RADIUS_M / 400.0,
+        PLANET_RADIUS_M / 800.0,
+        PLANET_RADIUS_M / 1600.0,
+        PLANET_RADIUS_M / 3200.0,
+        PLANET_RADIUS_M / 6400.0,
+        PLANET_RADIUS_M / 12800.0,
+    ];
+    let log2_w = libm::log2(w_m.max(12.0));
+    let mut sum = 0.0f64;
+    let mut w_sum = 0.0f64;
+    for k in 0..8 {
+        let r = LOG2_LAMBDAS[k] - log2_w;
+        if r <= 1.1 || r >= 6.3 {
+            continue;
+        }
+        let phase = (r - 1.1) * (1.0 / 5.2);
+        let wt = 0.5 - 0.5 * libm::cos(2.0 * std::f64::consts::PI * phase);
+        if wt <= 1.0e-4 {
+            continue;
+        }
+        let scale = SCALES[k];
+        let oct_seed = seed.wrapping_add((k as u64 + 1).wrapping_mul(0xD1B5_4A32_D192_ED03));
+        let n = value_noise_3d(dir.x * scale, dir.y * scale, dir.z * scale, oct_seed);
+        sum += wt * n;
+        w_sum += wt;
+    }
+    if w_sum > 1.0e-6 {
+        (sum / w_sum) * 2.2
+    } else {
+        0.0
+    }
+}
+
+/// Rule 5 ground-first bank-strength memory for one migrating river reach:
+/// - Positive values (`+0.35`): freshly swept sand bars (softer, easier to rework).
+/// - Negative values (`-0.85`): cut-off oxbow clay plugs and `-0.55` tributary gravel fans (tougher, resist erosion).
+struct BankMemory {
+    inv_cell: f64,
+    cells: HashMap<(i32, i32), f32>,
+}
+
+impl BankMemory {
+    fn new(cell_m: f64) -> Self {
+        Self {
+            inv_cell: 1.0 / cell_m.max(40.0),
+            cells: HashMap::with_capacity(512),
+        }
+    }
+
+    /// Stamps a circular patch `(x_m, y_m)` of radius `rad_m` with bank-strength `val`.
+    /// Tough plugs (`val < 0`) overwrite loose sand (`> 0`), while fresh sand never weakens existing clay/gravel plugs.
+    fn stamp(&mut self, x_m: f64, y_m: f64, rad_m: f64, val: f32) {
+        let r_c = (rad_m * self.inv_cell).ceil() as i32;
+        let cx = libm::floor(x_m * self.inv_cell) as i32;
+        let cy = libm::floor(y_m * self.inv_cell) as i32;
+        let rad2 = (rad_m * self.inv_cell).max(0.75).powi(2);
+        let fx = x_m * self.inv_cell;
+        let fy = y_m * self.inv_cell;
+        for oy in -r_c..=r_c {
+            for ox in -r_c..=r_c {
+                let gx = cx + ox;
+                let gy = cy + oy;
+                let dx = (gx as f64 + 0.5) - fx;
+                let dy = (gy as f64 + 0.5) - fy;
+                let d2 = dx * dx + dy * dy;
+                if d2 > rad2 {
+                    continue;
+                }
+                let falloff = 1.0 - (d2 / rad2).sqrt() as f32;
+                let v = val * (0.4 + 0.6 * falloff);
+                let entry = self.cells.entry((gx, gy)).or_insert(0.0);
+                if val < 0.0 {
+                    if v < *entry {
+                        *entry = v;
+                    }
+                } else if *entry >= -0.25 && v > *entry {
+                    *entry = v;
+                }
+            }
+        }
+    }
+
+    /// Fast bilinear sample of local bank-strength memory in `[-0.85, +0.35]`.
+    #[inline]
+    fn sample(&self, x_m: f64, y_m: f64) -> f64 {
+        if self.cells.is_empty() {
+            return 0.0;
+        }
+        let fx = x_m * self.inv_cell - 0.5;
+        let fy = y_m * self.inv_cell - 0.5;
+        let x0 = libm::floor(fx) as i32;
+        let y0 = libm::floor(fy) as i32;
+        let tx = (fx - x0 as f64).clamp(0.0, 1.0);
+        let ty = (fy - y0 as f64).clamp(0.0, 1.0);
+        let v00 = f64::from(self.cells.get(&(x0, y0)).copied().unwrap_or(0.0));
+        let v10 = f64::from(self.cells.get(&(x0 + 1, y0)).copied().unwrap_or(0.0));
+        let v01 = f64::from(self.cells.get(&(x0, y0 + 1)).copied().unwrap_or(0.0));
+        let v11 = f64::from(self.cells.get(&(x0 + 1, y0 + 1)).copied().unwrap_or(0.0));
+        (v00 * (1.0 - tx) + v10 * tx) * (1.0 - ty) + (v01 * (1.0 - tx) + v11 * tx) * ty
+    }
+}
 
 /// One sample along a handed-over 814 m smooth/bent river reach (coordinates in global 102 m cells).
 #[derive(Clone, Copy, Debug)]
@@ -289,11 +462,11 @@ fn relax_tight_bends_mig(pts: &mut [MigPt], min_r_mult: f64, passes: usize) {
     }
 }
 
-/// Single Howard–Knutson lateral migration step on `pts` with wall/ridge/belt/lake confinement.
-/// `wall_eval(x_m, y_m, z_bed, w_m, dx_dir, dy_dir, rx_m, ry_m) -> f64` returns `[0, 1]` mobility
-/// (0 when blocked by a valley wall, ridge, lake, or box border).
+/// Single Howard–Knutson lateral migration step on `pts` with wall/ridge/belt/lake confinement
+/// and Rule 5 uneven bank strength (fresh bars, oxbow clay plugs, tributary fans, rock, and
+/// width-scaled planet-seeded residual noise read `1.5 * W` ahead of the moving bank).
 #[allow(clippy::too_many_arguments)]
-fn howard_knutson_step<F, G>(
+fn howard_knutson_step<F, G, H>(
     pts: &mut [MigPt],
     upstream_fade_w: f64,
     max_belt_w: f64,
@@ -301,9 +474,11 @@ fn howard_knutson_step<F, G>(
     mig_rate: f64,
     wall_eval: &F,
     rock_bias_eval: &G,
+    bank_patch_eval: &H,
 ) where
     F: Fn(f64, f64, f64, f64, f64, f64, f64, f64) -> f64,
     G: Fn(f64, f64, f64, f64, f64) -> f64,
+    H: Fn(f64, f64, f64) -> (f64, f64), // (bank_mobility_mult, belt_cap_frac in [0.72, 1.0])
 {
     let n = pts.len();
     if n < 5 {
@@ -315,7 +490,7 @@ fn howard_knutson_step<F, G>(
     let mut k_dim = vec![0.0f64; n];
     for i in 1..(n - 1) {
         let kr = (pts[i].w * signed_curvature(pts, i)).clamp(-0.65, 0.65);
-        k_dim[i] = kr / (1.0 + (kr / 0.30).powi(2));
+        k_dim[i] = kr / (1.0 + (kr / 0.35).powi(2));
     }
     let mut k_tmp = vec![0.0f64; n];
     for _ in 0..3 {
@@ -328,9 +503,6 @@ fn howard_knutson_step<F, G>(
     }
 
     // 2. Howard–Knutson upstream exponential convolution: `R1 = Omega * k + Gamma * conv_up(k, L_f ~ 1.4 * W)`
-    //    With Omega = -1.0, Gamma = 2.5: short kinks (lambda < ~7 W) damp out; natural bends (lambda ~ 10-14 W)
-    //    grow outward (along `-n * sign(R1)`) and translate smoothly downstream!
-    //    Exact O(N) IIR recurrence: `num[i] = decay * num[i-1] + k_dim[i] * ds`, `den[i] = decay * den[i-1] + ds`.
     const OMEGA: f64 = -1.0;
     const GAMMA: f64 = 2.5;
     let total_s = pts[n - 1].s;
@@ -342,59 +514,79 @@ fn howard_knutson_step<F, G>(
 
     for i in 1..(n - 1) {
         let p = pts[i];
-        // Modulate upstream fade gently by local rock softness around `1.4 W` so wavelength varies naturally (Watch #2)
+        // Modulate upstream fade gently by local rock softness around `1.4 W`
         let lf = (upstream_fade_w * p.w * (0.82 + 0.36 * p.rock.clamp(0.2, 1.8))).max(24.0);
         let ds_prev = (p.s - pts[i - 1].s).max(1.0);
         let decay = libm::exp(-ds_prev / lf);
         up_num = up_num * decay + k_dim[i] * ds_prev;
         up_den = up_den * decay + ds_prev;
-        if p.w < min_w * 0.85 {
+        // Keep streams under `min_w` (12 m) completely calm (G6 A2)
+        if p.w <= min_w {
             continue;
         }
         let k_up = if up_den > 0.0 { up_num / up_den } else { k_dim[i] };
         let r1 = OMEGA * k_dim[i] + GAMMA * k_up;
         let (nx, ny) = left_normal(pts, i);
-        // Physical cross-channel lithology softness drift (`rock(left) - rock(right)`):
-        // gently nudges straight reaches toward softer ground so bends grow irregularly from real geology (Rule 38, Watch #2).
-        let rock_nudge = 0.035 * p.w * rock_bias_eval(p.x, p.y, p.w, nx, ny);
+        // Gentle cross-channel lithology softness seed (lithology primarily acts via local bank mobility `e_rock`)
+        let rock_nudge = 0.008 * p.w * rock_bias_eval(p.x, p.y, p.w, nx, ny);
         // Outward bank is `-n` for positive curvature (`R1 > 0` -> move along `-n`)
         let raw_dn = -mig_rate * p.w * r1 + rock_nudge;
         if raw_dn.abs() < 1.0e-5 {
             continue;
         }
         // Clamp per-step displacement for numerical stability
-        let max_step = 0.13 * p.w;
+        let max_step = 0.12 * p.w;
         let dn_clamped = raw_dn.clamp(-max_step, max_step);
         let dir_sign = if dn_clamped >= 0.0 { 1.0 } else { -1.0 };
         let mx = dir_sign * nx;
         let my = dir_sign * ny;
 
-        // Mobility factors (Rule 29 & Rule 38):
-        // - Width eligibility: smooth onset around `bend_min_width_m` (12 m), calmer on very small streams (Watch #2)
-        let w_fac = smoothstep(min_w * 0.9, min_w * 2.0, p.w)
-            * (0.45 + 0.55 * smoothstep(min_w, 60.0, p.w));
-        // - Slope / gorge suppression: strong meanders on flat/gentle plains (`S < 0.008`), calm in steep mountain gorges (`S > 0.02`)
+        // Mobility factors (Rule 5, Rule 29, Rule 38):
+        // - Width eligibility: zero below `min_w` (12 m), quadratic ramp over 12..34 m so <12 m streams stay calm,
+        //   12-25 m streams stay gently curved without tight coils (F1 370..385, 1140..1160), and >=34 m rivers get full mobility.
+        let w_lin = smoothstep(min_w, min_w * 2.85, p.w);
+        let w_fac = w_lin * w_lin;
+        if w_fac <= 0.0 {
+            continue;
+        }
+        // - Width pacing at 500 steps: medium (30-80 m) rivers start from 480 m smoothed C_0 and need slightly faster
+        //   dimensionless growth, while wide (>= 150 m) trunks pace at ~0.68x so they stay in peak S-bend maturity
+        //   instead of over-cutting and flattening against the belt wall (F1 1080..1380, 100..400).
+        let size_pace = libm::pow(80.0 / p.w.max(30.0), 0.42).clamp(0.62, 1.35);
+        // - Slope / gorge suppression: strong meanders on flat/gentle plains (`S < 0.008`), calm in steep gorges (`S > 0.02`)
         let slope_fac = 1.0 / (1.0 + (p.slope / 0.0085).powi(2));
         // - Endpoint pin fade over `max(600 m, 4 W)` so joins, sources, and lake shores stay smooth and connected
         let pin_len = (4.0 * p.w).max(600.0);
         let d_end = p.s.min((total_s - p.s).max(0.0));
         let pin_fac = smoothstep(0.0, pin_len, d_end);
-        // - Belt-width cap (`<= max_belt_w * W` from reference centerline `C_0`)
+        if pin_fac <= 1.0e-4 {
+            continue;
+        }
+        // - Valley wall / ridge / lake confinement (Watch #3)
+        let wall_fac = wall_eval(p.x, p.y, p.z_bed, p.w, mx, my, p.rx, p.ry);
+        if wall_fac <= 1.0e-4 {
+            continue;
+        }
+        // - Rule 5 uneven bank strength read `1.5 * W` ahead of the moving bank (clay plugs, fresh bars, fans, rock, planet noise)
+        let px_ahead = p.x + 1.5 * p.w * mx;
+        let py_ahead = p.y + 1.5 * p.w * my;
+        let (patch_mult, belt_var_frac) = bank_patch_eval(px_ahead, py_ahead, p.w);
+
+        // - Softer, gently varying belt-width limit (<= max_belt_w * W): fades over 0.65..0.98 of belt_cap
+        //   so rivers turn back naturally instead of running straight along the belt fence (G6 A2: F1 1080..1380, 100..400).
         let off_x = p.x - p.rx;
         let off_y = p.y - p.ry;
         let d_lat = libm::hypot(off_x, off_y);
         let moving_outward_of_belt = off_x * mx + off_y * my > 0.0;
-        let belt_cap = max_belt_w * p.w;
+        let belt_cap = max_belt_w * p.w * belt_var_frac;
         let belt_fac = if moving_outward_of_belt {
-            1.0 - smoothstep(0.72 * belt_cap, belt_cap, d_lat)
+            1.0 - smoothstep(0.65 * belt_cap, 0.98 * belt_cap, d_lat)
         } else {
             1.0
         };
-        // - Valley wall / ridge / lake confinement (Watch #3)
-        let wall_fac = wall_eval(p.x, p.y, p.z_bed, p.w, mx, my, p.rx, p.ry);
 
-        let mob = w_fac * slope_fac * p.rock * pin_fac * belt_fac * wall_fac;
-        let mut dn = dn_clamped * mob;
+        let mob = w_fac * size_pace * slope_fac * p.rock * pin_fac * belt_fac * wall_fac * patch_mult;
+        let mut dn = (dn_clamped * mob).clamp(-0.18 * p.w, 0.18 * p.w);
 
         // Hard belt clamp if stepping past `belt_cap`
         let cand_x = p.x + dn * nx;
@@ -565,10 +757,36 @@ pub fn build_bends_814(
         }
     }
 
+    // Collect side-valley inflows (>= 15 km^2) per 814 m node so migrating trunks know where
+    // coarse tributary gravel fans push into the valley floor (Rule 5 ground-first heterogeneity).
+    let mut side_fans_by_node: HashMap<usize, Vec<(f64, f64, f64)>> = HashMap::new(); // rv -> [(x_m, y_m, w_trib)]
+    if do_bends {
+        for v in 0..n {
+            if geo_area[v] < 15.0e6 || outlet[v] || is_lake(v) {
+                continue;
+            }
+            let r = recv[v];
+            if r < 0 {
+                continue;
+            }
+            let rv = r as usize;
+            if is_riv[rv] && main_up[rv] != Some(v) {
+                let (vx8, vy8) = pos_smooth[v];
+                let fx = (vx8 * 8.0 - 0.5) * cell_m_102;
+                let fy = (vy8 * 8.0 - 0.5) * cell_m_102;
+                let wt = width_from_q(q_m3s.get(v).copied().unwrap_or(0.0));
+                side_fans_by_node.entry(rv).or_default().push((fx, fy, wt));
+            }
+        }
+    }
+
     // Trace raw 814 m reaches from headwaters/edge inflows down to mouth, lake, or parent join
     struct Raw814 {
         nodes: Vec<usize>,
         end_node: usize,
+        /// True when `nodes.last()` is an external join/lake/outlet vertex whose area/Q belongs
+        /// to the receiving trunk or lake and MUST NOT be copied onto this tributary (Rule 31 / A1).
+        last_is_external_join: bool,
         max_area: f64,
     }
     let mut raw: Vec<Raw814> = Vec::new();
@@ -583,6 +801,7 @@ pub fn build_bends_814(
         let rid = raw.len();
         let mut guard = 0usize;
         let end_node;
+        let mut last_is_external_join = false;
         loop {
             guard += 1;
             if guard > n {
@@ -603,12 +822,13 @@ pub fn build_bends_814(
             if is_lake(rv) || outlet[rv] || !is_riv[rv] || main_up[rv] != Some(cur) {
                 nodes.push(rv);
                 end_node = rv;
+                last_is_external_join = is_lake(rv) || main_up[rv] != Some(cur) || !is_riv[rv];
                 break;
             }
             cur = rv;
         }
         if nodes.len() >= 2 {
-            raw.push(Raw814 { nodes, end_node, max_area: max_a });
+            raw.push(Raw814 { nodes, end_node, last_is_external_join, max_area: max_a });
         }
     }
 
@@ -654,6 +874,10 @@ pub fn build_bends_814(
     let mut lake_grid = vec![0u8; gw * gh];
     let litho = inputs.lithology();
     let rock_strength = params.bend_rock_strength;
+    let patch_strength = params.bend_bank_patch_strength;
+    let planet_seed = inputs.seed().wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x4245_4E44_535F_3031;
+    let face = Face(mesh.face);
+    let nf_102 = (mesh.face_cells * 8) as f64;
     let eval_rock_fac = |u: usize| -> f64 {
         if rock_strength <= 0.0 {
             return 1.0;
@@ -830,18 +1054,28 @@ pub fn build_bends_814(
         let wall_ref = &wall_eval;
         let rock_ref = &eval_rock_fac;
         let rock_bias_ref = &rock_bias_eval;
+        let rock_bilin_ref = &sample_rock_bilin;
+        let side_fans_ref = &side_fans_by_node;
 
         let process_one = |ri: usize| -> Option<ReachOut> {
             let rr = &raw_ref[ri];
             let mut pts_raw: Vec<MigPt> = Vec::with_capacity(rr.nodes.len());
             let mut max_w = 0.0f64;
-            for &u in &rr.nodes {
+            let n_nodes = rr.nodes.len();
+            for (ni, &u) in rr.nodes.iter().enumerate() {
                 let (x8, y8) = pos_smooth[u];
                 let x102 = x8 * 8.0 - 0.5;
                 let y102 = y8 * 8.0 - 0.5;
                 let xm = x102 * cell_m_102;
                 let ym = y102 * cell_m_102;
-                let q = q_m3s.get(u).copied().unwrap_or(0.0);
+                // Rule 31 / A1: never copy the receiving trunk's area, Q, or width onto the tributary's
+                // terminal join vertex! Keep the tributary's own upstream values all the way to the parent bank.
+                let src_u = if ni + 1 == n_nodes && rr.last_is_external_join && n_nodes >= 2 {
+                    rr.nodes[ni - 1]
+                } else {
+                    u
+                };
+                let q = q_m3s.get(src_u).copied().unwrap_or(0.0);
                 let w = width_from_q(q);
                 if w > max_w {
                     max_w = w;
@@ -852,11 +1086,11 @@ pub fn build_bends_814(
                     rx: xm,
                     ry: ym,
                     z_bed: bed_814[u],
-                    area: geo_area[u],
+                    area: geo_area[src_u],
                     q,
                     w,
                     slope: 0.0,
-                    rock: rock_ref(u),
+                    rock: rock_ref(src_u),
                     s: 0.0,
                     near_cutoff: false,
                 });
@@ -922,16 +1156,15 @@ pub fn build_bends_814(
                 }
             }
 
-            // Resample to width-appropriate spacing (`ds in [32, 110] m`; exact IIR upstream fade stays accurate at any ds/L_f)
+            // Resample to width-appropriate spacing (`ds in [24, 95] m`)
             let med_w = pts_raw[pts_raw.len() / 2].w;
-            let ds_m = (0.75 * med_w).clamp(32.0, 110.0);
+            let ds_m = (0.65 * med_w).clamp(24.0, 95.0);
             let mut pts = resample_mig(&pts_raw, ds_m);
             if pts.len() < 3 {
                 return None;
             }
 
-            // Spec v19 starting value: smooth initial course over `max(480 m, 3.5 * W)` -> reference valley centerline `C_0`
-            // (removes 814 m Voronoi vertex jitter while keeping real valley curves).
+            // Spec v20 starting value: smooth initial course over `max(480 m, 3.5 * W)` -> reference valley centerline `C_0`
             gaussian_smooth_mig(&mut pts, params.bend_smooth_m, 3.5);
             relax_tight_bends_mig(&mut pts, 2.35, 8);
             for p in &mut pts {
@@ -1006,10 +1239,57 @@ pub fn build_bends_814(
                 }
             };
 
-            if do_bends && max_w >= params.bend_min_width_m && pts.len() >= 10 {
+            if do_bends && max_w > params.bend_min_width_m && pts.len() >= 10 {
+                // Rule 5 ground-first bank-strength memory: pre-stamp tributary gravel fans along this reach
+                let mut bank_mem = BankMemory::new((0.9 * med_w).clamp(40.0, 200.0));
+                if patch_strength > 0.0 {
+                    for &u in &rr.nodes {
+                        if let Some(fans) = side_fans_ref.get(&u) {
+                            for &(fx, fy, wt) in fans {
+                                let rad = (2.2 * wt).clamp(250.0, 2200.0);
+                                bank_mem.stamp(fx, fy, rad, -0.55);
+                            }
+                        }
+                    }
+                }
+
                 let n_steps = params.bend_steps;
                 let mut active_buf: Vec<(f64, f64, f64)> = Vec::with_capacity(pts.len());
                 for step in 0..n_steps {
+                    let bank_patch_eval = |px_m: f64, py_m: f64, w_m: f64| -> (f64, f64) {
+                        if patch_strength <= 0.0 {
+                            return (1.0, 1.0);
+                        }
+                        // 1. Dynamic rock softness ahead of moving bank (Rule 38)
+                        let qxa = (px_m * inv_cell_m + 0.5) / 8.0;
+                        let qya = (py_m * inv_cell_m + 0.5) / 8.0;
+                        let rock_a = rock_bilin_ref(qxa, qya);
+                        let e_rock = (rock_a - 1.0).clamp(-0.6, 0.6);
+                        // 2. Ground memory: fresh swept bars (+0.35), oxbow clay plugs (-0.85), tributary fans (-0.55)
+                        let e_mem = bank_mem.sample(px_m, py_m);
+                        // 3. Residual width-scaled planet-seeded 3D noise (Rule 5 & Rule 6)
+                        let u_f = 2.0 * (px_m * inv_cell_m + 0.5) / nf_102 - 1.0;
+                        let v_f = 2.0 * (py_m * inv_cell_m + 0.5) / nf_102 - 1.0;
+                        let dir_a = face_to_direction(&TangentWarp, face, u_f, v_f);
+                        let e_noise = planet_bank_noise_scaled(dir_a, w_m, planet_seed);
+
+                        let e_total = 0.55 * e_rock + 0.90 * e_mem + 1.15 * e_noise;
+                        let mult = libm::exp((2.2 * patch_strength * e_total).clamp(-1.6, 1.6));
+
+                        // Smooth planet-seeded belt-limit modulation in [0.84, 1.0] so bends never ride
+                        // a ruler-straight fence along the outer belt limit (G6 A2).
+                        let b_lam = (28.0 * w_m).clamp(1500.0, 12000.0);
+                        let b_sc = PLANET_RADIUS_M / b_lam;
+                        let b_n = value_noise_3d(
+                            dir_a.x * b_sc,
+                            dir_a.y * b_sc,
+                            dir_a.z * b_sc,
+                            planet_seed ^ 0x5641_5242_454C_5431,
+                        );
+                        let belt_var = (0.92 + 0.16 * b_n + 0.05 * e_rock).clamp(0.84, 1.0);
+                        (mult, belt_var)
+                    };
+
                     howard_knutson_step(
                         &mut pts,
                         params.bend_upstream_fade_w,
@@ -1018,15 +1298,30 @@ pub fn build_bends_814(
                         params.bend_mig_rate,
                         wall_ref,
                         rock_bias_ref,
+                        &bank_patch_eval,
                     );
                     if step % 6 == 5 || step + 1 == n_steps {
                         let (oxbows, cuts) = apply_neck_cutoffs(&mut pts, params.bend_cutoff_bank_w);
                         if cuts > 0 {
                             reach_cutoffs += cuts;
                             record_belt(&oxbows, &mut belt_left, &mut belt_right);
+                            if patch_strength > 0.0 {
+                                // Filled cut-off loops become tough clay plugs resisting later migration (Rule 5)
+                                for &(ox, oy, ow) in &oxbows {
+                                    bank_mem.stamp(ox, oy, (1.3 * ow).max(60.0), -0.65);
+                                }
+                            }
                         }
                     }
-                    if step % 20 == 19 || step + 1 == n_steps {
+                    if step % 15 == 14 && patch_strength > 0.0 {
+                        // Freshly swept point bars are loose sand (Rule 5)
+                        for p in pts.iter().step_by(2) {
+                            if p.w > params.bend_min_width_m {
+                                bank_mem.stamp(p.x, p.y, (1.0 * p.w).max(45.0), 0.35);
+                            }
+                        }
+                    }
+                    if step % 25 == 24 || step + 1 == n_steps {
                         active_buf.clear();
                         for p in &pts {
                             active_buf.push((p.x, p.y, p.w));
@@ -1298,9 +1593,10 @@ mod tests {
         let init_max_y = pts.iter().map(|p| p.y.abs()).fold(0.0f64, f64::max);
         let open_wall = |_: f64, _: f64, _: f64, _: f64, _: f64, _: f64, _: f64, _: f64| 1.0;
         let zero_bias = |_: f64, _: f64, _: f64, _: f64, _: f64| 0.0;
+        let unit_patch = |_: f64, _: f64, _: f64| (1.0, 1.0);
 
         for step in 0..120 {
-            howard_knutson_step(&mut pts, 1.4, 5.0, 12.0, 0.145, &open_wall, &zero_bias);
+            howard_knutson_step(&mut pts, 1.4, 5.0, 12.0, 0.145, &open_wall, &zero_bias, &unit_patch);
             let _ = apply_neck_cutoffs(&mut pts, 1.3);
             if step % 12 == 11 {
                 pts = resample_mig(&pts, 50.0);
@@ -1318,11 +1614,40 @@ mod tests {
         let init_max_y = pts.iter().map(|p| p.y.abs()).fold(0.0f64, f64::max);
         let wall_zero = |_: f64, _: f64, _: f64, _: f64, _: f64, _: f64, _: f64, _: f64| 0.0;
         let zero_bias = |_: f64, _: f64, _: f64, _: f64, _: f64| 0.0;
+        let unit_patch = |_: f64, _: f64, _: f64| (1.0, 1.0);
         for _ in 0..50 {
-            howard_knutson_step(&mut pts, 1.4, 5.0, 12.0, 0.145, &wall_zero, &zero_bias);
+            howard_knutson_step(&mut pts, 1.4, 5.0, 12.0, 0.145, &wall_zero, &zero_bias, &unit_patch);
         }
         let final_max_y = pts.iter().map(|p| p.y.abs()).fold(0.0f64, f64::max);
         assert!(final_max_y <= init_max_y + 1.0e-6, "migrated through hard wall: {init_max_y} -> {final_max_y}");
+    }
+
+    #[test]
+    fn small_streams_under_12m_stay_calm() {
+        let w = 10.0;
+        let mut pts = make_sine_reach(80, 20.0, w, 12.0, 11.0 * w);
+        let orig: Vec<(f64, f64)> = pts.iter().map(|p| (p.x, p.y)).collect();
+        let open_wall = |_: f64, _: f64, _: f64, _: f64, _: f64, _: f64, _: f64, _: f64| 1.0;
+        let zero_bias = |_: f64, _: f64, _: f64, _: f64, _: f64| 0.0;
+        let strong_patch = |_: f64, _: f64, _: f64| (3.0, 1.0);
+        for _ in 0..40 {
+            howard_knutson_step(&mut pts, 1.4, 5.0, 12.0, 0.23, &open_wall, &zero_bias, &strong_patch);
+        }
+        for (p, &(ox, oy)) in pts.iter().zip(&orig) {
+            assert!((p.x - ox).abs() < 1e-9 && (p.y - oy).abs() < 1e-9, "stream <12m moved");
+        }
+    }
+
+    #[test]
+    fn bank_memory_clay_plug_overrides_sand() {
+        let mut mem = BankMemory::new(50.0);
+        mem.stamp(200.0, 200.0, 100.0, 0.35);
+        assert!(mem.sample(200.0, 200.0) > 0.2);
+        mem.stamp(200.0, 200.0, 100.0, -0.85);
+        assert!(mem.sample(200.0, 200.0) < -0.5);
+        // Subsequent fresh sand must not erase the clay plug
+        mem.stamp(200.0, 200.0, 100.0, 0.35);
+        assert!(mem.sample(200.0, 200.0) < -0.5);
     }
 
     #[test]

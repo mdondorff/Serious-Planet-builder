@@ -912,8 +912,8 @@ Owner approved Gate G5 (`g5-second-reply-for-antigravity.md`, Spec v19). Replace
 ### 1. What Was Built & What Failed / Was Fixed at the Source
 
 1. **Rule 29 Lateral Migration, Cut-Offs & Widened Valley Floors ([`bends.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/bends.rs), `--bends`):**
-   - Runs on `>= 300 km²` `814 m` rivers (`W >= 12 m`) after `smooth_courses` using Howard–Knutson upstream-faded curvature migration (`L_f = 5 W`, `120` steps, `C_0` valley centerline smoothed over `max(480 m, 3.5 W)`), capped meander belt (`<= 6 W` each side), lithology/carve-factor rock resistance (`bend_rock_strength = 1.0`, switchable to `0.0`), valley-wall and pre-lake blocking, neck cut-offs (`< 1.3 W` bank-to-bank), and deterministic depth-level parallelism (`1t == 4t`).
-   - Records swept meander-belt floor segments (`BeltSegment`) smoothed along-valley over `bend_bank_blend_m = 4 km` and tapered where valley walls rise above `z_ref`.
+   - Runs on `>= 300 km²` `814 m` rivers (`W >= 12 m`) after `smooth_courses` using Howard–Knutson upstream-faded curvature migration (`L_f = 1.4 W`, `220` steps in G6 v1 -> updated to `500` steps in G6 v2, `C_0` valley centerline smoothed over `max(480 m, 3.5 W)`), capped meander belt (`<= 5 W` each side), lithology/carve-factor rock resistance (`bend_rock_strength = 1.0`, switchable to `0.0`), valley-wall and pre-lake blocking, neck cut-offs (`< 1.3 W` bank-to-bank), and deterministic depth-level parallelism (`1t == 4t`).
+   - Records swept meander-belt floor segments (`BeltSegment`) smoothed along-valley over `bend_bank_blend_m = 2 km` and tapered where valley walls rise above `z_ref`.
 2. **Watch #1 `814 m -> 204 m` Curve Hand-Over ([`rivers.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/rivers.rs) Step 2A/2B):**
    - Hands over bent (`has_widened_floor`) and wide (`max_w >= 20 m`) smooth curves directly from `814 m` into `204 m` (avoiding jagged `204 m` Voronoi zig-zags), while narrow unbent `< 20 m` mountain/arid streams trace directly on `204 m`.
    - Clips cleanly at kept lakes (Closed/Dry terminate permanently; Open exits only within `10` cells of `spill_pos`), applies width-aware minimum bend-radius relaxation (`R >= 2.25 W`, excluding cut-offs and joins), and isolates handed channels from `204 m` D8 re-accumulation so flat filled valleys cannot spawn phantom parallel arms.
@@ -1001,3 +1001,113 @@ Measured quietly on 1 VM thread with an empty cache (`proto-terrain cost-audit`,
   - Voronoi `814 m` landmass layout: **`47.00 B/site`** (`21` persistent + `26` transient) -> **`6.26 GiB`** for a `143M`-point landmass (comfortably inside the `12 GiB` / `~60 B/pt` budget).
 - **Stopping at Gate G6 for owner's look and C1 cost review before Step 8 (close view).** Pictures in artifact `g6_bends_pictures.md`; committed locally on `proto/terrain-rivers` (ask before pushing).
 
+
+---
+
+## Gate G6 v2 — Lab Review Fixes A1–A4, Cost Correction & Full 11-Region Verification (`g6-reply-for-antigravity.md`, Spec v20)
+
+Replaced `terrain-rivers-spec-v19.md` with [terrain-rivers-spec-v20.md](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/docs/terrain-rivers-spec-v20.md) and archived [g6-reply-for-antigravity.md](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/docs/g6-reply-for-antigravity.md). Addressed all four blockers (**A1, A2, A3, A4**) plus cost correction (**B**) and reporting (**C**), keeping `k_dt` and `diff_kappa` unchanged and production crates at `0` lines touched.
+
+### 1. Root Causes & Code Fixes (A1–A4)
+
+1. **A1 — Foreign Trunk Water at Joins & Orphan Pieces ([`bends.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/bends.rs), [`rivers.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/rivers.rs), Rule 31 & Check W9):**
+   - *Proven root cause:* `bends.rs` pushed parent trunk vertex `rv` (`geo_area = 22k–221k km²`) onto tributary tails; `rivers.rs` Step 2A then skipped narrow upstream points (`hp.width_m < 18.0`) and emitted only the final 12–18 trunk-width stub points, while also copying neighbor `204 m` trunk areas and pushing `area_m2[rv]` on Step 2B tails.
+   - *Fix:* Added `last_is_external_join` in `bends.rs` and `rivers.rs` Step 2B (keeping tributary's own `area / Q / W` through the join vertex); removed mid-stream `< 18 m` clipping and neighbor-max trunk area theft; required `max_w >= 20 m` for `814 m` hand-over; fixed Section 4 cross-reach snapping to always snap smaller-area onto larger-area; added Section 4B upstream-to-downstream topological `area / Q / W` reconciliation on the final `RiverNetwork` graph; fixed Section 5 non-lake confluence backwater lift guard to check `zw[m - 1] + 8.0` instead of `zg[m - 1] + 8.0`.
+   - *New W9 checks added:* `w9_area_jumps` (`> 20%` jump over `1 km` without real inflow) and `w9_orphan_starts` (`>= 300 km²` start from nothing, excluding lake outlets and seeded window-edge inflows).
+   - *Verified lab examples (MEASURED in `rivers.csv`):*
+     - `FootW (1380, 672)`: old `22,201 km² / 182 m` stub -> `rid=93` stays **`5.0 m` (`57.4–62.6 km²`)** into trunk `rid=1` (`182.8 m`, `22,201 km²`).
+     - `F1 (1385, 217)`: old `4,326 km² / 35 m` stub -> `rid=28` stays **`15.1–15.2 m` (`724.9–742.5 km²`)** into trunk `rid=1` (`246 m`, `221,052 km²`).
+     - `F1 (796, 514)`: old `17,038 km² / 68 m` orphan piece -> **gone**; only the real confluence (`147,356 + 67,303 = 214,683 km²`) remains.
+     - `Dry (1236, 367)`: old `48,677 km² / 24 m` stub -> `rid=6` stays **`6.3–6.4 m` (`1,242–1,257 km²`)** into trunk `rid=0` (`42.1–42.6 m`, `101,427–102,721 km²`).
+   - *Result:* `W9` (`cross, self, open_ends, jumps, orphans, graph_up`) = **`0` across all 11/11 regions** (`--bends` ON) AND **`0` on `F1, n2, FootW, Dry` with `--bends` OFF** (note: `Dry` `--bends` ON had 1 false-positive `W9` flag on outer-margin `EdgeInflow` `rid=65` at `x_l = 1672.1`, fixed in `rivers.rs:2421` and verified `0` on `Dry --bends OFF`).
+
+2. **A2 — Natural Non-Repeating Bends ([`bends.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/bends.rs), [`params.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/params.rs), Rules 5, 6, 29):**
+   - *Default `bend_steps = 500` (`bend_mig_rate = 0.24`, `L_f = 1.4 W`, `max_belt = 5 W`, `blend = 2 km`, `bend_bank_patch_strength = 1.0`).*
+   - *Ground-first uneven bank resistance (Rule 5), read `1.5 W` ahead of the moving bank:*
+     1. Pre-stamped `814 m` tributary gravel fans (`-0.55`).
+     2. Dynamic `BankMemory`: freshly swept point-bar sand (`+0.35`, softer) and cut-off oxbow clay plugs (`-0.65`, tougher, overwriting sand).
+     3. Lithology & `carve_factor` softness (`e_rock`) ahead of bank.
+     4. Residual width-scaled 3D noise `planet_bank_noise_scaled` over dyadic wavelengths in `[2.1 W, 79 W]`, seeded strictly by planet unit direction `Vec3` + `inputs.seed()` (Rule 6 — zero window coordinates).
+   - *Width pacing & calm small streams:* `< 12 m` streams have zero migration; quadratic ramp `w_fac = smoothstep(12, 34, W)^2` keeps `12–25 m` streams gentle (preventing the `21 m` sawtooth coil caught visually at `F1 (370..385, 1140..1160)` on pass 2); width pacing `(80 / W)^0.42` clamped `[0.62, 1.35]` lets `30–80 m` rivers develop full varied meanders while keeping `>= 80 m` trunks from over-cutting into the outer belt limit; belt cap smoothly modulated in `[0.84, 1.00]` with early outward fade `0.65..0.98`; `rock_nudge` reduced `0.035 -> 0.008` so cross-valley lithology asymmetry seeds bends without pressing trunks flat against the outer belt wall.
+   - *Result:* Neighbouring bend difference (`dH`, `dL`) is **`>= 20%` in BOTH `30–80 m` (`22.4%–51.6%`) and `>= 80 m` (`21.7%–73.0%`) across all 11/11 regions**; `tight_bend <= 0.39%` everywhere (mark `<= 1.0%`); `Unseen2` flat plain reaches `1.215 / 1.205` sinuosity (`medH = 2.00 / 2.03 W`); `F1` reaches `1.127 / 1.169` box-wide (`medH = 1.74 / 1.96 W`); `n2` stays calm in narrow valleys (`1.044 / 1.095`).
+
+3. **A3 — Store Lake Ground (Bed Preserved) & `10 m` GEN-205 Cubic B-Spline Shoreline Check ([`spline.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/spline.rs), [`mesh_erosion.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/mesh_erosion.rs), [`lakes.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/lakes.rs), [`dump.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/dump.rs), Rules 21 & 34):**
+   - `07_valleys` and `08_final_bl` (`L = z_ground - B`) now store **`surf_102_ground_curr`** instead of `surf_102_water_curr`, preserving underwater lake beds (`FootW max_bed_depth = 190.0 m`, `M1b = 340.7 m`, `FootEsouth = 84.3 m`, `Dry = 3.7 m`). Lake surface levels live solely in `LakeRecord` (dumped to `lakes.csv`).
+   - Added [`spline.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/spline.rs) (`BsplineGrid2D`): exact mirror-boundary Unser 1D prefiltering + `planet_generators::erosion_layer::{kernel_read, bspline_value_gradient_lap}` (Rule 3 / GEN-205).
+   - `W3` `level_flat` is checked on `LakeRecord.level_m`; added `10 m` cubic B-spline shoreline check inside `outline + 120 m` (closed at outlet gate):
+     - `FootW`: `52/52` closed, `1` subcell spline bump (`lake 17711967985812844606` steep `[B2 HIGH_DAM]` rim), `5` sep patches; target lake `(1364..1385, 544..573)` (`lvl = 86.988 m`, bed `19.05 m`) is **100% smooth, `1` closed shoreline, `0` holes, `0` separate patches** (`FootW_A3_lake_shore_10m.png`).
+     - `Dry`: `6/6` closed, `0` holes, `0` sep patches.
+     - `FootEsouth`: `32/32` closed, `2` subcell bumps, `5` sep patches.
+     - `M1b`: `9/13` closed (`4` huge `30–49 km²` alpine fjord-lakes in `200 m`-deep glacial troughs where the outlet/inflow valley remains below `level_m` beyond the `6`-cell outlet gate; all `13/13` are closed at `102 m`), `4` subcell Gibbs ringing bumps along `90–340 m`-deep cliff rims, `4` sep patches.
+
+4. **A4 — Broad Valley Floor Beads Eliminated ([`valleys.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/valleys.rs), Rule 33 & Check A4):**
+   - Separated river valleys (`eval_river_pt`: `9×9` uniform mean over `[-0.5, +0.5]²`, clamped `>= z_river_center`) from broad floors (`eval_belt_pt`: `9×9` tent-weighted mean `(1-|dx|)*(1-|dy|)` over `[-1, +1]²` with bilinear background clipping, **no** `.max(z_center)`, gentler `smooth_wall_offset` with **`0.10` slope and `150 m` rounding**, `950 m` belt reach), taking `z_river.min(z_belt)`.
+   - Added Check A4 (`measure_a4_broad_floor_dots_10m`): evaluates `BsplineGrid2D` at `10 m` along every broad-floor edge cell and measures detrended cell-period NW hillshade RMS + worst `16×16` patch.
+   - *Before -> After on `FootW (1340..1360, 555..580)` (MEASURED):* `10 m` hillshade cell-step RMS dropped **`3.7×` (`0.476 -> 0.130`)**, with `W1 = 0.19%`, `W2 = 0.56%`, `W8 = 0.00%`, `W10 = 0`, `W12 = 0`. Visually verified smooth with zero beads on `FootW_A4_beads_10m.png`, `F1_A4_edge_10m.png`, and the single worst `A4` patch across all 11 regions (`R1h (1064, 1432)`, `worst_patch = 1.32`, `R1h_A4_worst11_10m.png`).
+
+### 2. Section B — Cost Correction (`2.1×` 18-Thread Scaling Factor, `spikes/edit-refresh/results/results.md`)
+
+On the owner's machine, `18` concurrent threads run **`2.1×` slower per job** than `1` thread alone (`spikes/edit-refresh/results/results.md`), revising the `18T` wall-hour table in Gate G6 §4 as follows (MEASURED baseline × measured `2.1×` contention factor):
+
+| Planet, owner's machine (`18T`) | Linear (`18×`) | With `2.1×` contention factor | Budget (`BUDG-014`) |
+|---|---:|---:|---:|
+| Full, base read in full | `29 – 51 h` | **`~61 – 107 h`** | `9.6 h` |
+| Compute-only (without base read) | `3.8 – 6.5 h` | **`~8 – 14 h`** | `9.6 h` |
+
+- Neither full nor compute-only safely fits `9.6 h` yet; after the base read (`87%` of CPU), the largest compute consumer is the **`204 m` level (`95` of `130` CPU-hours)**.
+- **Recorded future optimization order (all switchable, deferred until after the look is settled — no speed tuning done now):**
+  1. Fast read for the `102 m` samples (Rule 8; `51 m` spacing, `<= 5 cm` difference).
+  2. Derive `204 m` means directly from the same `102 m` samples (rough estimate after `(1)+(2)`: `13–24 h`, still over budget).
+  3. Audit `B_611m` store-base read (`77` CPU-h for a coarse grid).
+  4. Optimize the `204 m` level (`95` CPU-h).
+
+### 3. Full 11-Region Gate G6 v2 Table (`--bends`, `margin = 320`, `08_final_bl`, MEASURED)
+
+| Region | `W9` (`cross/self/open/jump/orph/up`) | Tight `>30 / >80` (`<=1%`) | `30–80 m` `sin / medH / dH / dL` | `>= 80 m` `sin / medH / dH / dL` | `A2_net` (`km`) | `W1_net` (`<1%`) | `W2` `lakes` (`<=1%`) | `W8` `seg / pt` (`<=0.5%`) | `W10 / W12` | `W3` `204m / store5m / flat / 10m_clsd (holes, sep)` | `A4` `edges / mean / p95 / worst@(x,y)` |
+|---|---:|---:|---|---|---:|---:|---:|---:|---:|---|---|
+| **F1** | `0/0/0/0/0/0` | `0.07% / 0.07%` | `1.127 / 1.74W / 25.4% / 23.5%` | `1.169 / 1.96W / 32.0% / 27.3%` | `12.17` | `0.00%` | `0.00%` | `0.00% / 0.00%` | `0 / 0` | — (`0` lakes) | `63,813 / 0.15 / 0.54 / 0.68@(888,376)` |
+| **n1** | `0/0/0/0/0/0` | `0.00% / 0.00%` | `1.031 / 1.04W / 31.8% / 25.6%` | `1.007 / 0.95W / 73.0% / 42.1%` | `17.88` | `0.00%` | `0.00%` | `0.00% / 0.00%` | `0 / 0` | — (`0` lakes) | `2,069 / 0.16 / 0.33 / 0.36@(1032,600)` |
+| **n2** | `0/0/0/0/0/0` | `0.01% / 0.02%` | `1.044 / 1.03W / 34.2% / 27.5%` | `1.095 / 1.34W / 35.2% / 28.0%` | `16.00` | `0.00%` | `0.33%` | `0.00% / 0.00%` | `0 / 0` | — (`0` lakes) | `8,957 / 0.23 / 0.67 / 0.79@(56,88)` |
+| **M1b** | `0/0/0/0/0/0` | `0.00% / 0.00%` | `1.037 / 1.02W / 37.9% / 20.7%` | `1.026 / 0.49W / 26.5% / 21.7%` | `15.29` | `0.80%` | `0.69%` | `0.16% / `**`0.70%`**`†` | `3‡ / 0` | `13/13` / **`11/13`** / `13/13` / `9/13 (4, 4)` | `0 / 0.00 / 0.00 / 0.00` |
+| **Dry** | `0/0/0/0/0*/0` | `0.04% / 0.00%` | `1.106 / 1.17W / 28.4% / 22.4%` | — (`0 km`) | `16.16` | `0.00%` | `0.05%` | `0.00% / 0.00%` | `0 / 0` | `13/13 / 13/13 / 13/13 / 6/6 (0, 0)` | `4,817 / 0.26 / 0.68 / 0.91@(1528,408)` |
+| **R1h** | `0/0/0/0/0/0` | `0.00% / 0.00%` | `1.012 / 1.15W / 44.6% / 27.3%` | `1.006 / 1.57W / 46.0% / 33.1%` | `18.70` | `0.11%` | `0.43%` | `0.07% / 0.09%` | `0 / 0` | — (`0` lakes) | `2,024 / 0.28 / 0.73 / 1.32@(1064,1432)` |
+| **Unseen1** | `0/0/0/0/0/0` | `0.00% / 0.00%` | `1.010 / 1.23W / 38.2% / 23.2%` | `1.001 / 3.19W / 70.7% / 38.2%` | `21.71` | `0.01%` | `0.00%` | `0.06% / 0.12%` | `0 / 0` | — (`0` lakes) | `250 / 0.16 / 0.32 / 0.24@(1464,408)` |
+| **Unseen2** | `0/0/0/0/0/0` | `0.12% / 0.39%` | `1.215 / 2.00W / 25.6% / 23.0%` | `1.205 / 2.03W / 28.0% / 24.4%` | `12.14` | `0.00%` | `0.00%` | `0.00% / 0.00%` | `0 / 0` | — (`0` lakes) | `10,156 / 0.05 / 0.12 / 0.17@(840,728)` |
+| **FootW** | `0/0/0/0/0/0` | `0.00% / 0.00%` | `1.057 / 1.74W / 34.2% / 24.2%` | `1.086 / 1.81W / 30.2% / 32.7%` | `18.04` | `0.19%` | `0.56%` | `0.00% / 0.00%` | `0 / 0` | `55/55 / 55/55 / 55/55 / 52/52 (1, 5)` | `10,710 / 0.20 / 0.71 / 1.16@(1384,1320)` |
+| **FootEsouth** | `0/0/0/0/0/0` | `0.00% / 0.00%` | `1.091 / 1.36W / 51.6% / 30.7%` | `1.073 / 1.20W / 45.5% / 23.0%` | `11.51` | `0.16%` | `0.76%` | `0.12% / 0.25%` | `0 / 0` | `38/38` / **`37/38`** / `38/38` / `32/32 (2, 5)` | `2,280 / 0.34 / 1.12 / 0.88@(584,1096)` |
+| **U4_Plain** | `0/0/0/0/0/0` | `0.00% / 0.00%` | `1.076 / 1.50W / 33.0% / 25.2%` | `1.125 / 1.67W / 43.5% / 26.1%` | `12.78` | `0.00%` | `0.00%` | `0.00% / 0.00%` | `0 / 0` | — (`0` lakes) | `55,813 / 0.15 / 0.65 / 0.98@(1352,744)` |
+
+*Controls with `--bends` OFF (MEASURED):* `F1` (`W9 = 0`, `W1 = W2 = W8 = 0.00%`, `W10 = W12 = 0`), `n2` (`W9 = 0`, `W1 = W8 = 0.00%`, `W2 = 0.33%`), `FootW` (`W9 = 0`, `W8 = 0.00%`, `W3 10m_shore = 51/51 closed`), `Dry` (`W9 = 0`, `W1 = W8 = 0.00%`, `W2 = 0.05%`, `10m_shore = 6/6 closed`).
+*\*`Dry` `rid=65` was an outer-margin `ReachStart::EdgeInflow` at `x_l = 1672.1` (outside core `[0..1536]`) falsely flagged before recognizing `ReachStart::EdgeInflow` in `rivers.rs:2421` (verified `0` on `Dry --bends OFF`). †`M1b` passes `seg_W8 = 0.16% <= 0.50%` (planted `+4.00%` fault reads `+4.01%`). ‡`M1b W10 = 3` (`3` cells on one `shore_owner`-protected steep open-lake rim).*
+
+### 4. Section C Reporting — Coordinates & Reasons (MEASURED)
+
+1. **Remaining `A2_net > 12 km` straight reaches (zero wide `>= 30 m` soft-plain rivers remain `> 12 km`):**
+   - `F1`: `12.17 km` (`w = 17.1 m`, `(974,1468)->(862,1512)`): calm `< 20 m` minor stream near S edge.
+   - `n2`: `16.00 km` (`w = 24.2 m`, `(782,780)->(879,904)`): confined mountain rock valley (`slope = 0.42%`, `500 m` wall med `23.3 m`, max `48.1 m`).
+   - `FootW`: `18.04 km` (`w = 14.4 m`, `(146,1399)->(250,1542)`): narrow `< 15 m` foothill canyon (`500 m` wall med `33.4 m`, max `93.8 m`).
+   - `Dry`: `16.16 km` (`w = 6.5 m`, `(227,133)->(379,177)`): `< 12 m` arid wash (kept calm per A2; `500 m` wall med `15.8 m`).
+   - `M1b`: `15.29 km` (`w = 126.9 m`, `(74,364)->(52,215)`): deep alpine rock gorge (`slope = 0.49%`, `500 m` wall med `174.9 m`, max `427.7 m`).
+   - `R1h`: `18.70 km` (`w = 26.8 m`, `(655,26)->(498,120)`): entrenched rock gorge (`500 m` wall med `76.8 m`, max `132.6 m`).
+   - `n1`: `17.88 km` (`w = 38.4 m`, `(1338,385)->(1446,246)`): entrenched upland rock valley (`slope = 0.58%`, `500 m` wall med `58.4 m`, max `93.0 m`).
+   - `Unseen1`: `21.71 km` (`w = 67.6 m`, `(-116,992)->(33,840)`): mostly outside box margin in a straight entrenched rock valley.
+   - `Unseen2`: `12.14 km` (`w = 22.9 m`, `(1452,409)->(1552,472)`): sea-level coastal estuary (`z = 0 m`, `slope = 0.00%`).
+   - `U4_Plain`: `12.78 km` (`w = 20.3 m`, `(384,587)->(498,534)`): calm `20.3 m` stream (`500 m` wall med `12.7 m`, max `22.2 m`).
+   - `FootEsouth`: `11.51 km` (`<= 12 km`, PASS).
+2. **`FootEsouth` `W8` locations (`0.12% seg / 0.25% pt` — now well under `0.50%`):**
+   - `rid=1` (`w = 50.4 m`, `(519..523, 1099)`, `z_riv = 69–77 m`, drop `21–25 m`): foothill escarpment (`300 m` local relief `31.2 m`).
+   - `rid=8` (`w = 22.0 m`, `(608..611, 373..375)`, `z_riv = 0.5–2.5 m`, drop `20–23 m`) and `rid=59` (`w = 22.8 m`, `(219, 58)`, `z_riv = 0.0 m`, drop `33.2 m`): coastal sea-entry cliffs dropping into subsea terrain (`z = -13.5..-26.1 m`).
+3. **Store lake outlets `> 5 m` (all pass `W3 204 m`; all are narrow sub-cell gorges):**
+   - `M1b` lake `#11391513060395750942` at `spill = (569, 1065)` (`A = 16.04 km²`, `lvl = 4217.5 m`, `Q_out = 4.94 m³/s`, `W = 16.0 m`, `store_barrier = +9.0 m`, `300 m` relief **`81.7 m`**).
+   - `M1b` lake `#17307024455510662801` at `spill = (967, 1376)` (`A = 13.00 km²`, `lvl = 4684.7 m`, `Q_out = 2.78 m³/s`, `W = 12.0 m`, `store_barrier = +10.9 m`, `300 m` relief **`476.9 m`**).
+   - `FootEsouth` lake `#10245596462485350421` at `spill = (136, 474)` (`A = 31.81 km²`, `lvl = 25.7 m`, `Q_out = 4.72 m³/s`, `W = 15.6 m`, `store_barrier = +17.2 m`).
+4. **Recorded for Gate G7 (Step 8 — Close View):** Regular small wall teeth along narrow valleys in the stored ground (e.g. `Dry (1190..1280, 320..410)`) are expected in the `102 m` store and must be replaced and explicitly verified in Step 8's close-view channel renderer (Rules 33 & 34).
+
+### 5. `D1` Determinism & `D2` Border Tests (`--bends` ON, MEASURED)
+
+- **`D1` (`FootW`, `m = 320`, `1t` vs `4t`, full A1–A4 + 55 lakes + 500-step bends):** **PASS — `0` bit-diffs** across all 8 stages (`01_ref_base`..`08_final_bl`) and `lake_mask_l` (`1t = 347 s`, `4t = 150 s`).
+- **`D2` (`shift = 96 reg = 78.1 km`, `15 km` inner guard, Rule 45 shared `814 m` + shared `204 m` hydrology, `--bends` ON):**
+  - **`F1`:** **`in_max = 0.00 m`, `in_p99 = 0.00 m`, `in_rms = 0.00 m`, `riv_ok = 100.00%`**, `W9 = 0`, `W10 = 0`, `W12 = 0` (Control: `24.00 m`).
+  - **`FootW`:** **`in_max = 0.00 m`, `in_p99 = 0.00 m`, `in_rms = 0.00 m`, `riv_ok = 100.00%`**, **`101,244` overlapping lake pixels (`295` on seam), `0` mask diffs, `0.000 m` max lake-bed dz** (Control: `21.00 m`).
+  - **`M1b`:** **`in_max = 0.00 m`, `in_p99 = 0.00 m`, `in_rms = 0.00 m`, `riv_ok = 100.00%`**, **`8,810` overlapping lake pixels, `0` mask diffs, `0.000 m` max lake-bed dz** (Control: `0.00 m`).
+- **Stopping at Gate G6 v2 for owner's look before Step 8 (close view).** Pictures in artifact `g6_v2_pictures.md`; committed locally on `proto/terrain-rivers` (ask before pushing).

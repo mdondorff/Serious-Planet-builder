@@ -175,31 +175,37 @@ pub struct Params {
     pub bend_smooth_m: f64,
     /// Rule 29 bends: upstream curvature memory decay in channel widths (Spec v19 starting value: 1.4).
     pub bend_upstream_fade_w: f64,
-    /// Rule 29 bends: simulated migration steps (Spec v19 starting value: 220).
+    /// Rule 29 bends: simulated migration steps (Spec v20 owner-approved default: 500).
     pub bend_steps: usize,
-    /// Rule 29 bends: maximum meander belt half-width in channel widths each side (Spec v19 starting value: 5.0).
+    /// Rule 29 bends: maximum meander belt half-width in channel widths each side (Spec v20 starting value: 5.0).
     pub bend_max_belt_w: f64,
-    /// Rule 29 bends: bank/floor transition blend distance along the valley (m; Spec v19 starting value: 2000 m).
+    /// Rule 29 bends: bank/floor transition blend distance along the valley (m; Spec v20 starting value: 2000 m).
     pub bend_bank_blend_m: f64,
-    /// Rule 29/31 bends: bank-to-bank self-contact cutoff threshold in channel widths (Spec v19 starting value: 1.3).
+    /// Rule 29/31 bends: bank-to-bank self-contact cutoff threshold in channel widths (Spec v20 starting value: 1.3).
     pub bend_cutoff_bank_w: f64,
     /// Rule 38 bends: rock/erodibility influence strength (0.0 = uniform factor 1, 1.0 = full physical lithology driver).
     pub bend_rock_strength: f64,
+    /// Rule 5/29 bends: uneven bank resistance strength (clay plugs, fresh bars, fans, residual planet-seeded noise; 0.0 = off).
+    pub bend_bank_patch_strength: f64,
     /// Rule 29 bends: dimensionless lateral migration rate per step.
     pub bend_mig_rate: f64,
-    /// Rule 28 river network minimum drainage area (m^2; Spec v19: 50 km^2).
+    /// Rule 28 river network minimum drainage area (m^2; Spec v20: 50 km^2).
     pub river_net_min_area_m2: f64,
-    /// Rule 30 river valley-bottom fit maximum lateral shift (m; Spec v19: 460 m).
+    /// Rule 30 river valley-bottom fit maximum lateral shift (m; Spec v20: 460 m).
     pub river_fit_max_shift_m: f64,
     /// Rule 33 analytical valley wall search reach (m; Rule 1 weight uses 2500 m).
     pub valley_reach_m: f64,
-    /// Rule 33 analytical valley wall slope (m/m; 0.45 ~= 24.2 deg).
+    /// Rule 33 analytical valley wall slope for river valleys (m/m; 0.45 ~= 24.2 deg).
     pub valley_wall_slope: f64,
-    /// Rule 33 valley foot rounding radius (m; Spec v19: 30 m each side).
+    /// Rule 33 valley foot rounding radius for river valleys (m; Spec v20: 30 m each side).
     pub valley_foot_round_m: f64,
-    /// 814 m Voronoi erosion parameters (Spec v19 Rule 23).
+    /// Rule 33 broad meander-floor edge slope in the 102 m store (Spec v20 A4: 0.10).
+    pub belt_wall_slope: f64,
+    /// Rule 33 broad meander-floor edge rounding radius in the 102 m store (Spec v20 A4: 150 m).
+    pub belt_wall_round_m: f64,
+    /// 814 m Voronoi erosion parameters (Spec v20 Rule 23).
     pub mesh_814: MeshLevelParams,
-    /// 204 m Voronoi erosion parameters (Spec v19 Rule 23).
+    /// 204 m Voronoi erosion parameters (Spec v20 Rule 23).
     pub mesh_204: MeshLevelParams,
 }
 
@@ -216,7 +222,7 @@ impl Default for Params {
             fixed_river_min_m2: 300.0e6,
             river_floor_full_m: 306.0,
             river_floor_fade_m: 816.0,
-            margin_204_cells: 74, // ~15.1 km (Spec v19 Rule 45: 15 km overlap)
+            margin_204_cells: 74, // ~15.1 km (Spec v20 Rule 45: 15 km overlap)
             mls_r_814_to_204: 4.0,
             mls_r_204_to_102: 2.4,
             basin_cross_max_m: 150.0,
@@ -245,17 +251,20 @@ impl Default for Params {
             bend_min_width_m: 12.0,
             bend_smooth_m: 480.0,
             bend_upstream_fade_w: 1.4,
-            bend_steps: 220,
+            bend_steps: 500,
             bend_max_belt_w: 5.0,
             bend_bank_blend_m: 2000.0,
             bend_cutoff_bank_w: 1.3,
             bend_rock_strength: 1.0,
-            bend_mig_rate: 0.23,
+            bend_bank_patch_strength: 1.0,
+            bend_mig_rate: 0.24,
             river_net_min_area_m2: 50.0e6,
             river_fit_max_shift_m: 460.0,
             valley_reach_m: 800.0,
             valley_wall_slope: 0.45,
             valley_foot_round_m: 30.0,
+            belt_wall_slope: 0.10,
+            belt_wall_round_m: 150.0,
             mesh_814: MeshLevelParams {
                 rounds: 4,
                 steps: 5,

@@ -95,6 +95,32 @@ pub fn write_run_dump(
             std::fs::write(dir.join("belts.csv"), bcsv).map_err(|e| format!("write belts.csv: {e}"))?;
         }
     }
+    if let Some(lrep) = run.lake_report.as_ref() {
+        if !lrep.w3_lakes.is_empty() {
+            let mut lcsv = String::from(
+                "lake_id,state,level_m,area_km2,inflows,spill_x_l,spill_y_l,max_bed_depth_m,outlet_204_ok,shore10m_closed,shore10m_holes,shore10m_sep\n",
+            );
+            for lk in &lrep.w3_lakes {
+                let _ = writeln!(
+                    lcsv,
+                    "{},{},{:.3},{:.3},{},{:.2},{:.2},{:.2},{},{},{},{}",
+                    lk.id,
+                    lk.state.tag(),
+                    lk.level_m,
+                    lk.area_km2,
+                    lk.inflow_count,
+                    lk.spill_x_l,
+                    lk.spill_y_l,
+                    lk.max_bed_depth_m,
+                    u8::from(lk.outlet_connected),
+                    u8::from(lk.shore10m_closed),
+                    lk.shore10m_subcell_holes,
+                    lk.shore10m_separate_patches,
+                );
+            }
+            std::fs::write(dir.join("lakes.csv"), lcsv).map_err(|e| format!("write lakes.csv: {e}"))?;
+        }
+    }
 
     // Identity & timing metadata (HR6, HR7)
     let mut meta = String::new();
