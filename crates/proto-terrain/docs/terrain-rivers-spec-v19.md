@@ -1,6 +1,6 @@
 # Spec: terrain without grid artifacts, one river network, editable rivers and lakes
 
-**Version 18, 2026-12-29. Released by the owner, valid.** Proven as far as the lab can (part 6). Since version 17: beds without gaps (25), and smooth courses before bends (29, step 6); reasons in `claude/zipper-cause-and-fix.md`. Part 7 says where each rule of version 13 went (`claude/archive-spec-terrain-rivers-v13.md`). Lab numbers are in the project's findings documents. State of the branch and first tasks: `claude/handover-terrain-rivers-v14.md`.
+**Version 19, 2026-12-31. Released by the owner, valid.** Proven as far as the lab can (part 6). Since version 18: no second 204 m pass (45; reasons in `claude/g5-second-review-2026-12-30.md`), and cost is judged without the owner's machine (C1). Part 7 says where each rule of version 13 went (`claude/archive-spec-terrain-rivers-v13.md`). Lab numbers are in the project's findings documents. State of the branch and first tasks: `claude/handover-terrain-rivers-v14.md`.
 
 **How it stays small.** A new fault is first explained by an existing rule, or becomes a check. A change is merged into existing text and replaces words instead of adding them. A new rule is the last resort. Every change raises the version.
 
@@ -60,7 +60,7 @@ They hold in every stage. Most faults found in the lab broke one of them.
 ```
 terrain function
  → base, read finely → water plan → erosion 814 m → bends of large rivers
- → erosion 204 m → river steps (fit, joins, levels, lakes, sediment) → erosion 204 m again with these rivers
+ → erosion 204 m → river steps (fit, joins, levels, lakes, sediment)
  → valleys cut last → store 102 m
  → at view time: crests, valleys, local relief, banks, channel
 ```
@@ -126,9 +126,11 @@ terrain function
 44. An edit bakes only what it changes. Undo gives back the same bits.
 
 ### 3.8 Tiles
-45. **Along rivers once, ground per tile.** The 814 m level is solved once per landmass, with the sea as border. Everything that runs along a river (bends, fit, joins, levels, which lakes are cut open) runs once for the whole river. Tiles of the 204 m level overlap by 15 km and only compute ground: once before the river steps, once after. A tile's edge is not an exit; hollows are solved in one shared graph. Inflow enters at the real stream. main already has a landmass solver for its square grid (GEN-147, GEN-149, ADR 0112) and fixed tiles (ADR 0119); use the same ideas.
+45. **Along rivers once, ground per tile.** The 814 m level is solved once per landmass, with the sea as border. Everything that runs along a river (bends, fit, joins, levels, which lakes are cut open) runs once for the whole river. Tiles of the 204 m level overlap by 15 km and only compute ground, once, before the river steps. A tile's edge is not an exit; hollows are solved in one shared graph. Inflow enters at the real stream. main already has a landmass solver for its square grid (GEN-147, GEN-149, ADR 0112) and fixed tiles (ADR 0119); use the same ideas.
 
-**Budgets:** frame time and terrain memory as today (BUDG-003, BUDG-005; at most 25 % more per fine tile, TEST-248), planet bake at most 12 GB, about 60 bytes per mesh point for the largest landmass (143 million points). Height bounds of hidden tiles must include the valleys.
+**Budgets,** judged by C1:
+- **Streaming:** at most 25 % more processor time per fine tile than main (TEST-248), also seen from afar; tiles, drawn points, stored bytes and work per pixel as today; no tile reloaded on a turn and back (TEST-256, TEST-257). Height bounds of hidden tiles must include the valleys.
+- **Generation:** the whole planet within terrain's 9.6 h (BUDG-014) and 12 GB, about 60 bytes per mesh point for the largest landmass (143 million points); terrain memory as today (BUDG-005).
 
 ---
 
@@ -159,7 +161,7 @@ Same definitions for today's chain and the new one. River lines of 200 km² and 
 | W12 | 1, 4 | **New.** Walls of fill: neighbours in the store differ by 4 m more than the ground without fill, 0.5 km from rivers, 0.8 km or longer | none |
 | D1 | 6 | Bit-equal across threads, runs, systems | exact |
 | D2 | 45 | Difference at tile borders | exact, or see G2 |
-| C1 | | Processor time, peak memory, frame time | reported; budgets above |
+| C1 | 8, 45 | Cost without the owner's machine: ratios to main in the same run, and counts. Generation: processor time per stage, base read without cache, scaled to the planet's land. Streaming: time per tile, counts. Peak memory | budgets in 3.8; unclear is a finding, not a pass. Real machine before promotion |
 
 ### Harness
 - **One command** bakes a region and writes heights after every stage (fine function, base, prepared base, 814 m, 204 m, valleys, today's chain, stored and read back, fine crops), as pictures and as plain numbers, with commit, parameters, seed and region. Side data: water, lakes, river graph, drainage area.
@@ -200,12 +202,12 @@ Regional cells (12288 per face, 814 m), inclusive. All rows except the U rows ha
 |---|---|---|
 | 1 | Harness with today's chain | G0: today's known faults are measured and visible. Done |
 | 2 | Base fix (7), K5 and K7 unchanged | G1: A1 at the base and after K7. Done, owner's look pending |
-| 3 | Rough solver, memory per point, borders | G2, below. Done for the choice of solver; second ground pass and a lake on the border still open, due at G5 |
+| 3 | Rough solver, memory per point, borders | G2, below. Done |
 | 4 | Erosion on the mesh with exits and basins (10 to 12, 23 to 27) | G3: A1 to A3, R1 without lakes; W1, W2 reported |
 | 5 | Lakes (13 to 22) | G4: W3, W12, D1; one outlet with several inflows shown; number of lakes and river length in lakes before and after sediment; relief with lakes, without, and before erosion |
-| 6 | Smooth courses (29) first, then rivers and valleys (28, 30 to 34), K7 off | G5: W1, W2, W8 to W10 in all regions with lakes, D2, frame time |
-| 7 | Bends (29) | G6: owner's look on F1 and n2 |
-| 8 | Close view (35 to 40) | G7: W4 to W7, W11, A4, owner's look, frame time |
+| 6 | Smooth courses (29) first, then rivers and valleys (28, 30 to 34), K7 off | G5: W1, W2, W8 to W10 in all regions with lakes, D2. Done |
+| 7 | Bends (29) | G6: owner's look on F1 and n2, C1 for generation |
+| 8 | Close view (35 to 40): plain version with its cost first, then look, then speed | G7: W4 to W7, W11, A4, owner's look, C1 |
 | 9 | Editing (41 to 44) | G8: preview against bake, locks, undo, incremental equals fresh |
 
 - After G3, meet the new regions once.
@@ -217,7 +219,7 @@ Regional cells (12288 per face, 814 m), inclusive. All rows except the U rows ha
 
 ### Traps in how to work
 - Judge every stage, not only the last, and before the safety nets have run.
-- Do not tune on the regions used as proof, and do not claim speed from the lab.
+- Do not tune on the regions used as proof, and do not claim speed on the owner's machine from C1.
 - Do not bake a box on top of its finished neighbour.
 - Do not raise the cut limit to meet the uphill mark, and do not add noise or average rotated runs against patterns.
 - Look at 1 to 20 m per pixel, with an exact read (3), with **and** without local relief.
@@ -262,8 +264,8 @@ Details: `claude/hand-over-rule-and-bend-trial.md`.
 
 | Rule | Shown in the lab | Left for real code, and where |
 |---|---|---|
-| 1 | Bank level, valley, floors and fill in 12 regions; cost per tile | bank strip on small steep streams (G7); time on the real machine (G5) |
-| 2 | Second copy of the valley floor removed, result better | rivers run once across tiles, second ground pass (G5) |
+| 1 | Bank level, valley, floors and fill in 12 regions; cost per tile | bank strip on small steep streams (G7); cost (G7), real machine (promotion) |
+| 2 | Second copy of the valley floor removed, result better | – |
 | 3 | Crests with rivers, 23 places in 12 regions: imprint at most 0.09 (mark 0.1), no visible grid | the same in the renderer (G7) |
 | 4 | Fill limited by rim and lowest water in 12 regions | evaporation for hollows after erosion (G4) |
 | 5 | Shaped floors | carving by rock (G7) |
@@ -349,5 +351,5 @@ An independent reading against version 13 found 41 lost or weakened conditions; 
 | ED5, ED6 | 44 |
 | ED7 | 43 |
 | ED8 | 42 |
-| TB1 to TB5 | 45; second pass open, see 6 |
+| TB1 to TB5 | 45; second pass dropped |
 | 2.11: variety, no hard edges | 5, 1 |

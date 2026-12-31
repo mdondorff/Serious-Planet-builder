@@ -148,6 +148,7 @@ pub fn load_or_build_coarse_exits(
     let chunk = total.div_ceil(threads).max(1);
     let face_stride = n * n;
 
+    let t_base_exits = Instant::now();
     std::thread::scope(|s| {
         for (ci, (((zc, kc), uc), rc)) in z
             .chunks_mut(chunk)
@@ -175,6 +176,8 @@ pub fn load_or_build_coarse_exits(
             });
         }
     });
+    crate::cost_audit::add_ns(&crate::cost_audit::C1.base_coarse_exits_ns, t_base_exits);
+    crate::cost_audit::add_cnt(&crate::cost_audit::C1.base_coarse_exits_samples, total as u64);
 
     let z_init = z.clone();
     let cell_area_m2 = (4.0 * std::f64::consts::PI * SEED_WORLD_RADIUS_M * SEED_WORLD_RADIUS_M) / total as f64;

@@ -38,6 +38,63 @@ pub fn write_run_dump(
         write_f32_le(&dir.join("river_area_km2.f32"), &area_km2)?;
         std::fs::write(dir.join("river_mask.u8"), &h.river_mask).map_err(|e| format!("write river_mask.u8: {e}"))?;
     }
+    if let Some(net) = run.river_net.as_ref() {
+        let x0f = run.x0 as f64;
+        let y0f = run.y0 as f64;
+        let wf = run.w as f64;
+        let hf = run.h as f64;
+        let mut rcsv = String::from("reach_id,pt_idx,x_l,y_l,width_m,area_km2,z_water_m,z_bank_m,near_cutoff,has_widened_floor\n");
+        for reach in &net.reaches {
+            let mut touches = false;
+            for pt in &reach.pts {
+                let xl = pt.x102 - x0f;
+                let yl = pt.y102 - y0f;
+                if xl >= -50.0 && xl <= wf + 50.0 && yl >= -50.0 && yl <= hf + 50.0 {
+                    touches = true;
+                    break;
+                }
+            }
+            if !touches {
+                continue;
+            }
+            let wf_flag = u8::from(reach.has_widened_floor);
+            for (pi, pt) in reach.pts.iter().enumerate() {
+                let _ = writeln!(
+                    rcsv,
+                    "{},{},{:.3},{:.3},{:.2},{:.2},{:.2},{:.2},{},{}",
+                    reach.id,
+                    pi,
+                    pt.x102 - x0f,
+                    pt.y102 - y0f,
+                    pt.width_m,
+                    pt.area_m2 * 1.0e-6,
+                    pt.z_water,
+                    pt.z_bank,
+                    u8::from(pt.near_cutoff),
+                    wf_flag,
+                );
+            }
+        }
+        std::fs::write(dir.join("rivers.csv"), rcsv).map_err(|e| format!("write rivers.csv: {e}"))?;
+        if !net.belt_segs.is_empty() {
+            let mut bcsv = String::from("reach_id,x0_l,y0_l,x1_l,y1_l,hw0_m,hw1_m,zb0_m,zb1_m\n");
+            for seg in &net.belt_segs {
+                let x0l = seg.x0 - x0f;
+                let y0l = seg.y0 - y0f;
+                let x1l = seg.x1 - x0f;
+                let y1l = seg.y1 - y0f;
+                if x0l.max(x1l) < -50.0 || x0l.min(x1l) > wf + 50.0 || y0l.max(y1l) < -50.0 || y0l.min(y1l) > hf + 50.0 {
+                    continue;
+                }
+                let _ = writeln!(
+                    bcsv,
+                    "{},{:.3},{:.3},{:.3},{:.3},{:.2},{:.2},{:.2},{:.2}",
+                    seg.reach_id, x0l, y0l, x1l, y1l, seg.hw0_m, seg.hw1_m, seg.zb0_m, seg.zb1_m,
+                );
+            }
+            std::fs::write(dir.join("belts.csv"), bcsv).map_err(|e| format!("write belts.csv: {e}"))?;
+        }
+    }
 
     // Identity & timing metadata (HR6, HR7)
     let mut meta = String::new();

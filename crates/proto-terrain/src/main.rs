@@ -8,7 +8,9 @@
 //!   proto-terrain check-det --region <NAME> [--margin 200] [--fine-base] [--mesh]
 
 mod base_cache;
+mod bends;
 mod control;
+mod cost_audit;
 mod dump;
 mod fine_base;
 mod lakes;
@@ -164,6 +166,7 @@ fn try_load_control(ctrl_root: &Path, reg: RegionDef, margin: usize, w: usize, h
         lake_mask_l,
         lake_count: 0,
         lake_report: None,
+        river_net: None,
         total_s: 0.0,
     })
 }
@@ -207,7 +210,10 @@ fn parse_params(args: &[String]) -> Result<Params, String> {
         params.switches.lakes = has_flag(args, "--lakes");
         params.switches.smooth_courses = has_flag(args, "--smooth-courses");
         params.switches.analytical_valleys = has_flag(args, "--valleys");
-        params.switches.second_204_pass = has_flag(args, "--pass2-204");
+        params.switches.meanders = has_flag(args, "--bends") || has_flag(args, "--meanders");
+    }
+    if let Some(rs) = arg_val(args, "--bend-rock-strength") {
+        params.bend_rock_strength = rs.parse().map_err(|_| format!("bad --bend-rock-strength `{rs}`"))?;
     }
     if let Some(a) = arg_val(args, "--lake-age-post") {
         params.lake_age_post_m = a.parse().map_err(|_| format!("bad --lake-age-post `{a}`"))?;
@@ -263,9 +269,7 @@ fn cmd_bake(args: &[String]) -> Result<(), String> {
         let mut all_hydros = Vec::with_capacity(run.stages.len());
         let has_lakes = run.lake_mask_l.iter().any(|&v| v != 0);
         for st in &run.stages {
-            let lm = if has_lakes
-                && (st.id == "06_lakes" || st.id == "06b_pass2_204" || st.id == "07_valleys" || st.id == "08_final_bl")
-            {
+            let lm = if has_lakes && (st.id == "06_lakes" || st.id == "07_valleys" || st.id == "08_final_bl") {
                 Some(run.lake_mask_l.as_slice())
             } else {
                 None
@@ -525,6 +529,15 @@ fn cmd_w8_prove(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_cost_audit(args: &[String]) -> Result<(), String> {
+    let region_sel = arg_val(args, "--region").unwrap_or_else(|| "M1b".into());
+    let margin: usize = arg_val(args, "--margin").and_then(|s| s.parse().ok()).unwrap_or(320);
+    let cache_dir = PathBuf::from(arg_val(args, "--cache").unwrap_or_else(|| "target/proto-cache-c1-empty".into()));
+    let phase = arg_val(args, "--phase").unwrap_or_else(|| "all".into());
+    let names: Vec<&str> = region_sel.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    crate::cost_audit::run_cost_audit(&names, margin, &cache_dir, &phase)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let res = match args.first().map(String::as_str) {
@@ -538,7 +551,8 @@ fn main() {
         Some("border") => cmd_border(&args[1..]),
         Some("check-det") => cmd_check_det(&args[1..]),
         Some("w8-prove") => cmd_w8_prove(&args[1..]),
-        _ => Err("usage: proto-terrain <draw-unseen|mem-audit|bake|border|check-det|w8-prove> [options]".into()),
+        Some("cost-audit") => cmd_cost_audit(&args[1..]),
+        _ => Err("usage: proto-terrain <draw-unseen|mem-audit|bake|border|check-det|w8-prove|cost-audit> [options]".into()),
     };
     if let Err(e) = res {
         eprintln!("error: {e}");

@@ -28,6 +28,7 @@ struct ValleySeg {
     is_lake_outlet: bool,
     is_outlet_near_lake: bool,
     outlet_lake_idx: u32,
+    is_belt: bool,
 }
 
 /// Summary statistics of `cut_analytical_valleys_102`.
@@ -126,9 +127,14 @@ pub fn cut_analytical_valleys_102(
         return (z_ground, z_water, ValleyCutStats::default());
     }
 
-    let r_reach_m = params.valley_reach_m; // 800 m (C^2 quadratic wall climbs smoothly above alpine cliffs)
+    let max_belt_hw = net
+        .belt_segs
+        .iter()
+        .map(|b| b.hw0_m.max(b.hw1_m))
+        .fold(0.0f64, f64::max);
+    let r_reach_m = params.valley_reach_m;
     let r_reach_c = r_reach_m / cell_m;
-    let pad_c = libm::ceil(r_reach_c) as f64 + 2.0;
+    let pad_c = libm::ceil((r_reach_m + max_belt_hw) / cell_m) as f64 + 2.0;
 
     // Collect river segments overlapping this tile's padded bounding box
     let tx0 = x0 as f64 - pad_c;
@@ -169,14 +175,45 @@ pub fn cut_analytical_valleys_102(
                 is_lake_outlet: is_outlet_reach,
                 is_outlet_near_lake: is_outlet_reach && a.s_m < 500.0,
                 outlet_lake_idx: outlet_li,
+                is_belt: false,
             });
         }
+    }
+    // Rule 29 & Rule 34: widened meander-belt valley floors live in the 102 m store at bank height
+    for bs in &net.belt_segs {
+        if bs.x0.max(bs.x1) < tx0
+            || bs.x0.min(bs.x1) > tx1
+            || bs.y0.max(bs.y1) < ty0
+            || bs.y0.min(bs.y1) > ty1
+        {
+            continue;
+        }
+        let ds_m = (libm::hypot(bs.x1 - bs.x0, bs.y1 - bs.y0) * cell_m).max(1.0);
+        segs.push(ValleySeg {
+            x0: bs.x0,
+            y0: bs.y0,
+            x1: bs.x1,
+            y1: bs.y1,
+            zb0: bs.zb0_m,
+            zb1: bs.zb1_m,
+            w0: 2.0 * bs.hw0_m,
+            w1: 2.0 * bs.hw1_m,
+            a0: 0.0,
+            a1: 0.0,
+            ds_m,
+            is_lake_outlet: false,
+            is_outlet_near_lake: false,
+            outlet_lake_idx: u32::MAX,
+            is_belt: true,
+        });
     }
     if segs.is_empty() {
         return (z_ground, z_water, ValleyCutStats::default());
     }
 
-    // Build uniform spatial bin index (`bin_c = 6` cells = 612 m) over the padded tile
+    // Build uniform spatial bin index (`bin_c = 6` cells = 612 m) over the padded tile.
+    // Belt segments expand their own bin footprints by `hw_max / cell_m` so any pixel within
+    // `hw_belt + r_reach_m` always sees them while keeping normal river queries compact.
     let bin_c = 6.0_f64;
     let bx0 = libm::floor(tx0 / bin_c) as isize;
     let by0 = libm::floor(ty0 / bin_c) as isize;
@@ -188,10 +225,11 @@ pub fn cut_analytical_valleys_102(
 
     let mut cnt = vec![0u32; nbins];
     for sg in &segs {
-        let sx0 = (libm::floor(sg.x0.min(sg.x1) / bin_c) as isize - bx0).clamp(0, bw as isize - 1) as usize;
-        let sx1 = (libm::floor(sg.x0.max(sg.x1) / bin_c) as isize - bx0).clamp(0, bw as isize - 1) as usize;
-        let sy0 = (libm::floor(sg.y0.min(sg.y1) / bin_c) as isize - by0).clamp(0, bh as isize - 1) as usize;
-        let sy1 = (libm::floor(sg.y0.max(sg.y1) / bin_c) as isize - by0).clamp(0, bh as isize - 1) as usize;
+        let hw_c = if sg.is_belt { 0.5 * sg.w0.max(sg.w1) / cell_m } else { 0.0 };
+        let sx0 = (libm::floor((sg.x0.min(sg.x1) - hw_c) / bin_c) as isize - bx0).clamp(0, bw as isize - 1) as usize;
+        let sx1 = (libm::floor((sg.x0.max(sg.x1) + hw_c) / bin_c) as isize - bx0).clamp(0, bw as isize - 1) as usize;
+        let sy0 = (libm::floor((sg.y0.min(sg.y1) - hw_c) / bin_c) as isize - by0).clamp(0, bh as isize - 1) as usize;
+        let sy1 = (libm::floor((sg.y0.max(sg.y1) + hw_c) / bin_c) as isize - by0).clamp(0, bh as isize - 1) as usize;
         for by in sy0..=sy1 {
             for bx in sx0..=sx1 {
                 cnt[by * bw + bx] += 1;
@@ -205,10 +243,11 @@ pub fn cut_analytical_valleys_102(
     let mut bin_idx = vec![0u32; bin_off[nbins] as usize];
     let mut cur = bin_off[..nbins].to_vec();
     for (i, sg) in segs.iter().enumerate() {
-        let sx0 = (libm::floor(sg.x0.min(sg.x1) / bin_c) as isize - bx0).clamp(0, bw as isize - 1) as usize;
-        let sx1 = (libm::floor(sg.x0.max(sg.x1) / bin_c) as isize - bx0).clamp(0, bw as isize - 1) as usize;
-        let sy0 = (libm::floor(sg.y0.min(sg.y1) / bin_c) as isize - by0).clamp(0, bh as isize - 1) as usize;
-        let sy1 = (libm::floor(sg.y0.max(sg.y1) / bin_c) as isize - by0).clamp(0, bh as isize - 1) as usize;
+        let hw_c = if sg.is_belt { 0.5 * sg.w0.max(sg.w1) / cell_m } else { 0.0 };
+        let sx0 = (libm::floor((sg.x0.min(sg.x1) - hw_c) / bin_c) as isize - bx0).clamp(0, bw as isize - 1) as usize;
+        let sx1 = (libm::floor((sg.x0.max(sg.x1) + hw_c) / bin_c) as isize - bx0).clamp(0, bw as isize - 1) as usize;
+        let sy0 = (libm::floor((sg.y0.min(sg.y1) - hw_c) / bin_c) as isize - by0).clamp(0, bh as isize - 1) as usize;
+        let sy1 = (libm::floor((sg.y0.max(sg.y1) + hw_c) / bin_c) as isize - by0).clamp(0, bh as isize - 1) as usize;
         for by in sy0..=sy1 {
             for bx in sx0..=sx1 {
                 let b = by * bw + bx;
@@ -343,6 +382,8 @@ pub fn cut_analytical_valleys_102(
         let mut sum_zb = 0.0f64;
         let mut min_wall_offset = f64::INFINITY;
         let mut min_raw_valley = f64::INFINITY;
+        let mut min_belt_valley = f64::INFINITY;
+        let mut trib_guard_z = f64::NEG_INFINITY;
 
         for &si in cand {
             let sg = &segs_ref[si as usize];
@@ -357,16 +398,39 @@ pub fn cut_analytical_valleys_102(
             let dx_m = (gx - (sg.x0 + t * vx)) * cell_m;
             let dy_m = (gy - (sg.y0 + t * vy)) * cell_m;
             let d2_m = dx_m * dx_m + dy_m * dy_m;
+            let w_m = sg.w0 + t * (sg.w1 - sg.w0);
+            let zb = sg.zb0 + t * (sg.zb1 - sg.zb0);
+
+            if sg.is_belt {
+                // Rule 29 & Rule 33/34: widened meander-belt valley floor at bank height, rising with the
+                // same C^2 quadratic-steepening valley wall past `hw_belt` (`> 2,400 m` before `r_reach_m` -> zero cutoff cliffs).
+                let hw_belt = 0.5 * w_m;
+                let max_r = hw_belt + r_reach_m;
+                if d2_m >= max_r * max_r {
+                    continue;
+                }
+                let d_m = d2_m.sqrt();
+                let wall_off = smooth_wall_offset(d_m, hw_belt, 60.0, s_wall, r_reach_m);
+                let bv = zb + wall_off;
+                if bv < min_belt_valley {
+                    min_belt_valley = bv;
+                }
+                continue;
+            }
+
             if d2_m >= r_reach2_m {
                 continue;
             }
             let d_m = d2_m.sqrt();
-            let w_m = sg.w0 + t * (sg.w1 - sg.w0);
             let a_m2 = sg.a0 + t * (sg.a1 - sg.a0);
-            let zb = sg.zb0 + t * (sg.zb1 - sg.zb0);
 
-            // Rule 1 distance to bank (`e = 0` inside channel) and exact Spec v18 line 250 weight
+            // Rule 1 distance to bank (`e = 0` inside channel) and exact Spec v19 weight
             let e_m = (d_m - 0.5 * w_m).max(0.0);
+            // Continuous 3% tributary protection envelope (never creates a step jump; prevents belts from undercutting higher tributaries)
+            let g_z = zb - 0.5 - 0.03 * e_m;
+            if g_z > trib_guard_z {
+                trib_guard_z = g_z;
+            }
             let f_reach = (1.0 - e_m * inv_2500).max(0.0);
             if f_reach > 0.0 {
                 let denom = e_m * e_m + 144.0;
@@ -375,7 +439,7 @@ pub fn cut_analytical_valleys_102(
                 sum_zb += wt * zb;
             }
 
-            // Spec v18 line 251: wall starts at half a width, at least 35 m for >= 12 m rivers, >= 200 km^2 rivers,
+            // Spec v19: wall starts at half a width, at least 35 m for >= 12 m rivers, >= 200 km^2 rivers,
             // and open lake outlets; scales cleanly down to 16 m for small steep headwater streams (no ledge).
             let min_foot = if sg.is_lake_outlet || a_m2 >= min_area_full_foot {
                 35.0
@@ -393,11 +457,18 @@ pub fn cut_analytical_valleys_102(
             }
         }
 
-        if !min_wall_offset.is_finite() || sum_w <= 0.0 {
-            return f64::INFINITY;
-        }
-        let z_bank_mean = sum_zb / sum_w;
-        (z_bank_mean + min_wall_offset).min(min_raw_valley + 0.5)
+        let river_v = if min_wall_offset.is_finite() && sum_w > 0.0 {
+            let z_bank_mean = sum_zb / sum_w;
+            (z_bank_mean + min_wall_offset).min(min_raw_valley + 0.5)
+        } else {
+            f64::INFINITY
+        };
+        let belt_v = if min_belt_valley.is_finite() && trib_guard_z.is_finite() {
+            min_belt_valley.max(trib_guard_z)
+        } else {
+            min_belt_valley
+        };
+        river_v.min(belt_v)
     };
 
     std::thread::scope(|s| {
@@ -461,7 +532,13 @@ pub fn cut_analytical_valleys_102(
                                         let my = 0.5 * (sg.y0 + sg.y1);
                                         let dx_m = (gx_c - mx) * cell_m;
                                         let dy_m = (gy_c - my) * cell_m;
-                                        if dx_m * dx_m + dy_m * dy_m <= r_prefilter2_m {
+                                        let pre2 = if sg.is_belt {
+                                            let r_b = r_reach_m + 0.5 * sg.w0.max(sg.w1) + 0.5 * sg.ds_m + 120.0;
+                                            r_b * r_b
+                                        } else {
+                                            r_prefilter2_m
+                                        };
+                                        if dx_m * dx_m + dy_m * dy_m <= pre2 {
                                             near_cand.push(si);
                                         }
                                     }
@@ -1217,7 +1294,10 @@ pub fn measure_below_min_ground_pre_valley(
                         2.0 * (p.x102 + 0.5) / nf_102 - 1.0,
                         2.0 * (p.y102 + 0.5) / nf_102 - 1.0,
                     );
+                    let t_cb = std::time::Instant::now();
                     let pt_base = inputs.base(dir);
+                    crate::cost_audit::add_ns(&crate::cost_audit::C1.base_checks_ns, t_cb);
+                    crate::cost_audit::add_cnt(&crate::cost_audit::C1.base_checks_samples, 1);
                     let cell_base = sample_bilinear_grid(base_102, w, h, lx, ly);
                     let base_diff = cell_base - pt_base;
                     let prev_z_w = if i > 0 { r.pts[i - 1].z_water } else { p.z_water };
@@ -1300,5 +1380,190 @@ pub fn measure_below_min_ground_pre_valley(
         }
     }
     rep
+}
+
+/// Spec v19 Check W2: share of land (outside kept lakes & dry basins) lying > `blocked_tol_m` (5 m)
+/// below its lowest exit, with ALL kept lakes/dry basins acting as exits and river lines rasterized
+/// without gaps onto the 102 m store grid.
+#[allow(clippy::too_many_arguments)]
+pub fn measure_w2_with_lakes_and_rivers(
+    net: &RiverNetwork,
+    z102_store: &[f32],
+    lake_mask: &[u8],
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+    blocked_tol_m: f64,
+) -> (f64, f64) {
+    use std::cmp::Ordering;
+    use std::collections::BinaryHeap;
+
+    #[derive(Clone, Copy)]
+    struct Node {
+        z: f64,
+        idx: u32,
+    }
+    impl PartialEq for Node {
+        fn eq(&self, other: &Self) -> bool {
+            self.idx == other.idx && self.z.to_bits() == other.z.to_bits()
+        }
+    }
+    impl Eq for Node {}
+    impl PartialOrd for Node {
+        fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+    impl Ord for Node {
+        fn cmp(&self, other: &Self) -> Ordering {
+            other.z.total_cmp(&self.z).then_with(|| other.idx.cmp(&self.idx))
+        }
+    }
+
+    let n = w * h;
+    let mut z_eff: Vec<f64> = z102_store.iter().map(|&v| f64::from(v)).collect();
+
+    // Rasterize all river segments without gaps (`<= 0.25` cell step) at `z_bank` so narrow rivers never snag on 102 m D8 steps
+    for r in &net.reaches {
+        for i in 0..r.pts.len().saturating_sub(1) {
+            let a = r.pts[i];
+            let b = r.pts[i + 1];
+            let ax = a.x102 - x0 as f64;
+            let ay = a.y102 - y0 as f64;
+            let bx = b.x102 - x0 as f64;
+            let by = b.y102 - y0 as f64;
+            if ax.max(bx) < -1.0 || ax.min(bx) > w as f64 || ay.max(by) < -1.0 || ay.min(by) > h as f64 {
+                continue;
+            }
+            let dist_c = libm::hypot(bx - ax, by - ay);
+            let steps = (libm::ceil(dist_c * 4.0) as usize).max(1);
+            for k in 0..=steps {
+                let t = k as f64 / steps as f64;
+                let ix = libm::floor(ax + t * (bx - ax) + 0.5) as isize;
+                let iy = libm::floor(ay + t * (by - ay) + 0.5) as isize;
+                if ix >= 0 && iy >= 0 && (ix as usize) < w && (iy as usize) < h {
+                    let idx = iy as usize * w + ix as usize;
+                    if lake_mask[idx] == 0 {
+                        let zb = a.z_bank + t * (b.z_bank - a.z_bank);
+                        if zb < z_eff[idx] {
+                            z_eff[idx] = zb;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Connected ocean from box edges (`z <= 0`)
+    let mut ocean = vec![false; n];
+    let mut q = std::collections::VecDeque::new();
+    for y in 0..h {
+        for x in 0..w {
+            if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
+                let i = y * w + x;
+                if z_eff[i] <= 0.0 {
+                    ocean[i] = true;
+                    q.push_back(i);
+                }
+            }
+        }
+    }
+    const DX8: [isize; 8] = [-1, 0, 1, -1, 1, -1, 0, 1];
+    const DY8: [isize; 8] = [-1, -1, -1, 0, 0, 1, 1, 1];
+    const DIST8: [f64; 8] = [
+        std::f64::consts::SQRT_2,
+        1.0,
+        std::f64::consts::SQRT_2,
+        1.0,
+        1.0,
+        std::f64::consts::SQRT_2,
+        1.0,
+        std::f64::consts::SQRT_2,
+    ];
+    while let Some(i) = q.pop_front() {
+        let x = (i % w) as isize;
+        let y = (i / w) as isize;
+        for d in 0..8 {
+            let nx = x + DX8[d];
+            let ny = y + DY8[d];
+            if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
+                let ni = ny as usize * w + nx as usize;
+                if !ocean[ni] && z_eff[ni] <= 0.0 {
+                    ocean[ni] = true;
+                    q.push_back(ni);
+                }
+            }
+        }
+    }
+
+    // Priority flood seeding box edges, sea (`z <= 0`), AND all kept lakes & dry basins (`lake_mask[i] != 0`)
+    let mut filled = vec![0.0f64; n];
+    let mut closed = vec![false; n];
+    let mut heap = BinaryHeap::with_capacity(w * 2 + h * 2);
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            let on_edge = x == 0 || y == 0 || x + 1 == w || y + 1 == h;
+            if on_edge || ocean[i] || z_eff[i] <= 0.0 || lake_mask[i] != 0 {
+                closed[i] = true;
+                filled[i] = z_eff[i];
+                heap.push(Node { z: z_eff[i], idx: i as u32 });
+            }
+        }
+    }
+    let eps = 1.0e-4;
+    while let Some(Node { z: cz, idx }) = heap.pop() {
+        let i = idx as usize;
+        let x = (i % w) as isize;
+        let y = (i / w) as isize;
+        for d in 0..8 {
+            let nx = x + DX8[d];
+            let ny = y + DY8[d];
+            if nx < 0 || ny < 0 || (nx as usize) >= w || (ny as usize) >= h {
+                continue;
+            }
+            let ni = ny as usize * w + nx as usize;
+            if closed[ni] {
+                continue;
+            }
+            closed[ni] = true;
+            let nz = z_eff[ni].max(cz + eps * DIST8[d]);
+            filled[ni] = nz;
+            heap.push(Node { z: nz, idx: ni as u32 });
+        }
+    }
+
+    let mut land_n = 0usize;
+    let mut blocked_n = 0usize;
+    let mut fill_sum = 0.0f64;
+    let mut worst_depth = 0.0f64;
+    let mut worst_info = (0usize, 0usize, 0.0f64, 0.0f64);
+    for y in 1..h.saturating_sub(1) {
+        for x in 1..w.saturating_sub(1) {
+            let i = y * w + x;
+            if !ocean[i] && z_eff[i] > 0.0 && lake_mask[i] == 0 {
+                land_n += 1;
+                let depth = (filled[i] - z_eff[i]).max(0.0);
+                fill_sum += depth;
+                if depth > blocked_tol_m {
+                    blocked_n += 1;
+                    if depth > worst_depth {
+                        worst_depth = depth;
+                        worst_info = (x, y, z_eff[i], filled[i]);
+                    }
+                }
+            }
+        }
+    }
+    let pct = if land_n > 0 { 100.0 * blocked_n as f64 / land_n as f64 } else { 0.0 };
+    let mean_m = if land_n > 0 { fill_sum / land_n as f64 } else { 0.0 };
+    if pct > 1.0 {
+        println!(
+            "    [W2 LAKES-EXIT DIAG] blk={:.2}% worst=({},{}) z={:.1}m filled={:.1}m depth={:.1}m",
+            pct, worst_info.0, worst_info.1, worst_info.2, worst_info.3, worst_depth
+        );
+    }
+    (pct, mean_m)
 }
 

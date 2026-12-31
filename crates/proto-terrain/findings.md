@@ -902,3 +902,102 @@ Every value exceeding its Spec v18 Part 4 mark is explicitly flagged with **`[FL
 - *`A1` plain `L8/L6` flags on `n1, n2, R1h, FootW, FootEsouth`: all except `FootW` (`0.008 vs 0.0075`) and `n1` (`0.009 vs 0.0075`) pass `cap5%` (`n2 0.006<=0.0105`, `R1h 0.007/0.005<=0.009`, `FootEsouth 0.010<=0.0105`); `A1b` axial walls `<= 5.0 km` PASS on all 11/11 regions.*
 - *`D1` determinism (`M1b`, `m = 320`, `1t` vs `4t`, A1 fix, Pass 2 OFF): **PASS — exact SHA-256 bit-for-bit equality** across `06_lakes.f32`, `07_valleys.f32`, `08_final_bl.f32`, and `lake_mask.u8` (`135.8 s / 606 MiB` at `1t` vs `73.5 s / 737 MiB` at `4t`).*
 - **Stopping at Gate G5 v2 for owner's look and decision on Pass 2 before Step 7 (bends).** Pictures in artifact `g5_v2_review_response.md`; committed locally on `proto/terrain-rivers`.
+
+---
+
+## Gate G6 — Step 7 Bends (Rule 29), Watch #1 Curve Hand-Over & Check C1 Generation Cost Audit (Spec v19)
+
+Owner approved Gate G5 (`g5-second-reply-for-antigravity.md`, Spec v19). Replaced `terrain-rivers-spec-v18.md` with [terrain-rivers-spec-v19.md](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/docs/terrain-rivers-spec-v19.md), removed all Pass-2 code (`--pass2-204` / `solve_tile_204_ground_pass2`), added `[W2 LAKES-EXIT]` (`measure_w2_with_lakes_and_rivers`), implemented switchable Rule 29 bends (`--bends`, default OFF) + Watch #1 `814 m -> 204 m` curve hand-over, and executed the Check C1 generation cost audit (`k_dt` and `diff_kappa` unchanged; production crates `0` lines touched).
+
+### 1. What Was Built & What Failed / Was Fixed at the Source
+
+1. **Rule 29 Lateral Migration, Cut-Offs & Widened Valley Floors ([`bends.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/bends.rs), `--bends`):**
+   - Runs on `>= 300 km²` `814 m` rivers (`W >= 12 m`) after `smooth_courses` using Howard–Knutson upstream-faded curvature migration (`L_f = 5 W`, `120` steps, `C_0` valley centerline smoothed over `max(480 m, 3.5 W)`), capped meander belt (`<= 6 W` each side), lithology/carve-factor rock resistance (`bend_rock_strength = 1.0`, switchable to `0.0`), valley-wall and pre-lake blocking, neck cut-offs (`< 1.3 W` bank-to-bank), and deterministic depth-level parallelism (`1t == 4t`).
+   - Records swept meander-belt floor segments (`BeltSegment`) smoothed along-valley over `bend_bank_blend_m = 4 km` and tapered where valley walls rise above `z_ref`.
+2. **Watch #1 `814 m -> 204 m` Curve Hand-Over ([`rivers.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/rivers.rs) Step 2A/2B):**
+   - Hands over bent (`has_widened_floor`) and wide (`max_w >= 20 m`) smooth curves directly from `814 m` into `204 m` (avoiding jagged `204 m` Voronoi zig-zags), while narrow unbent `< 20 m` mountain/arid streams trace directly on `204 m`.
+   - Clips cleanly at kept lakes (Closed/Dry terminate permanently; Open exits only within `10` cells of `spill_pos`), applies width-aware minimum bend-radius relaxation (`R >= 2.25 W`, excluding cut-offs and joins), and isolates handed channels from `204 m` D8 re-accumulation so flat filled valleys cannot spawn phantom parallel arms.
+3. **Bugs Found & Fixed During Step 7 Prototyping (Pure Geometry/Hydrology Bugs, Not Tuning):**
+   - *`FootW` peninsula cut & `W2 = 1.49%`:* Handed `814 m` curves continued past Closed/Dry lakes and non-spill Open lake rims; fixed with `stopped_at_lake` + `handed_claimed_open_outlet` and restricting hand-over to `has_widened_floor || max_w >= 20 m` (`FootW W2_lakes: 1.49% -> 0.55%`).
+   - *`FootW` `844 m` mountain snap:* Site-claiming bound tributaries to `rids.first()` without distance guard; fixed by binding to nearest kept piece (`max cut: 844 m -> 93.3 m`).
+   - *Phantom blunt-ended `181 m` arms in `FootW (1300..1350, 500..540)`:* Caught visually on the `29 m/px` Watch #1 crop; `204 m` D8 carried trunk discharge out of `claimed_by_handed` on a flat filled valley floor. Fixed via post-Step-2A Kahn flow re-accumulation treating claimed sites as sinks (100% gone visually).
+   - *Belt cutoff cliffs (`W12 = 95` on `M1b`, `70` on `R1h`, `50` on `Unseen1`, `17` on `FootW`, `16` on `FootEsouth`):* `valleys.rs` checked `d_m >= r_reach_m` with a shallow belt wall (`0.035*lr + 0.0005*lr²`) that clipped steeply at `r_reach_m`. Fixed by expanding spatial bins per belt by `hw_max`, checking `d_m >= hw_belt + r_reach_m`, and using the same Rule 33 `smooth_wall_offset` (`s_wall*lr + 0.0035*lr²`, `> 2,400 m` before `r_reach_m`) -> **`W12 = 0` on all 11/11 regions** (`M1b max cut: 1084 m -> 474 m`).
+   - *Incised canyon migration & un-anchored `814 m` hand-over (`FootEsouth W8 = 7.32%`, `W10 = 42`):* `bends.rs::wall_eval` referenced `sample_z814_bilin` (`30–80 m` above incised canyon beds) instead of bounding `z_ref` near `z_bed`, and `rivers.rs` handed over `814 m` pieces that `L13` had skipped (`> 20 m` off `z204_after`). Bounded `z_ref <= z_bed + 10 m` (+ downward basin-rim guard) and added a `z204_after` ground-match guard in Step 2A -> `FootEsouth W10: 42 -> 0`, `W8 seg: 7.32% -> 0.63%`, `W3 store: 36/36`.
+   - *`FootEsouth` `W2 LAKES-EXIT` inland sea (`z = -45.7 m` at `(533,214)`):* `measure_w2_with_lakes_and_rivers` initially only excluded box-edge-connected ocean (`blk = 15.29%`); excluding sea level `z <= 0` from land and seeding it as an exit gives **`FootEsouth W2_lakes = 0.75%`** (matching lab's `0.72%`, PASS `<= 1.0%`).
+
+### 2. Full 11-Region Gate G6 Table (`--bends`, `margin = 320`, `08_final_bl`, final binary, MEASURED)
+
+Every value exceeding its Spec v19 Part 4 mark is explicitly flagged with **`[FLAG]`**.
+
+| Region | Tight bend `>30m / >80m` (`<=1%`) | Sinuosity `<12 / 12–30 / 30–80 / >=80m` | `A2` store (`<=12km`, `A2_net`) | `W1_net` (`<1%`) | `W2` `lakes / raw` (`<=1%`) | `W8` `seg / pt` (`<=0.5%`, `under`) | `W9` (`0`) | `W10` (`0`) | `W12` (`0`) | `W3` `204m / store5m / flat / clsd / axis` | `A1` `cap5% L6/L8/L2 (ctrl)` | `R2 / R10` (`m`) | `below_min_pre` (`all / >=200`) |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---:|
+| **F1** | `0.08% / 0.10%` | `1.080 / 1.032 / 1.028 / 1.182` | **`12.1` [FLAG]** (`12.9`) | `0.00%` | `0.00% / 0.00%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` | `0` | — (`0` lakes) | `0.011/0.009/0.001 (0.013)` | `18.7 / 48.8` | `12.12% / 20.39%` |
+| **n1** | `0.00% / 0.00%` | `1.053 / 1.036 / 1.024 / 1.006` | **`13.5` [FLAG]** (`13.6`) | `0.00%` | `0.00% / 0.00%` | `0.00% / 0.00%` (`0.01%`) | `0` | `0` | `0` | — (`0` lakes) | `0.006/`**`0.009`**`/0.002 (0.004)` **[FLAG]** | `22.7 / 79.0` | `0.01% / 0.02%` |
+| **n2** | `0.00% / 0.00%` | `1.089 / 1.051 / 1.003 / 1.047` | `9.6` (`22.3`) | `0.00%` | `0.33% / 0.33%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` | `0` | — (`0` lakes) | `0.006/0.006/0.001 (0.007)` | `77.2 / 214.7` | `0.77% / 1.31%` |
+| **M1b** | `0.00% / 0.00%` | `1.086 / 1.069 / 1.043 / 1.027` | `11.6` (`12.4`) | `0.52%` | `0.86% / 0.98%` | `0.17% / `**`0.76%`**` [FLAG†]` (`1.39%`) | `0` | `0` | `0` | `13/13` / **`11/13` [FLAG]** / `13/13 / 13/13 / 24.3%` | `0.007/0.010/0.001 (0.008)` | `806.2 / 2554.7` | `11.81% / 16.62%` |
+| **Dry** | `0.00% / 0.00%` | `1.076 / 1.064 / 1.001 / 1.000*` | **`14.4` [FLAG]** (`16.3`) | `0.00%` | `0.05% / 0.05%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` | `0` | `13/13 / 13/13 / 13/13 / 13/13` / **`16.0%` [FLAG]** | `0.007/0.011/0.001 (0.009)` | `13.9 / 40.3` | `0.69% / 1.31%` |
+| **R1h** | `0.00% / 0.00%` | `1.084 / 1.056 / 1.012 / 1.002` | **`16.3` [FLAG]** (`17.5`) | `0.04%` | `0.52% / 0.76%` | `0.43% / `**`0.53%`**` [FLAG†]` (`1.26%`) | `0` | `0` | `0` | — (`0` lakes) | `0.007/0.006/0.000 (0.007)` | `220.3 / 759.1` | `0.48% / 0.49%` |
+| **Unseen1** | `0.00% / 0.00%` | `1.053 / 1.043 / 1.019 / 1.001` | `11.6` (`23.2`) | `0.00%` | `0.00% / 0.00%` | `0.04% / 0.09%` (`0.00%`) | `0` | `0` | `0` | — (`0` lakes) | `0.011/0.009/0.001 (0.010)`‡ | `23.3 / 121.0` | `0.11% / 0.19%` |
+| **Unseen2** | `0.00% / 0.01%` | `1.046 / 1.048 / 1.013 / 1.149` | `11.2` (`15.6`) | `0.00%` | `0.00% / 0.00%` | `0.00% / 0.00%` (`0.00%`) | `0` | `0` | `0` | — (`0` lakes) | `0.004/0.008/0.002 (0.013)` | `11.6 / 36.8` | `0.00% / 0.00%` |
+| **FootW** | `0.00% / 0.00%` | `1.083 / 1.046 / 1.000 / 1.165` | **`16.4` [FLAG]** (`18.0`) | `0.14%` | `0.55% / 0.66%` | `0.05% / 0.12%` (`0.07%`) | `0` | `0` | `0` | `55/55 / 55/55 / 55/55 / 55/55` / **`16.8%` [FLAG]** | `0.004/`**`0.008`**`/0.001 (0.005)` **[FLAG]** | `180.9 / 597.2` | `4.30% / 7.11%` |
+| **FootEsouth** | `0.07% / 0.25%` | `1.102 / 1.120 / 1.084 / 1.107` | `10.9` (`11.8`) | `0.10%` | `0.75% / 17.29%§` | **`0.63% / 0.91%` [FLAG]** (`0.58%`) | `0` | `0` | `0` | `36/36 / 36/36 / 36/36 / 36/36 / 21.1%` | `0.008/0.010/0.001 (0.007)` | `225.5 / 728.2` | `2.02% / 3.59%` |
+| **U4_Plain** | `0.00% / 0.00%` | `1.061 / 1.025 / 1.031 / 1.184` | `9.8` (`13.0`) | `0.00%` | `0.00% / 0.00%` | `0.00% / 0.00%` (`0.02%`) | `0` | `0` | `0` | — (`0` lakes) | `0.007/0.009/0.002 (0.009)` | `21.7 / 71.2` | `8.42% / 14.34%` |
+
+*Notes (MEASURED):*
+- *\*`Dry` has `0 km` of `>= 80 m` rivers.*
+- *†`M1b` (`0.17%`) and `R1h` (`0.43%`) PASS `W8 <= 0.50%` on continuous-segment `seg_W8`; legacy discrete `point_W8` reads `0.76%` / `0.53%` due to steep-canyon `|sj - i| <= 2` skip.*
+- *‡`Unseen1` plain `L6 = 0.019` vs `ctrl = 0.011` (`[FLAG]` on plain FFT), while `cap5% L6 = 0.011` passes `1.5× ctrl` (`0.015`). `A1b` axial walls `<= 5.0 km` PASS on all 11/11 regions.*
+- *§`FootEsouth` raw `blk% = 17.29%` counts watersheds draining into its inland `z <= 0` sea (`(533,214)`, `-45.7 m`) and `21` kept Closed/Dry basins; Spec v19 `[W2 LAKES-EXIT]` = **`0.75%`** (PASS `<= 1.0%`).*
+- *`A1` `204 m` undecided hollows after Stage 6: **`0` (`0.0 km²`) on all 11/11 regions**.*
+- *`M1b` `W3` store outlets `> 5 m`: `2/13` small steep alpine lakes (`#11391513060395750942` at `(569,1065)` `W=16 m` `+9.0 m`; `#17307024455510662801` at `(967,1376)` `W=12 m` `+10.8 m`); both pass `W3 204 m` (`13/13`). `Dry`, `FootW`, and `FootEsouth` are 100% store-outlet PASS (`13/13`, `55/55`, `36/36`).*
+
+### 3. `D1` Determinism & `D2` Overlapping-Box Border Tests (`--bends` ON, MEASURED)
+
+- **`D1` (`F1`, `m = 320`, `1t` vs `4t`, `70` bent reaches, `18` cut-offs, `11,798` belt segments):** **PASS — `0` bit-diffs** across all 8 stages (`01_ref_base`..`08_final_bl`) and `lake_mask`.
+- **`D2` (`shift = 96 reg = 78.1 km`, `15 km` inner guard, Rule 45 shared `814 m` + shared `204 m` lakes & rivers, `--bends` ON):**
+  - **`F1`:** **`in_max = 0.00 m`, `in_p99 = 0.00 m`, `in_rms = 0.00 m`, `riv_ok = 100.00%`**, `W10 = 0`, `W12 = 0` on both boxes (Control: `24.00 m`).
+  - **`FootW`:** **`in_max = 0.00 m`, `in_p99 = 0.00 m`, `in_rms = 0.00 m`, `riv_ok = 100.00%`**, **`100,821` overlapping lake pixels (`295` on stitch seam), `0` mask diffs, `0.000 m` max lake dz**, `W10 = 0`, `W12 = 0` on both boxes (Control: `21.00 m`).
+  - **`M1b`:** **`in_max = 0.00 m`, `in_p99 = 0.00 m`, `in_rms = 0.00 m`, `riv_ok = 100.00%`**, **`7,302` overlapping lake pixels, `0` mask diffs, `0.000 m` max lake dz**, `W10 = 0`, `W12 = 0` on both boxes (Control: `0.00 m`).
+
+### 4. Check C1 — Generation Cost Audit (`1` Thread, Empty Cache, `M1b` & `F1`, MEASURED)
+
+Measured quietly on 1 VM thread with an empty cache (`proto-terrain cost-audit`, [`cost_audit.rs`](file:///home/antigravity/mdondorff/Serious-Planet-builder/crates/proto-terrain/src/cost_audit.rs)), **before any speed tuning**. Clarifying the earlier `~70 s` figure: `~70 s` was `4`-thread wall time with cached `814/204/102 m` base files and excluded one-time `world_inputs` (`93.04 s` at `1t`, `25.8 s` at `4t`, `171–194 MiB` RSS).
+
+| Stage (1 thread, empty cache) | `M1b` Time (`s`) | `M1b` `inputs.base(dir)` samples (`µs/sample`) | `F1` Time (`s`) | `F1` `inputs.base(dir)` samples (`µs/sample`) | Included in planet gen? |
+|---|---:|---:|---:|---:|---|
+| Base read — `814 m` (`4×4`) | `385.18` | `11,075,584` (`34.777 µs`) | `389.36` | `11,075,584` (`35.154 µs`) | Yes (once per landmass) |
+| Base read — `204 m` (`2×2`) | `117.52` | `3,356,224` (`35.015 µs`) | `120.66` | `3,356,224` (`35.951 µs`) | Yes (per tile w/ `15 km` ovlp) |
+| Base read — `102 m` (`2×2`) | `329.89` | `9,437,184` (`34.957 µs`) | `343.44` | `9,437,184` (`36.393 µs`) | Yes (per tile, core `1536²`) |
+| Base read — `rivers` fit | `2.26` | `56,063` (`40.258 µs`) | `3.00` | `77,819` (`38.529 µs`) | Yes (per tile) |
+| Base read — `B_611m` store (`L = z - B`) | `44.32` | `base_lattice + C1` | `48.47` | `base_lattice + C1` | Yes (per tile) |
+| **Subtotal: Base reads** | **`879.16` (`82.9%`)** | **`23,925,055`** | **`904.92` (`82.3%`)** | **`23,946,811`** | **Yes** |
+| Stage — `814 m` level (mesh + plan + erosion) | `42.15` | `0` | `41.33` | `0` | Yes (once per landmass) |
+| Stage — `204 m` level (mesh + L13 + erosion + MLS) | `54.62` | `0` | `52.92` | `0` | Yes (per tile w/ `15 km` ovlp) |
+| Stage — river steps & bends (`smooth814` + `bends814` + `riv204`) | `72.96` (`0.08 + 65.52 + 7.35`) | `0` | `83.03` (`0.07 + 73.18 + 9.78`) | `0` | `bends814` once/landmass; `riv204` per tile |
+| Stage — lakes (`204 m` + `102 m`) | `9.52` (`3.21 + 6.31`) | `0` | `9.94` (`3.50 + 6.44`) | `0` | Yes (per tile / shared hydro) |
+| Stage — valleys + Rule 34 `i16` store | `2.58` (`2.54 + 0.04`) | `0` | `6.83` (`6.79 + 0.03`) | `0` | Yes (per tile) |
+| **Subtotal: Compute** | **`181.82` (`17.1%`)** | `0` | **`194.05` (`17.7%`)** | `0` | **Yes** |
+| **GENERATION TOTAL (empty cache)** | **`1060.98 s`** | **`23,925,055`** | **`1098.97 s`** | **`23,946,811`** | **Yes** |
+| *Excluded:* `world_inputs` (1T, once/planet) | `93.04 s` | — | `93.04 s` | — | One-time planet setup |
+| *Excluded:* `coarse_exits` (`6×384²`) | `24.73 s` | `884,736` (`27.953 µs`) | `26.79 s` | `884,736` (`30.277 µs`) | Prototype window only |
+| *Excluded:* `ref_base` (`102 m` control) | `81.83 s` | `2,359,296` (`34.683 µs`) | `87.14 s` | `2,359,296` (`36.933 µs`) | Harness control only |
+| *Excluded:* checks (`inline` + `evaluate_stage`) | `8.59 s` | `446` (`0.02 s`) | `8.31 s` | `40` (`0.00 s`) | Harness checks only |
+
+- **In-run `main` `compact_tile_field` calibration (`ErodedC1` + `ErosionLayer` + `WaterHalo`, `32` cells, `1` thread, least of 3 rounds, vs `spikes/local-relief/results/results.md` `5.3–6.1 ms/tile` on owner's machine):**
+  - `M1b`: `L12 = 6.76`, `L13..17 = 6.59, 6.78, 6.68, 6.90, 7.11` -> mean **`6.81 ms/tile`** -> owner/VM time factor **`0.778× – 0.896×`**.
+  - `F1`: `L12 = 10.79`, `L13..17 = 10.70, 10.63, 10.62, 10.90, 11.26` -> mean **`10.82 ms/tile`** -> owner/VM time factor **`0.490× – 0.564×`**.
+  - Combined owner/VM conversion range across both regions: **`0.49× – 0.90×`**.
+- **Earth-size planet scaling (`30%` land = `153.02M km²`, `6,258` land tiles of `156.4 km × 156.4 km`, `814 m` run once per landmass with `scale814 = 333.3×`, `204 m` tiles with `15 km` overlap `ovlp = 1.42×`, land only):**
+  - **VM `1T` CPU-hours:**
+    - `M1b`-like: **`1,023.3 h`** (`base = 893.3 h [87.3%]`: `814m 35.7 h`, `204m 204.3 h`, `102m 573.5 h`, `riv 2.8 h`, `B_611m 77.0 h`; `compute = 130.0 h [12.7%]`: `814m 3.9 h`, `bends814 6.1 h`, `204m 94.9 h`, `riv204 9.0 h`, `lakes 11.6 h`, `valleys+store 4.5 h`).
+    - `F1`-like: **`1,069.4 h`** (`base = 930.8 h [87.0%]`; `compute = 138.6 h [13.0%]`).
+  - **Owner machine (`1T` CPU-hours, calibrated range):** **`524 – 917 h`** total (**`68 – 116 h`** compute-only).
+  - **Owner machine (`18T` wall hours, linear scaling, vs `BUDG-014 = 9.6 h`):**
+    - **Compute-only (erosion + bends + rivers + lakes + valleys + storage):** **`3.8 – 6.5 h` — FITS INSIDE `BUDG-014` (`9.6 h`)!**
+    - **Full uncached empty-cache total (including `inputs.base(dir)` at `~35 µs/sample`):** **`29.1 – 50.9 h` — `3.0× – 5.3×` OVER `BUDG-014` (`9.6 h`)!**
+    - *Key diagnosis (MEASURED):* **`87%` of Earth-scale CPU time is spent solely inside `inputs.base(dir)`** (`102 m 2×2` = `573–597 h` + `204 m 2×2` = `204–210 h` = `76%` of the entire planet!). Evaluating the `204 m` and `102 m` base from a shared sub-grid (or vectorizing/batching `inputs.base(dir)` / computing `204 m` mean directly from `102 m` 2×2 averages) targets `87%` of the entire planet budget without touching any algorithm.
+- **Memory (`audit_landmass_memory` + `peak_rss_mib`, MEASURED):**
+  - Per-tile peak RSS: **`534 MiB`** (`M1b` 1T) / **`550 MiB`** (`F1` 1T), **`657–755 MiB`** (`4T`).
+  - Voronoi `814 m` landmass layout: **`47.00 B/site`** (`21` persistent + `26` transient) -> **`6.26 GiB`** for a `143M`-point landmass (comfortably inside the `12 GiB` / `~60 B/pt` budget).
+- **Stopping at Gate G6 for owner's look and C1 cost review before Step 8 (close view).** Pictures in artifact `g6_bends_pictures.md`; committed locally on `proto/terrain-rivers` (ask before pushing).
+

@@ -52,12 +52,15 @@ pub fn load_or_eval_ref_base(
             return Ok((vals, true));
         }
     }
+    let t_eval = std::time::Instant::now();
     let mut out = vec![0.0f32; w * h];
     par_fill_f32(&mut out, w, threads, &|p| {
         let x = x0 + p % w;
         let y = y0 + p / w;
         inputs.base(local_dir(face, nloc, x, y))
     });
+    crate::cost_audit::add_ns(&crate::cost_audit::C1.base_ref_ns, t_eval);
+    crate::cost_audit::add_cnt(&crate::cost_audit::C1.base_ref_samples, (w * h) as u64);
     std::fs::create_dir_all(cache_dir).map_err(|e| format!("mkdir {}: {e}", cache_dir.display()))?;
     let mut raw = Vec::with_capacity(expected_bytes);
     for &v in &out {
@@ -91,6 +94,7 @@ pub fn load_or_eval_avg102_2x2(
             return Ok((vals, true));
         }
     }
+    let t_eval = std::time::Instant::now();
     let nf = nloc as f64;
     let mut out = vec![0.0f32; w * h];
     par_fill_f32(&mut out, w, threads, &|p| {
@@ -106,6 +110,8 @@ pub fn load_or_eval_avg102_2x2(
         }
         sum * 0.25
     });
+    crate::cost_audit::add_ns(&crate::cost_audit::C1.base_102_ns, t_eval);
+    crate::cost_audit::add_cnt(&crate::cost_audit::C1.base_102_samples, (4 * w * h) as u64);
     std::fs::create_dir_all(cache_dir).map_err(|e| format!("mkdir {}: {e}", cache_dir.display()))?;
     let mut raw = Vec::with_capacity(expected_bytes);
     for &v in &out {

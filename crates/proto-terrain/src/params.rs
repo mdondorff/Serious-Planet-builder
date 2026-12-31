@@ -21,8 +21,6 @@ pub struct StageSwitches {
     pub smooth_courses: bool,
     /// Step 6+: analytical valleys, banks, and beds from smooth river curves (Rule 33).
     pub analytical_valleys: bool,
-    /// Step 6 (Spec v18 §3 / Rule 45 / G5-A2): second per-tile 204 m erosion pass with final rivers & lakes fixed.
-    pub second_204_pass: bool,
     /// Step 7+: migrating rivers carving broad valley floors (Rule 29).
     pub meanders: bool,
     /// Step 8+: fine sub-cell channel carving down to 5 m on 1-2 m crops.
@@ -63,11 +61,8 @@ impl StageSwitches {
         if self.analytical_valleys {
             on.push("valleys");
         }
-        if self.second_204_pass {
-            on.push("pass2");
-        }
         if self.meanders {
-            on.push("meanders");
+            on.push("bends");
         }
         if self.fine_channels {
             on.push("fine_ch");
@@ -174,19 +169,37 @@ pub struct Params {
     pub smooth_course_sigma_cells: f64,
     /// Rule 29 smooth courses: IDW softening constant c0 in 814 m cells^2 (lab: 0.3).
     pub smooth_course_c0: f64,
-    /// Rule 28 river network minimum drainage area (m^2; Spec v18: 50 km^2).
+    /// Rule 29 bends: minimum channel width eligible for meandering (m; Spec v19: ~12 m).
+    pub bend_min_width_m: f64,
+    /// Rule 29 bends: initial course smoothing length (m; Spec v19 starting value: 480 m).
+    pub bend_smooth_m: f64,
+    /// Rule 29 bends: upstream curvature memory decay in channel widths (Spec v19 starting value: 1.4).
+    pub bend_upstream_fade_w: f64,
+    /// Rule 29 bends: simulated migration steps (Spec v19 starting value: 220).
+    pub bend_steps: usize,
+    /// Rule 29 bends: maximum meander belt half-width in channel widths each side (Spec v19 starting value: 5.0).
+    pub bend_max_belt_w: f64,
+    /// Rule 29 bends: bank/floor transition blend distance along the valley (m; Spec v19 starting value: 2000 m).
+    pub bend_bank_blend_m: f64,
+    /// Rule 29/31 bends: bank-to-bank self-contact cutoff threshold in channel widths (Spec v19 starting value: 1.3).
+    pub bend_cutoff_bank_w: f64,
+    /// Rule 38 bends: rock/erodibility influence strength (0.0 = uniform factor 1, 1.0 = full physical lithology driver).
+    pub bend_rock_strength: f64,
+    /// Rule 29 bends: dimensionless lateral migration rate per step.
+    pub bend_mig_rate: f64,
+    /// Rule 28 river network minimum drainage area (m^2; Spec v19: 50 km^2).
     pub river_net_min_area_m2: f64,
-    /// Rule 30 river valley-bottom fit maximum lateral shift (m; Spec v18: 460 m).
+    /// Rule 30 river valley-bottom fit maximum lateral shift (m; Spec v19: 460 m).
     pub river_fit_max_shift_m: f64,
     /// Rule 33 analytical valley wall search reach (m; Rule 1 weight uses 2500 m).
     pub valley_reach_m: f64,
-    /// Rule 33 analytical valley wall slope (m/m; 0.35 ~= 19.3 deg).
+    /// Rule 33 analytical valley wall slope (m/m; 0.45 ~= 24.2 deg).
     pub valley_wall_slope: f64,
-    /// Rule 33 valley foot rounding radius (m; Spec v18: 30 m each side).
+    /// Rule 33 valley foot rounding radius (m; Spec v19: 30 m each side).
     pub valley_foot_round_m: f64,
-    /// 814 m Voronoi erosion parameters (Spec v15 Rule 23).
+    /// 814 m Voronoi erosion parameters (Spec v19 Rule 23).
     pub mesh_814: MeshLevelParams,
-    /// 204 m Voronoi erosion parameters (Spec v15 Rule 23).
+    /// 204 m Voronoi erosion parameters (Spec v19 Rule 23).
     pub mesh_204: MeshLevelParams,
 }
 
@@ -203,7 +216,7 @@ impl Default for Params {
             fixed_river_min_m2: 300.0e6,
             river_floor_full_m: 306.0,
             river_floor_fade_m: 816.0,
-            margin_204_cells: 74, // ~15.1 km (Spec v15 Rule 45: 15 km overlap)
+            margin_204_cells: 74, // ~15.1 km (Spec v19 Rule 45: 15 km overlap)
             mls_r_814_to_204: 4.0,
             mls_r_204_to_102: 2.4,
             basin_cross_max_m: 150.0,
@@ -229,6 +242,15 @@ impl Default for Params {
             smooth_course_passes: 6,
             smooth_course_sigma_cells: 2.5,
             smooth_course_c0: 0.3,
+            bend_min_width_m: 12.0,
+            bend_smooth_m: 480.0,
+            bend_upstream_fade_w: 1.4,
+            bend_steps: 220,
+            bend_max_belt_w: 5.0,
+            bend_bank_blend_m: 2000.0,
+            bend_cutoff_bank_w: 1.3,
+            bend_rock_strength: 1.0,
+            bend_mig_rate: 0.23,
             river_net_min_area_m2: 50.0e6,
             river_fit_max_shift_m: 460.0,
             valley_reach_m: 800.0,

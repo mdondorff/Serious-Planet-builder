@@ -46,6 +46,8 @@ pub struct RunOutput {
     pub lake_count: usize,
     /// Step 5 Gate G4 lake report (W3, W12, before/after sediment counts, multi-inflow lake).
     pub lake_report: Option<crate::lakes::LakeGateReport>,
+    /// Optional fitted river network (for true-width rendering & geometry dumps).
+    pub river_net: Option<crate::rivers::RiverNetwork>,
     /// Total wall time (s) for this chain (excluding cached reference base).
     pub total_s: f64,
 }
@@ -224,6 +226,7 @@ pub fn run_control(
         lake_mask_l,
         lake_count,
         lake_report: None,
+        river_net: None,
         total_s: t_chain.elapsed().as_secs_f64(),
     })
 }

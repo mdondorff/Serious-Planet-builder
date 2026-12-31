@@ -3751,6 +3751,42 @@ pub fn measure_w3_w12_on_store(
                 }
             }
         }
+        // Rule 29 widened meander-belt valley floors belong to the river valley, not lake fill
+        for bs in &net.belt_segs {
+            let lx0 = bs.x0 - x0 as f64;
+            let ly0 = bs.y0 - y0 as f64;
+            let lx1 = bs.x1 - x0 as f64;
+            let ly1 = bs.y1 - y0 as f64;
+            let max_r_c = (bs.hw0_m.max(bs.hw1_m) + 500.0) / cell_m;
+            let pad = libm::ceil(max_r_c) as isize;
+            let rx0 = (libm::floor(lx0.min(lx1)) as isize - pad).max(0);
+            let rx1 = (libm::ceil(lx0.max(lx1)) as isize + pad).min(w as isize - 1);
+            let ry0 = (libm::floor(ly0.min(ly1)) as isize - pad).max(0);
+            let ry1 = (libm::ceil(ly0.max(ly1)) as isize + pad).min(h as isize - 1);
+            if rx1 < rx0 || ry1 < ry0 {
+                continue;
+            }
+            let vx = lx1 - lx0;
+            let vy = ly1 - ly0;
+            let len2 = vx * vx + vy * vy;
+            for ry in (ry0 as usize)..=(ry1 as usize) {
+                for rx in (rx0 as usize)..=(rx1 as usize) {
+                    if near_river[ry * w + rx] {
+                        continue;
+                    }
+                    let t = if len2 > 1e-12 {
+                        (((rx as f64 - lx0) * vx + (ry as f64 - ly0) * vy) / len2).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let d_c = libm::hypot(rx as f64 - (lx0 + t * vx), ry as f64 - (ly0 + t * vy));
+                    let r_c = (bs.hw0_m + t * (bs.hw1_m - bs.hw0_m) + 500.0) / cell_m;
+                    if d_c <= r_c {
+                        near_river[ry * w + rx] = true;
+                    }
+                }
+            }
+        }
     }
     let mut wall_cell = vec![false; n];
     let mut max_excess = 0.0f64;
