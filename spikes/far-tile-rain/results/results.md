@@ -1,4 +1,4 @@
-# The rain of far tiles: how visible, averages or more points
+# SPIKE-170: the rain of far tiles: how visible, averages or more points
 
 Asked by the owner, 2026-12-30. Outcome: the owner chose the rain map (2026-12-31), GEN-243 and REND-097, `openspec/changes/archive/2026-12-31-rain-map/`. The averages stay in the closed PR #2179.
 

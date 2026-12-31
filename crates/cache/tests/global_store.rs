@@ -217,7 +217,7 @@ fn a_bake_is_built_once_reused_afterwards_and_verifies_clean() {
     let other = world(8);
     let store = TileStore::open(d.path(), other.params()).unwrap();
     let r = verify_global(&store, &other, 0);
-    assert_eq!((r.checked, r.matching, r.unexplained_stale), (73, 0, 73));
+    assert_eq!((r.checked, r.matching, r.unexplained_stale), (74, 0, 74));
     assert!(r.compared_nothing() && !r.passed());
 }
 

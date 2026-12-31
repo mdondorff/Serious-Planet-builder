@@ -2766,6 +2766,8 @@ pub fn run_window(o: &Options, out: &mut dyn Write) -> Result<(), String> {
         None => title_world_label(store.as_deref(), class_base_res(o).unwrap_or(o.global_res), world.field_source_name(), o.erosion),
     };
     let _ = writeln!(out, "{}", world.describe());
+    // The rain map is read or made here, not by the first lit frame (CON-22).
+    let _ = world.rain_map();
     crate::stall::phase_mark("world");
     let field = crate::framestep::timed_field(&world)?;
     crate::stall::phase_mark("field");

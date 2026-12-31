@@ -138,6 +138,7 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
   - First, once per stored world: `generate --global-dir DIR` adds the map; without it the world says so and draws as before.
   - Look: from orbit and from 3,000 to 9,000 km up, with `--rain-map on` and `off`: mountain ranges as lines, no dots, no change at a level switch.
   - Cost: the frame time of the same views with `on` and `off` (a perf window), `cargo xtask shader-stats` against the build before.
+  - An F9 bundle does not record the switch; a replay draws with the map on.
   - After the owner's yes: remove the switch, `WorldTerrain::with_rain_map` and the branch that draws without the map where a bake has one. Keep the check against stale tiles and its fallback.
   - Same clean-up, owner's word needed: the coarse shadow map is loaded and stored (53 MB) but drawn by nothing since #1109 (`spikes/far-tile-rain/results/results.md`, point 4).
 - Straight rain bands (owner, 2026-12-11; D2's far views): the precipitation field shows straight-edged bands about 220 km long (hills-300km). A climate-field item; option 3's ramp hides them.

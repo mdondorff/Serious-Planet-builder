@@ -42,8 +42,6 @@ pub struct MaterialRules {
     pub dropped: usize,
     /// Far nodes of the last plan whose tile was built from other rain than the map's (REND-097): they read their own.
     pub rain_stale: usize,
-    /// Whether a stale far node was reported already (once a run is enough to see it).
-    rain_reported: bool,
     /// Nodes flagged one-material on the last `attach_with_*` call (REND-094).
     pub one_material_flagged: usize,
 }
@@ -74,14 +72,14 @@ fn with_map_rain(mut r: TileDriverRanges, rain: Option<&Arc<RainMap>>, tile: Til
 }
 
 impl MaterialRules {
-    /// Counts the stale far nodes of `plan` and reports the first.
+    /// Counts the stale far nodes of `plan` and reports the first of them when a plan has some after one that had none.
     fn note_rain(&mut self, plan: &TerrainPlan) {
+        let before = self.rain_stale;
         self.rain_stale = plan.rain.as_ref().map_or(0, |r| r.stale.len());
-        if self.rain_stale > 0 && !self.rain_reported {
-            self.rain_reported = true;
+        if let (0, Some(first)) = (before, plan.rain.as_ref().and_then(|r| r.stale.first())) {
             eprintln!(
-                "warning: {} far tiles hold other rain than the planet's rain map and draw their own (REND-097): the map or the tiles are of an older rain",
-                self.rain_stale
+                "warning: {} far tiles hold other rain than the planet's rain map and draw their own (REND-097), the first is {:?}: the map or the tiles were not made again after the rain changed",
+                self.rain_stale, plan.nodes[*first as usize].tile
             );
         }
     }
@@ -126,10 +124,6 @@ impl MaterialRules {
             plan.surface_material = None;
             return Ok(());
         };
-        if !wanted(look, view) {
-            plan.surface_material = None;
-            return Ok(());
-        }
         // The caches hold what the regions and the tiles' fields say, not the table: with a bound epoch they follow the epoch, else the definition.
         let first_fill = self.def.is_none();
         let same = match (self.geometry_epoch, self.bound_epoch) {
@@ -144,6 +138,10 @@ impl MaterialRules {
         }
         self.def = Some(Arc::clone(def));
         self.bound_epoch = self.geometry_epoch;
+        if !wanted(look, view) {
+            plan.surface_material = None;
+            return Ok(());
+        }
         let table = def.surface_material(body);
         let radius_m = def.body_radius(body).map_err(|e| e.to_string())?;
         if radius_m > planet_generators::surface_material::MAX_BREAKUP_RADIUS_M {
@@ -226,8 +224,6 @@ impl MaterialRules {
         if self.tile_ranges.len() > MAX_TILES {
             self.tile_ranges.clear();
         }
-        // Without the material part the caches were not checked against the definition: the map is taken as it is.
-        let checked = plan.surface_material.is_some();
         let tile_ranges = &mut self.tile_ranges;
         let mut lookup = |tile: TileId| {
             Some(*tile_ranges.entry((tile, cells)).or_insert_with(|| {
@@ -235,7 +231,7 @@ impl MaterialRules {
                 TileDriverRanges::from_compact_tile(&ct)
             }))
         };
-        attach_rain(rain, plan, |tile| if checked { lookup(tile) } else { None });
+        attach_rain(rain, plan, &mut lookup);
         self.note_rain(plan);
         if plan.surface_material.is_none() || !look.on {
             return Ok(());

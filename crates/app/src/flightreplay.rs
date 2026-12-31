@@ -398,7 +398,7 @@ pub(crate) fn run(o: &crate::Options, ctx: &planet_render::GpuContext, out: &mut
             (b, world.ok_or_else(|| format!("{} records no world (a seed-only bundle)", bundle.display()))?)
         }
     };
-    let world = Arc::new(world);
+    let world = Arc::new(world.with_rain_map(o.rain_map));
     let smoke = o.perf_smoke;
     if !smoke {
         planet_perf::check_reference_adapter(&crate::facts(ctx)).map_err(|r| r.to_string())?;

@@ -4,7 +4,7 @@ A global bake SHALL have one rain map: the precipitation at the nodes of its lat
 
 Verify: A
 Status: active
-Source: owner 2026-12-31 (the planet-wide map of `spikes/far-tile-rain/results/results.md`), GEN-021, GEN-117, CON-07, CON-14
+Source: owner 2026-12-31, ADR 0148 (proposed), SPIKE-170, GEN-021, GEN-117, CON-07, CON-14
 Detail:
 - why: a tile's 9 x 9 points are 156, 78 and 39 km apart at levels 3, 4 and 5 on the Earth, the rain of a mountain range is 20 to 60 km wide; a far tile drew it as dots that changed with the level;
 - cells a face edge: the bake's own when it has at most 512, else 512 where 512 divides the bake's; a bake of another size has no map (`map_cells`);

@@ -529,7 +529,9 @@ fn climate_texel(base: u32, idx: i32) -> vec2<f32> {
 fn rain_map_at(word: u32, aux: vec2<f32>) -> f32 {
     let cells = ((word >> 17u) & 511u) + 1u;
     let tile = vec2<f32>(f32(word & 31u), f32((word >> 5u) & 31u));
-    let p = (tile + clamp(aux, vec2<f32>(0.0), vec2<f32>(1.0))) * (f32(cells) / f32(1u << ((word >> 10u) & 7u)));
+    // 2^-level from its bits: a WGSL division need not be exact, and a tile's own points lie exactly on nodes.
+    let per_tile = f32(cells) * bitcast<f32>((127u - ((word >> 10u) & 7u)) << 23u);
+    let p = (tile + clamp(aux, vec2<f32>(0.0), vec2<f32>(1.0))) * per_tile;
     let c = min(vec2<i32>(p), vec2<i32>(i32(cells) - 1));
     let w = p - vec2<f32>(c);
     let layer = i32((word >> 13u) & 7u);

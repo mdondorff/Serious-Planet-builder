@@ -7,6 +7,7 @@ A tile stores its rain at 9 x 9 points (GEN-021). At levels 3 to 5 they are 156 
 - REND-097: the shader reads the map for tiles of levels 0 to 5; a tile built from other rain reads its own.
 - REND-094: the one-material flag bounds the rain with the map's range too.
 - REND-027: names the exception.
+- REND-074: the probe binds the map too.
 - REND-016: names the lanes of the tile reference as they are.
 - `--rain-map on|off`, on by default. Routing rule 6 lands such a change switched off; the owner asked for it on (2026-12-31).
 - `spikes/far-tile-rain/`: the comparison of averages, more points and the map.
@@ -22,7 +23,7 @@ A tile stores its rain at 9 x 9 points (GEN-021). At levels 3 to 5 they are 156 
 - Rain as an authored input: there is none yet.
 
 ## Impact
-- Specs: GEN-243, STRM-091, REND-097 added; REND-016, REND-027, REND-094 modified.
+- Specs: GEN-243, STRM-091, REND-097 added; REND-016, REND-027, REND-074, REND-094 modified; ADR 0148 (proposed).
 - Memory: 3.2 MB on the GPU, the same in the process and at most the same in a store.
 - Tiles, their keys and packs: unchanged.
 - Goldens: the lit views over a bake that show tiles of levels 3 to 5.

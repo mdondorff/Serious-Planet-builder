@@ -1312,7 +1312,7 @@ Detail:
 - not tested here: `ground_detail` (it needs a pixel footprint; its function oracle is a later requirement), the endpoint views, any picture.
 - the atlas read (STRM-090, `probe_atlas`): `atlas_cells` (the plane's bilinear read of a node's slot, each texel decoded to metres before the mix, and the blend of the fine read and the parent's block quadrant by the morph factor) and `tile_channels` over it agree with the f64 twin within 1e-5 of the full scales (deposit 451.6 m, fill 256 m, erosion depth 1,024 m), at every code, at cell centres and between them, at morph factors 0, 0.25, 0.5 and 1 (at 1 the twin is the quadrant's read, REND-079); `tile_drivers` and `tile_channels` take the fragment's one atlas read (REND-079); `tile_channels` is the read's fill and erosion depth capped at 64 m (GEN-126);
 - the atlas bound's derivation, declared before the cases: the codes decode exactly in f32, the mix adds a few roundings (6e-8 relative each), and the cell position `uv n - 0.5` of a node of up to 48 cells is f32, exact to about 4e-6 cells, which with a neighbouring cell a full scale away is 4e-6 of the full scale;
-- the probe's group 0 also binds the atlas texture (binding 7) and the tile references carry a slot word per record.
+- the probe's group 0 also binds the atlas texture (binding 7) and the rain map (binding 16, REND-097; one zero node a face unless a case gives a map), and the tile references carry a slot word and a rain word per record.
 
 #### Scenario: The weights
 - **WHEN** a compute entry calls `material_weights` over random inputs and the f64 twin is evaluated over the same f32 words
@@ -1892,9 +1892,9 @@ Detail:
 ### Requirement: REND-097 Far tiles read the planet's rain map
 The fragment stage SHALL take the precipitation of a tile of levels 0 to 5 from the planet's rain map (GEN-243) and that of a finer tile from the tile's climate block (REND-027). The plan of a lit frame SHALL name the map by its key and list the nodes whose tile was built from other rain; such a node SHALL read its own climate block. The renderer SHALL write the map to its texture whenever a plan names another key than the texture holds, and SHALL refuse a plan that names a map it neither carries nor finds resident.
 
-Verify: A, B
+Verify: A, B, C
 Status: active
-Source: owner 2026-12-31 (built and on by default; the check on Rasierklinge is open, `docs/parking.md`), GEN-243, STRM-091, REND-027, REND-094, CON-03, CON-11
+Source: owner 2026-12-31 (built and on by default; the check on Rasierklinge is open, `docs/parking.md`), ADR 0148 (proposed), GEN-243, STRM-091, REND-027, REND-094, CON-03, CON-11
 Detail:
 - the part: `planet_frame::rain_map::RainMapPart`; its text is one line `rain <key> <stale nodes>`; a plan without it has the text and the hash it had before;
 - the texture: R16Float, 513 x 513, one layer a cube face, 3.2 MB, binding 16 of the terrain group, made once at its largest; read with four `textureLoad` and mixed in the shader, no sampler;
@@ -1910,7 +1910,7 @@ Detail:
   | 17 to 25 | cells of the map less one |
 
 - the position is the tile's column and row plus the fragment's tile coordinates, so no planet-radius value enters (CON-11);
-- the check runs once a plan over its far nodes against the resident tiles' fingerprints; the first stale node of a run is reported;
+- the check runs once a plan over its far nodes against the tiles' fingerprints; a plan with stale nodes after one without is reported with their number and the first tile;
 - a debug frame, a world without a bake, a bake without a map and a frame under the coupled lens (GEN-043) carry no part;
 - the switch is `--rain-map on|off`, on by default; it stays until the check on Rasierklinge, then it goes.
 
@@ -1921,3 +1921,7 @@ Detail:
 #### Scenario: Other rain is found
 - **WHEN** a plan is made with the world's map, with a map that differs at one point of one tile, with the switch off and for a debug frame
 - **THEN** no node is stale, exactly that tile's node is stale and its word is 0, and the last two carry no part
+
+#### Scenario: The texture follows the plan
+- **WHEN** the renderer draws plans that name no map, map A, map B, A again, A with every node stale, A without its data, and B without its data
+- **THEN** each picture is that of the map its plan names, the stale plan draws as the one without a map bit for bit, A without data draws while A is resident, and B is refused with its key

@@ -2,9 +2,9 @@
 ### Requirement: REND-097 Far tiles read the planet's rain map
 The fragment stage SHALL take the precipitation of a tile of levels 0 to 5 from the planet's rain map (GEN-243) and that of a finer tile from the tile's climate block (REND-027). The plan of a lit frame SHALL name the map by its key and list the nodes whose tile was built from other rain; such a node SHALL read its own climate block. The renderer SHALL write the map to its texture whenever a plan names another key than the texture holds, and SHALL refuse a plan that names a map it neither carries nor finds resident.
 
-Verify: A, B
+Verify: A, B, C
 Status: active
-Source: owner 2026-12-31 (built and on by default; the check on Rasierklinge is open, `docs/parking.md`), GEN-243, STRM-091, REND-027, REND-094, CON-03, CON-11
+Source: owner 2026-12-31 (built and on by default; the check on Rasierklinge is open, `docs/parking.md`), ADR 0148 (proposed), GEN-243, STRM-091, REND-027, REND-094, CON-03, CON-11
 Detail:
 - the part: `planet_frame::rain_map::RainMapPart`; its text is one line `rain <key> <stale nodes>`; a plan without it has the text and the hash it had before;
 - the texture: R16Float, 513 x 513, one layer a cube face, 3.2 MB, binding 16 of the terrain group, made once at its largest; read with four `textureLoad` and mixed in the shader, no sampler;
@@ -20,7 +20,7 @@ Detail:
   | 17 to 25 | cells of the map less one |
 
 - the position is the tile's column and row plus the fragment's tile coordinates, so no planet-radius value enters (CON-11);
-- the check runs once a plan over its far nodes against the resident tiles' fingerprints; the first stale node of a run is reported;
+- the check runs once a plan over its far nodes against the tiles' fingerprints; a plan with stale nodes after one without is reported with their number and the first tile;
 - a debug frame, a world without a bake, a bake without a map and a frame under the coupled lens (GEN-043) carry no part;
 - the switch is `--rain-map on|off`, on by default; it stays until the check on Rasierklinge, then it goes.
 
@@ -31,6 +31,10 @@ Detail:
 #### Scenario: Other rain is found
 - **WHEN** a plan is made with the world's map, with a map that differs at one point of one tile, with the switch off and for a debug frame
 - **THEN** no node is stale, exactly that tile's node is stale and its word is 0, and the last two carry no part
+
+#### Scenario: The texture follows the plan
+- **WHEN** the renderer draws plans that name no map, map A, map B, A again, A with every node stale, A without its data, and B without its data
+- **THEN** each picture is that of the map its plan names, the stale plan draws as the one without a map bit for bit, A without data draws while A is resident, and B is refused with its key
 
 ## MODIFIED Requirements
 ### Requirement: REND-016 Compact tile rendering
@@ -104,6 +108,31 @@ Detail:
 #### Scenario: Formats
 - **WHEN** every view is drawn with the tiles in different slots of the pool (the only tile format since ADR 0062 leaves no second format to compare)
 - **THEN** the pictures are identical, so the shading does not depend on where a tile sits
+
+### Requirement: REND-074 The ground shading's functions run from compute entries and agree with their f64 twins
+The terrain shader's `material_weights` and the compact tile's driver and channel reads (`tile_drivers`, `tile_channels`) SHALL be callable from a compute entry of the product module and, on the software adapter and the discrete GPU, SHALL agree with their f64 twins within these bounds, declared before the oracle: the six material weights within 1e-5 absolute of `MaterialParams::weights` over the same f32 words, their sum 1 within 1e-5 or all 0; a driver or channel value within 1e-6 of its full scale (soil 8 m, moisture and insolation 1, fill and erosion 64 m) of `tile_drivers_at` and the channel decode, at every code from 0 to 255 and at bilinear positions.
+
+Verify: B
+Status: active
+Source: Lead 2026-12-07 (S-GroundTex-1 E1 order: driver decode exact to GEN-074's codes, material weights within a tolerance the spec delta sets before the test), owner 2026-12-07 (individually testable, P1 to P3), REND-025, GEN-074, GEN-126, LOOK-008; lead 2026-12-08 (S-GroundTex-2 E4: the fine-channel atlas), STRM-090; lead 2026-12-09 (S-GroundTex-3 E1), REND-079
+Detail:
+- bound for the weights: a response is `s s (3 - 2 s)` of an f32 quotient, each factor within 4e-7 of the f64 value; at most 10 factors multiply (about 4e-6) and the sum divides (up to about 8e-6 in all): 1e-5 absolute covers that worst case; the twin reads the f32 words of the table (`MaterialParams::as_f32`) and the inputs as f32, so only the arithmetic differs;
+- bound for the reads: a code decodes as `f32(code) / 255` (soil: squared and times 8; the channels: squared and times 64), then a bilinear mix of four texels and a blend with the neutral value: a few f32 ulps of the full scale, which 1e-6 of it covers; one step of a linear code is 4e-3 of the full scale and of a square-root code at least 1.5e-5 (code 0), so a wrong code or a missed bit is over 15 times the bound;
+- no case is excluded from the comparison of the weights: a product that underflows in f32 where the twin's does not is a fault of the shader;
+- the probe layout: the module of `compact_terrain_shader(32)` plus compute entries, the Globals uniform (binding 0) for the table, one block slot and one tile reference (groups 1 and 2) for the reads; the entries call the shader's own functions, never a copy (the frozen first form of the atlas read, `atlas_cells_e4`, is the reference of REND-079, not a function under test);
+- cases: the weights over random inputs of every input's range, over inputs on a curve's `lo` and `hi`, and, for a table with no interval (every pair equal), every weight exactly 0; the drivers over all 256 codes of each channel at a texel's centre and over bilinear positions of a 9 x 9 block whose words the test draws;
+- not tested here: `ground_detail` (it needs a pixel footprint; its function oracle is a later requirement), the endpoint views, any picture.
+- the atlas read (STRM-090, `probe_atlas`): `atlas_cells` (the plane's bilinear read of a node's slot, each texel decoded to metres before the mix, and the blend of the fine read and the parent's block quadrant by the morph factor) and `tile_channels` over it agree with the f64 twin within 1e-5 of the full scales (deposit 451.6 m, fill 256 m, erosion depth 1,024 m), at every code, at cell centres and between them, at morph factors 0, 0.25, 0.5 and 1 (at 1 the twin is the quadrant's read, REND-079); `tile_drivers` and `tile_channels` take the fragment's one atlas read (REND-079); `tile_channels` is the read's fill and erosion depth capped at 64 m (GEN-126);
+- the atlas bound's derivation, declared before the cases: the codes decode exactly in f32, the mix adds a few roundings (6e-8 relative each), and the cell position `uv n - 0.5` of a node of up to 48 cells is f32, exact to about 4e-6 cells, which with a neighbouring cell a full scale away is 4e-6 of the full scale;
+- the probe's group 0 also binds the atlas texture (binding 7) and the rain map (binding 16, REND-097; one zero node a face unless a case gives a map), and the tile references carry a slot word and a rain word per record.
+
+#### Scenario: The weights
+- **WHEN** a compute entry calls `material_weights` over random inputs and the f64 twin is evaluated over the same f32 words
+- **THEN** every weight differs by at most 1e-5 and the weights sum to 1 within 1e-5, or are all 0
+
+#### Scenario: The driver decode
+- **WHEN** a compute entry reads a 9 x 9 block of driver words at every code and at bilinear positions
+- **THEN** the values are within 1e-6 of their full scale of `tile_drivers_at`, and the channel values of a bilinear mix of `decode_depth` (the mix is the test's own twin)
 
 ### Requirement: REND-094 Per-tile one-material flag skips the shader material function
 The CPU frame plan SHALL conservatively bound all eleven surface-material drivers (GEN-221) over every drawn tile and evaluate the body's surface-material table (WDEF-021) in interval arithmetic. Whenever a single material slot's lower weight bound is at least `1 - 0.005` (`ONE_MATERIAL_EPS = 0.005`), the plan SHALL set bit 29 (`NODE_ONE_MATERIAL_BIT`) and write the 6-bit material slot index in bits 16..21 of `tile_refs[node].w` (`SurfaceMaterialPart::node_words`). Lake nodes (from `plan.water` or `NODE_LAKE_BIT` in `part.node_words`), previewed nodes (`node.preview` or `TileState::Previewed`), and fine-channel atlas nodes with unseen texels SHALL remain unflagged. When bit 29 is set, `material_lit` in the terrain fragment shader SHALL bypass `sm_drivers` and `sm_mean` and read that material slot's appearance and texture layer directly.

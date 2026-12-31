@@ -4,7 +4,7 @@ The global bake SHALL store its rain map (GEN-243) as one record of kind 22 unde
 
 Verify: A
 Status: active
-Source: owner 2026-12-31, GEN-243, STRM-012, STRM-025
+Source: owner 2026-12-31, ADR 0148 (proposed), GEN-243, STRM-012, STRM-025
 Detail:
 - key: kind 22, the root tile of face 0, the stage key as source, the bake's resolution under tag 4, implementation `rain-map-v1`, no reads; another rain is another stage key and so another map;
 - payload: codec version (u8), the bake's resolution (u32), raw length (u32), one LZ4 block of the codes as a plane of low bytes and a plane of high bytes; at most 3.2 MB before the LZ4 block;

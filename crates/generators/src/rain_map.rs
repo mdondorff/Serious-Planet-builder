@@ -15,7 +15,7 @@ use planet_core::{Face, TileId};
 /// Bump whenever the map of a bake changes its values.
 pub const RAIN_MAP_VERSION: u32 = 1;
 /// Cells a face edge at most: the lattice of the orographic climate ([`crate::orography::OROGRAPHY_CELLS`]).
-pub const RAIN_MAP_CELLS: u32 = 512;
+pub const RAIN_MAP_CELLS: u32 = crate::orography::OROGRAPHY_CELLS as u32;
 /// The finest level drawn with the map: at the next one the 9 x 9 points of a tile are the map's nodes.
 pub const RAIN_MAP_MAX_LEVEL: u8 = 5;
 

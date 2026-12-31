@@ -79,7 +79,7 @@ fn every_far_tile_a_world_builds_agrees_with_the_worlds_map_and_other_rain_is_fo
     assert_eq!(p.rain, None);
 }
 
-// spec: REND-097, REND-094
+// spec: REND-097
 #[test]
 fn the_material_part_of_a_lit_plan_carries_the_map_and_counts_the_stale_tiles() {
     let world = WorldTerrain::open(WorldDefinition::single_planet(R, 5), 64).unwrap();
@@ -95,6 +95,59 @@ fn the_material_part_of_a_lit_plan_carries_the_map_and_counts_the_stale_tiles() 
     assert_eq!((p.rain.as_ref().unwrap().stale.as_slice(), rules.rain_stale), (&[0, 1, 2][..], 3));
     rules.attach_with_field(&world.definition(), BodyId::PLANET, &look, field.as_ref(), R, None, &mut p).unwrap();
     assert_eq!((p.rain.as_ref(), rules.rain_stale), (None, 0));
+}
+
+// spec: REND-097
+#[test]
+fn a_look_without_the_material_function_still_checks_the_far_tiles() {
+    let world = WorldTerrain::open(WorldDefinition::single_planet(R, 5), 64).unwrap();
+    let field = world.field().unwrap();
+    let look = planet_frame::look::file::SurfaceMaterialLook { on: false, ..LookParams::default().surface_material };
+    let other = Arc::new(RainMap::from_codes(64, vec![f16_from_f32(700.0); 6 * 65 * 65]).unwrap());
+    let (mut rules, mut p) = (MaterialRules::default(), plan());
+    rules.attach_with_field(&world.definition(), BodyId::PLANET, &look, field.as_ref(), R, Some(&other), &mut p).unwrap();
+    assert!(p.surface_material.is_none());
+    assert_eq!(p.rain.unwrap().stale, [0, 1, 2]);
+}
+
+// spec: REND-094, REND-097
+#[test]
+fn a_wet_node_between_a_tiles_points_keeps_the_tile_from_the_one_material_flag() {
+    use planet_frame::one_material::Iv;
+    use planet_frame::surface_material::NODE_ONE_MATERIAL_BIT;
+    // A flat arid tile: all sand at 50 mm.
+    let dry = f16_from_f32(50.0);
+    let ranges = TileDriverRanges {
+        slope_cos: Iv(0.995, 1.0),
+        height_m: Iv(100.0, 140.0),
+        temp_c: Iv(20.0, 20.0),
+        prec_mm: Iv(50.0, 50.0),
+        soil_m: Iv(1.0, 1.0),
+        moisture: Iv(0.2, 0.2),
+        insolation: Iv(0.5, 0.5),
+        fill_m: Iv(0.0, 0.0),
+        erosion_m: Iv(0.0, 0.0),
+        rain: planet_generators::rain_map::rain_fingerprint(&[dry; 81]),
+    };
+    let codes = vec![dry; 6 * 513 * 513];
+    let even = Arc::new(RainMap::from_codes(512, codes.clone()).unwrap());
+    // One wet node inside the first tile (nodes 256 to 320), on none of its points (every 8th node).
+    let mut wet = codes;
+    wet[261 * 513 + 261] = f16_from_f32(2_500.0);
+    let wet = Arc::new(RainMap::from_codes(512, wet).unwrap());
+    let def = Arc::new(WorldDefinition::single_planet(R, 5));
+    let look = LookParams::default().surface_material;
+    let mut rules = MaterialRules::default();
+    let mut flagged = |map: Option<&Arc<RainMap>>| {
+        let mut p = plan();
+        rules.attach_with_ranges(&def, BodyId::PLANET, &look, map, &mut p, |_| Some(ranges)).unwrap();
+        assert!(p.rain.as_ref().is_none_or(|r| r.stale.is_empty()), "the points of both maps are the tile's");
+        let words = &p.surface_material.as_ref().unwrap().node_words;
+        [0usize, 1].map(|n| words[n] & NODE_ONE_MATERIAL_BIT != 0)
+    };
+    assert_eq!(flagged(None), [true, true]);
+    assert_eq!(flagged(Some(&even)), [true, true]);
+    assert_eq!(flagged(Some(&wet)), [false, true], "the tile with the wet node draws its materials in full, its neighbour stays flagged");
 }
 
 // spec: REND-097
