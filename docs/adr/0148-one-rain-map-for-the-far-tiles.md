@@ -1,7 +1,7 @@
 # 0148 One rain map for the far tiles
 Status: proposed (the owner chose the form and asked for the build, on by default, 2026-12-31; the acceptance of this text is open)
 Date: 2026-12-31
-Source: SPIKE-170 (`spikes/far-tile-rain/results/results.md`), ADR 0039 point 2, GEN-021, GEN-117, CON-03, CON-07
+Source: SPIKE-171 (`spikes/far-tile-rain/results/results.md`), ADR 0039 point 2, GEN-021, GEN-117, CON-03, CON-07
 
 ## Context
 - A tile stores its rain at 9 x 9 points; at levels 3 to 5 they are wider apart than the rain of a mountain range, so far ground shows dots that change at every level switch.
