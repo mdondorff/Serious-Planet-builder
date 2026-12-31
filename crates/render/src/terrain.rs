@@ -2166,6 +2166,7 @@ impl TerrainRenderer {
     }
 
     /// The bind group of the terrain pass (group 0) over a ring set's buffers.
+    #[allow(clippy::too_many_arguments)]
     fn make_bind(
         device: &wgpu::Device,
         bgl: &wgpu::BindGroupLayout,
@@ -2269,6 +2270,7 @@ impl TerrainRenderer {
                     [&globals, &nodes, &water_nodes, &water_globals],
                     (&river_layers, &river_view, &river_sampler),
                     atlas_view,
+                    rain_view,
                     material,
                     ground,
                 );
