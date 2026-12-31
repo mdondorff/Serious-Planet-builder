@@ -1711,7 +1711,7 @@ mod tests {
         let again = run_str(&args(&["--class-source"])).unwrap();
         assert!(again.contains("0 blocks written, 6 already stored"), "{again}");
         let ok = run_str(&["generate", "--verify-global", &store, "--seed", "3", "--class-source"]).unwrap();
-        assert!(ok.contains("checked 19 of 19 entries: 19 match") && ok.contains("0 differ"), "{ok}");
+        assert!(ok.contains("checked 20 of 20 entries: 20 match") && ok.contains("0 differ"), "{ok}");
         // The legacy world asks for other keys: the entries are stale and nothing is compared.
         let e = run_str(&["generate", "--verify-global", &store, "--seed", "3"]).unwrap_err();
         assert!(e.contains("compared nothing"), "{e}");
