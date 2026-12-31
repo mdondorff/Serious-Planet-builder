@@ -395,7 +395,12 @@ impl ClassSource {
     fn ocean_floor_m(&self, d: Vec3, land_depth: f64) -> f64 {
         let sea = -land_depth;
         if self.sea_floor == SeaFloor::Points {
-            return self.coast_points().floor_m(d, sea).min(-self.shelf.min_sea_m * smoothstep(0.0, self.shelf.min_sea_ramp, sea));
+            let points = self.coast_points();
+            let floor = match points.basin(d) {
+                Some(basin) => points.dry_floor_m(&basin, d, sea, &|d| -crate::global::continent_land_depth(self.seed, d)),
+                None => points.floor_m(d, sea),
+            };
+            return floor.min(-self.shelf.min_sea_m * smoothstep(0.0, self.shelf.min_sea_ramp, sea));
         }
         let (signed_km, activity) = self.coast_lattice().read(d);
         let profile = self.shelf.floor_m(signed_km.max(0.0), self.shelf.width_km(activity));

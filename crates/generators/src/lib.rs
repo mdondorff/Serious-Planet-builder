@@ -25,7 +25,7 @@ pub mod cover;
 pub mod descriptors;
 pub mod drivers;
 pub mod dump;
-mod enclosed;
+pub mod enclosed;
 pub mod erosion;
 pub mod erosion_layer;
 pub mod global;

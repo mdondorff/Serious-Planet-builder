@@ -11,7 +11,7 @@
 //!
 //! GPU-free, `libm`, integer indices: the same bytes for any thread count (CON-14).
 
-use crate::enclosed::{Cell, Enclosed};
+use crate::enclosed::{Basin, Cell, Enclosed};
 use crate::height::layer_noise_turned;
 use crate::shelf::ShelfProfile;
 use planet_core::cube::{direction_to_face, face_to_direction, TangentWarp};
@@ -156,8 +156,15 @@ fn face_dir(f: usize, x: f64, y: f64, n: usize) -> Vec3 {
     face_to_direction(&TangentWarp, Face(f as u8), 2.0 * x / n as f64 - 1.0, 2.0 * y / n as f64 - 1.0)
 }
 
-/// The coast crossings of `signed`, and of every lattice cell (face, row, column) the land share and the sides of its samples.
-fn crossings(signed: &(dyn Fn(Vec3) -> f64 + Sync), n: usize, par: &dyn Par) -> (Vec<Vec3>, Vec<f64>, Vec<Cell>) {
+/// The coast crossings of a field, and of every lattice cell (face, row, column) the land share, the sides of its samples and the greatest sea depth at its corners.
+struct Crossings {
+    points: Vec<Vec3>,
+    land: Vec<f64>,
+    sides: Vec<Cell>,
+    depth: Vec<f32>,
+}
+
+fn crossings(signed: &(dyn Fn(Vec3) -> f64 + Sync), n: usize, par: &dyn Par) -> Crossings {
     let nodes = par::map(par, 6 * (n + 1), &|r| {
         let (f, j) = (r / (n + 1), r % (n + 1));
         (0..=n).map(|i| signed(face_dir(f, i as f64, j as f64, n))).collect::<Vec<f64>>()
@@ -219,7 +226,8 @@ fn crossings(signed: &(dyn Fn(Vec3) -> f64 + Sync), n: usize, par: &dyn Par) -> 
     }
     points.sort_unstable_by_key(|p: &(u64, Vec3)| p.0);
     points.dedup_by_key(|p| p.0);
-    (points.into_iter().map(|p| p.1).collect(), land, sides)
+    let depth = (0..6 * n * n).map(|c| corners(c / (n * n), c % n, c / n % n).iter().fold(0.0, |a: f64, v| a.max(-v)) as f32).collect();
+    Crossings { points: points.into_iter().map(|p| p.1).collect(), land, sides, depth }
 }
 
 /// Whether a square is sampled finer: land and sea among its corners, or a corner within `reach` of sea level.
@@ -282,6 +290,9 @@ pub(crate) fn areas(n: usize) -> Vec<f64> {
         .collect()
 }
 
+/// The layers of the noise of a dry basin's floor: its two displacements and its hills.
+const LAYER_DRY: u64 = 0x5348_0011;
+
 impl CoastPoints {
     /// The coast points of the field `signed` (land at 0 and above, sea below) on a planet of `radius_km` with the widths of `profile`, the margin activity read from `activity` at every point, on
     /// `threads` threads (the bytes do not depend on the count). `seed` drives the noise of the seams.
@@ -297,10 +308,12 @@ impl CoastPoints {
         let profile = ShelfProfile::new(profile);
         let n = profile.coast_lattice_cells;
         let par: &dyn Par = &threads;
-        let (coast, land, sides) = crossings(signed, n, par);
+        let Crossings { points: coast, land, sides, depth } = crossings(signed, n, par);
         let cell_area = areas(n);
         let sphere: f64 = cell_area.iter().sum::<f64>() * 6.0;
-        let enclosed = Enclosed::new(&sides, n, profile.islands.ocean_min_area_fraction, &|c| cell_area[c % (n * n)] / sphere);
+        let enclosed = Enclosed::new(&sides, n, profile.islands.ocean_min_area_fraction, &|c| cell_area[c % (n * n)] / sphere, &|c| {
+            f64::from(depth[c])
+        });
         let points = Self::with_widths(&coast, &land, &cell_area, activity, &profile, radius_km, par);
         let index = Self::index(&points, n, profile.islands.variation.1 / radius_km, displacement(&profile) / radius_km);
         CoastPoints { points, cells: n, index, enclosed, profile, radius_km, seed, around: spiral() }
@@ -426,17 +439,59 @@ impl CoastPoints {
     /// lines between two shelves wandering and rounded.
     pub fn floor_m(&self, d: Vec3, sea: f64) -> f64 {
         let sea = sea.max(0.0);
-        let floor = if self.listed(d).1 { self.shallowest([].into_iter(), d, sea) } else { self.displaced_floor_m(d, sea) };
-        if self.is_enclosed(d) {
-            // The floor `h` of a sea becomes `h c / (h + c)`: the same near the shore, never `c` deep.
-            let c = self.profile.islands.enclosed_depth_m;
-            return floor * c / (c - floor);
+        if self.listed(d).1 {
+            self.shallowest([].into_iter(), d, sea)
+        } else {
+            self.displaced_floor_m(d, sea)
         }
-        floor
     }
 
-    /// Whether the sea side of the field at `d` is enclosed ground below sea level, dry, and not a part of an ocean.
-    pub fn is_enclosed(&self, d: Vec3) -> bool {
+    /// The dry floor in metres of `basin` at `d`, whose field depth is `sea`; `depth` reads the field's depth at another direction. The shape of Earth's dry basins (Qattara, Turpan, Danakil, Lake Eyre):
+    /// a scarp on one side, a long ramp on the other, a flat pan off the middle, a few hills.
+    pub fn dry_floor_m(&self, basin: &Basin, d: Vec3, sea: f64, depth: &dyn Fn(Vec3) -> f64) -> f64 {
+        let sea = sea.max(0.0);
+        let hash =
+            |k: u64| (planet_core::hash::hash_u64s(self.seed, &[LAYER_DRY, u64::from(basin.cell), k]) >> 11) as f64 / (1u64 << 53) as f64;
+        if basin.size == 0.0 {
+            return -20.0 * smoothstep(0.0, 0.02, sea);
+        }
+        let wide_km = libm::sqrt(basin.size * 4.0 * core::f64::consts::PI) * self.radius_km;
+        // Every basin its own depth, from 80 m to the limit, evenly in the logarithm; a small one not deeper than 3 m a km of its width.
+        let (low, high) = (80.0f64, self.profile.islands.enclosed_depth_m);
+        let deep = (low * libm::pow(high / low, hash(0))).min(3.0 * wide_km);
+        // The basin's low side: the floor is that of the field a way off against it.
+        let axis = Vec3::new(hash(1) - 0.5, hash(2) - 0.5, hash(3) - 0.5).normalized();
+        let side = (axis - d * axis.dot(d)).normalized();
+        let shift = (0.10 * wide_km).min(50.0) / self.radius_km;
+        let wound = self.wander(d, 1.0);
+        let lee = depth((wound + side * shift).normalized()).max(0.0);
+        let own = depth(wound).max(0.0);
+        let full = 0.7 * basin.field_depth.max(0.02);
+        let t = (lee.max(0.3 * own) / full).min(1.0);
+        // Rises across the ramp run along the low side, as tilted beds do: the noise is drawn out along it.
+        let n = |octave: u32, km: f64, stretch: f64| {
+            let q = d * (2.0 * self.radius_km / km);
+            layer_noise_turned(self.seed, LAYER_DRY, octave, q + axis * (q.dot(axis) * (stretch - 1.0)))
+        };
+        let rolling = 0.16 * n(2, 70.0, 1.6) + 0.10 * n(3, 30.0, 1.6) + 0.055 * n(4, 13.0, 1.3) + 0.03 * n(5, 6.0, 1.0);
+        let pan = smoothstep(0.75, 1.0, t + 0.5 * rolling);
+        let ramp = 1.0 - (1.0 - t) * (1.0 - t) + rolling * (1.0 - 0.92 * pan);
+        // Benches: hard beds hold the ground up in steps, more in one place than in another.
+        let steps = 5.0;
+        let q = ramp.clamp(0.0, 1.0) * steps;
+        let bench = (libm::floor(q) + smoothstep(0.55, 1.0, q - libm::floor(q))) / steps;
+        let hard = 0.7 * smoothstep(-0.2, 0.5, n(6, 110.0, 1.0));
+        let ramp = ramp + (bench - ramp) * hard * (1.0 - pan);
+        // Few hills, in some basins only.
+        let hills =
+            smoothstep(0.42, 0.95, n(0, 90.0, 1.8) + 0.22 * n(1, 22.0, 1.0) + 0.1 * n(7, 8.0, 1.0)) * smoothstep(0.35, 0.65, hash(4));
+        // The scarp: the ground reaches the floor within a few km of the shore, in bays and spurs.
+        let scarp = smoothstep(0.0, 0.012, sea) * (0.35 + 0.65 * smoothstep(0.0, 0.03, own));
+        -deep * (ramp * scarp * (1.0 - hills)).clamp(0.0, 1.0)
+    }
+
+    /// The basin of the sea side of the field at `d` where it is enclosed ground below sea level, dry, and not a part of an ocean.
+    pub fn basin(&self, d: Vec3) -> Option<Basin> {
         let (face, s, t) = direction_to_face(&TangentWarp, d);
         let at = |s: f64| ((s + 1.0) * 0.5 * self.cells as f64).max(0.0);
         self.enclosed.at(face.0 as usize, at(s), at(t))
@@ -656,7 +711,7 @@ mod tests {
                             points,
                             cells: n,
                             index,
-                            enclosed: Enclosed::new(&vec![Cell::Sea; 6 * n * n], n, 0.0, &|_| 1.0),
+                            enclosed: Enclosed::new(&vec![Cell::Sea; 6 * n * n], n, 0.0, &|_| 1.0, &|_| 1.0),
                             profile,
                             radius_km,
                             seed: 7,
@@ -736,7 +791,7 @@ mod tests {
             points,
             cells: n,
             index,
-            enclosed: Enclosed::new(&vec![Cell::Sea; 6 * n * n], n, 0.0, &|_| 1.0),
+            enclosed: Enclosed::new(&vec![Cell::Sea; 6 * n * n], n, 0.0, &|_| 1.0, &|_| 1.0),
             profile,
             radius_km,
             seed,
@@ -867,7 +922,7 @@ mod tests {
                 base
             }
         };
-        let (points, _, _) = crossings(&field, n, &1usize);
+        let points = crossings(&field, n, &1usize).points;
         let on_border = points
             .iter()
             .filter(|p| {
