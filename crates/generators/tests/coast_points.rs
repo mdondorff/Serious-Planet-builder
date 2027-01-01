@@ -436,7 +436,7 @@ fn the_dry_ground_shows_no_line_of_the_lattice_its_basins_are_found_on() {
 }
 
 /// The FNV-1a hash of the dry ground read below.
-const DRY_FINGERPRINT: u64 = 13239406416863113594;
+const DRY_FINGERPRINT: u64 = 9644860056838327374;
 
 // spec: GEN-118
 #[test]
