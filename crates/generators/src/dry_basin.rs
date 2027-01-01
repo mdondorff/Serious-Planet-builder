@@ -114,7 +114,9 @@ pub fn floor_m(
     // Hard beds hold the ground up in benches, more in one place than in another.
     let q = ramp * p.benches;
     let bench = (libm::floor(q) + smoothstep(0.55, 1.0, q - libm::floor(q))) / p.benches;
-    let hard = p.bench_weight * smoothstep(-0.2, 0.5, noise(p.hard_km, (HARD, 1.0, 1.0)));
+    // In a small basin a bench would be narrower than the bake's lattice can hold.
+    let wide = smoothstep(p.bench_basin_km.0, p.bench_basin_km.1, width_km(basin, radius_km));
+    let hard = p.bench_weight * wide * smoothstep(-0.2, 0.5, noise(p.hard_km, (HARD, 1.0, 1.0)));
     let ramp = ramp + (bench - ramp) * hard * (1.0 - pan);
     let high = HILLS.iter().zip(p.hills_km).map(|(o, km)| noise(km, *o)).sum::<f64>();
     // Round tops: a hill nears the shore's height, and is not cut level there.
@@ -226,6 +228,18 @@ mod tests {
                 assert_eq!(level, 0, "basin {cell}: {level} of 298 km of the cut are level");
             }
         }
+    }
+
+    // spec: GEN-118
+    #[test]
+    fn a_small_basin_has_no_benches_and_a_wide_one_has() {
+        let p = DryFloor::earth();
+        let c = Vec3::new(-0.3, 0.2, 0.9).normalized();
+        let floor =
+            |p: &DryFloor, wide: f64, cell: u32| floor_m(p, 7, R_KM, &basin(cell, wide), c, c, c, 0.08, 5.0, &|d| 0.08 + 0.1 * (d.x - c.x));
+        let plain = DryFloor { bench_weight: 0.0, ..p };
+        assert!((0..40).all(|cell| floor(&p, 50.0, cell) == floor(&plain, 50.0, cell)), "no benches at a width of 50 km");
+        assert!((0..40).any(|cell| floor(&p, 266.0, cell) != floor(&plain, 266.0, cell)), "benches at a width of 266 km");
     }
 
     // spec: GEN-118

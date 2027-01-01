@@ -143,6 +143,8 @@ pub struct DryFloor {
     /// The benches between the shore and the pan, and how firmly the ground keeps to them (0: not at all). Calibration.
     pub benches: f64,
     pub bench_weight: f64,
+    /// The widths of a basin in km (the root of its area) between which the benches set in: in a smaller one their steps are narrower than the bake's lattice of 0.6 km. Numerical.
+    pub bench_basin_km: (f64, f64),
     /// The height of the hills as a share of the depth under them (0: none). Calibration.
     pub hills: f64,
     /// The wavelengths of the rolling ground in km, the longest first. Look.
@@ -151,7 +153,7 @@ pub struct DryFloor {
     pub hills_km: [f64; 3],
     /// The wavelength in km of the places where hard beds hold the ground up in benches. Look.
     pub hard_km: f64,
-    /// The greatest depth in metres of ground too small for a sample of the coast, and the field depth over which it falls to it. Numerical.
+    /// The greatest depth in metres of ground too small for a sample of the coast, and the field depth by which most of that is reached. Numerical.
     pub puddle_m: f64,
     pub puddle_depth: f64,
 }
@@ -172,6 +174,7 @@ impl DryFloor {
             rolling: 1.0,
             benches: 5.0,
             bench_weight: 0.7,
+            bench_basin_km: (60.0, 160.0),
             hills: 1.0,
             rolling_km: [70.0, 30.0, 13.0, 6.0],
             hills_km: [90.0, 22.0, 8.0],
@@ -197,6 +200,11 @@ impl DryFloor {
         assert!(
             positive.iter().chain(&self.rolling_km).chain(&self.hills_km).all(|v| v.is_finite() && *v > 0.0),
             "the dry basins' lengths, shares and depths are positive and finite: {self:?}"
+        );
+        let (none, full) = self.bench_basin_km;
+        assert!(
+            none.is_finite() && full.is_finite() && 0.0 <= none && none < full,
+            "the benches set in between two ordered widths: {self:?}"
         );
         assert!(self.puddle_m <= self.depth_m, "ground too small for a sample is not deeper than the deepest basin: {self:?}");
         assert!(self.least_depth_m <= self.depth_m, "the shallowest basin is not deeper than the deepest: {self:?}");

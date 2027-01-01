@@ -315,6 +315,8 @@ fn the_line_where_two_shelves_meet_is_rounded_and_wanders() {
 // spec: GEN-118
 #[test]
 fn the_parameters_of_the_dry_basins_are_validated() {
+    let deep = ShelfProfile { min_sea_m: 431.0, ..ShelfProfile::earth() };
+    assert!(std::panic::catch_unwind(|| ShelfProfile::new(deep)).is_err(), "a least water under the deepest dry ground is refused");
     let earth = DryFloor::earth();
     for bad in [
         DryFloor { depth_m: 0.0, ..earth },
@@ -326,6 +328,7 @@ fn the_parameters_of_the_dry_basins_are_validated() {
         DryFloor { scarp_depth: -1.0, ..earth },
         DryFloor { benches: 0.0, ..earth },
         DryFloor { bench_weight: 1.5, ..earth },
+        DryFloor { bench_basin_km: (160.0, 60.0), ..earth },
         DryFloor { hills: 2.0, ..earth },
         DryFloor { rolling: 3.0, ..earth },
         DryFloor { rolling_km: [70.0, 30.0, 0.0, 6.0], ..earth },

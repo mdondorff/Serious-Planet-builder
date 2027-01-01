@@ -18,11 +18,11 @@ Detail:
 - `Points`, enclosed ground, known limit: the samples lie 2.4 km apart, the bake's vertices 0.6 km. A strait between the two can make an area dry here and ocean there, or the reverse. On seeds 1 and 14 no dry ground of the bake is missed, and 214 of 16 million reads are dry here only, none deeper than 173 m.
 - `Points`, dry floor, after Earth's dry basins (Qattara, Turpan, Danakil, Lake Eyre): `least + (depth - least) x ramp x scarp x (1 - hills)`, `least` the least water of a sea at the place (5 m from a field depth of 0.01 on).
   - `depth`: per basin by the world's seed, evenly in the logarithm from 80 to 430 m, at most 3 m a km of the basin's width (the root of its area).
-  - `ramp`: `1 - (1 - t)^2`, `t` the field's depth read off against the basin's low side, by 0.1 of its width and at most 50 km, over 0.7 of the basin's greatest field depth; at least 0.3 of the depth at the place, so that the ground falls where that read lies on land. One shore drops, the other rises slowly; the ground from `t = 1` on is the pan.
-  - on the ramp: rolling ground (wavelengths 70, 30, 13 and 6 km), and 5 benches where the ground is hard (places 110 km apart); hills in a part of the basins (90, 22 and 8 km).
+  - `ramp`: `1 - (1 - t)^2`, `t` the field's depth read off against the basin's low side, by 0.1 of its width and at most 50 km, over 0.7 of the basin's greatest field depth; at least 0.3 of the depth at the place, so that the ground falls where that read lies on land. One shore drops, the other rises slowly; the ground where `t` nears 1 is the pan.
+  - on the ramp: rolling ground (wavelengths 70, 30, 13 and 6 km), and 5 benches where the ground is hard (places 110 km apart), from none in a basin 60 km wide to all of them at 160 km: in a smaller one their steps are narrower than the bake's lattice holds; hills in a part of the basins (90, 22 and 8 km).
   - no cut: with the Earth preset the ground of a basin is nowhere exactly level and has no edge. Two rules meet over a width (0.08 of `t`, 0.05 of the ramp); the rolling ground is `ramp x exp(rolling / (ramp + 0.15))`; a hill is `x^2 / (x^2 + 0.25^2)` of its noise above 0.42. An edge stored on the bake's lattice comes out as steps along the lattice.
   - `scarp`: `x^2 / (x^2 + h^2)`, `x` the field depth and `h` half of 0.012: 0 at the shore, towards 1 with the depth; times 0.35 to 1 by the same rule with `h` 0.015 at the place displaced by the coast's noise: bays and spurs.
-  - an area too small for a sample: at most 20 m deep.
+  - an area too small for a sample: towards 20 m deep, half of it at a field depth of 0.01.
 - `Points`, seams: a line where two shelves meet has no ruled course and no edge. The floor is read at a direction displaced by a noise (4 octaves from 48 km, each component at most 0.12 of the octave's wavelength, by the world's seed), as the mean of 12 reads of the formula within 4 km of it. Both fade to 0 at the coast by `depth / (depth + 0.01)`. The rounding stays under the finest wavelength of the continent value (31 km). No stored result is smoothed.
 
 The Earth preset of `ShelfProfile`:
@@ -43,6 +43,7 @@ The Earth preset of `ShelfProfile`:
 | dry floor: depth a km of width, shift, far side, pan, scarp, benches and their weight, rolling, hills | 3 m, 0.1 and at most 50 km, 0.3, 0.7, 0.012, 5 and 0.7, 1, 1 | calibration on GEBCO 2021: Qattara, Turpan, Danakil, Lake Eyre |
 | dry floor: wavelengths of the rolling ground, the hills and the hard places | 70, 30, 13, 6 km; 90, 22, 8 km; 110 km | look |
 | dry floor: ground too small for a sample, its ramp | 20 m, 0.02 | numerical |
+| dry floor: widths of a basin between which the benches set in | 60 to 160 km | numerical |
 | wandering, its share, rounding, their fade at the coast (`Points`) | 48 km, 0.12, 4 km, 0.01 | calibration |
 
 #### Scenario: Profile

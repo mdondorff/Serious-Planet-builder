@@ -50,6 +50,8 @@ Dry ground against GEBCO 2021, 1.2 km cells, the ground below sea level only (Qa
 | Relief of about 5 km width (rms) | 1.3 to 11.7 m | 3.1 to 7.5 m |
 | Area | 3,500 to 20,300 km2 | 230,000 to 370,000 km2 |
 
+- Lines of the lattices, seeds 1 and 14: the dry ground bends over 120 m by 0.6 and 0.7 cm in the mean on the lines of the samples and the same beside them (a control held at the samples' values: 11 and 14 cm); its slopes lie within 5 degrees of the lattice's axes on 11.0 % of the places (evenly: 11.1 %); none of it is level. On 7 million paths of 600 m near the shore 6 cross from dry ground to ocean or to another basin without land between, with a step of at most 0.3 m.
+- Dry ground against straight lines of 600 m, the spacing of the bake, seeds 1, 14 and 7: over 1 m off on 0.2 to 1.0 % of the lines by the width of the basin.
 - Build: 5 s for a world on 2 cores, once a process and world; the index follows with the reads. One read in every cell of 20 km, build included, one core: 10 s with `Lattice`, 28 s with `Points`.
 - Read of a sea point by the class source: 4.3 us with `Lattice`, 8.0 us with `Points`; at the bake's 1.1 billion sea vertices about one hour of processor time more. Land costs nothing more.
 - These numbers come from a lab build with stand-ins for the third-party crates (`libm` among them) on Linux arm64 and Rust 1.100.1, not the pinned toolchain.
@@ -91,6 +93,7 @@ Validated fields of `ShelfProfile::dry` (`DryFloor::earth`), and constants of `g
 | `rolling_km` | 70, 30, 13, 6 | km | look |
 | `hills_km` | 90, 22, 8 | km | look |
 | `hard_km` | 110 | km | look; the strength is `bench_weight` |
+| `bench_basin_km` | 60, 160 | km | numerical: no bench narrower than the bake's lattice |
 | `puddle_m`, `puddle_depth` | 20, 0.02 | m, land depth | numerical: ground under a sample |
 | `BEND`, `LOW_RAMP` (constants) | 0.08, 0.05, 0.15 | share of the ramp | numerical: no edge and no level ground where two rules meet |
 | `ROLLING`, `HILLS` (constants): stretch; share or weight by wavelength | 1.6, 1.6, 1.3, 1 and 0.16, 0.10, 0.055, 0.03; 1.8, 1, 1 and 1, 0.22, 0.1 | - | look, shape of the noise; the strengths are `rolling` and `hills` |
