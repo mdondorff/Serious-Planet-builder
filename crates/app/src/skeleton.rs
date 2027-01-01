@@ -459,7 +459,7 @@ fn generate_lithology_preview(o: &Options, out: &mut dyn Write) -> Result<(), St
     let (threads, _) = planet_streaming::topology::bake_threads(o.threads)?;
     let world = global_world_of(o)?;
     let started = std::time::Instant::now();
-    let source = planet_generators::classes::ClassSource::new(world.seed());
+    let source = planet_generators::classes::ClassSource::new(world.seed()).with_least_ocean(world.sea().min_area_fraction);
     let lithology = planet_generators::lithology::Lithology::new(&source, threads);
     let preview = planet_generators::lithology_preview::preview(&source, &lithology, o.preview_km, threads);
     planet_generators::lithology_preview::write(dir, &preview).map_err(|e| format!("writing {}: {e}", dir.display()))?;
@@ -511,7 +511,7 @@ fn generate_uplift_preview(o: &Options, out: &mut dyn Write) -> Result<(), Strin
     let (threads, _) = planet_streaming::topology::bake_threads(o.threads)?;
     let world = global_world_of(o)?;
     let started = std::time::Instant::now();
-    let source = planet_generators::classes::ClassSource::new(world.seed());
+    let source = planet_generators::classes::ClassSource::new(world.seed()).with_least_ocean(world.sea().min_area_fraction);
     let lithology = planet_generators::lithology::Lithology::new(&source, threads);
     let uplift = planet_generators::uplift::Uplift::new(world.seed());
     let preview = planet_generators::uplift_preview::preview(&source, &lithology, &uplift, o.preview_km, threads);
@@ -564,7 +564,7 @@ fn generate_climate_preview(o: &Options, out: &mut dyn Write) -> Result<(), Stri
     let (threads, _) = planet_streaming::topology::bake_threads(o.threads)?;
     let world = global_world_of(o)?;
     let started = std::time::Instant::now();
-    let source = planet_generators::classes::ClassSource::new(world.seed());
+    let source = planet_generators::classes::ClassSource::new(world.seed()).with_least_ocean(world.sea().min_area_fraction);
     let provinces = planet_generators::lithology::ProvinceLattice::build(&source, threads);
     let seed = world.seed();
     let climate = planet_generators::orography::Orography::new(seed, &source, threads);
@@ -622,7 +622,7 @@ fn generate_arid_preview(o: &Options, out: &mut dyn Write) -> Result<(), String>
     let (threads, _) = planet_streaming::topology::bake_threads(o.threads)?;
     let world = global_world_of(o)?;
     let started = std::time::Instant::now();
-    let inputs = planet_generators::bake::inputs::BakeInputs::new(world.seed(), threads);
+    let inputs = planet_generators::bake::inputs::BakeInputs::with_least_ocean(world.seed(), world.sea().min_area_fraction, threads);
     let preview = planet_generators::arid_preview::preview(&inputs, o.preview_km, threads);
     // The scorecard's arid landforms and their generator sites (TEST-079): the class weights there before and after the rules.
     let mut sites = String::from(
@@ -692,7 +692,7 @@ fn generate_shelf_preview(o: &Options, out: &mut dyn Write) -> Result<(), String
     let (threads, _) = planet_streaming::topology::bake_threads(o.threads)?;
     let world = global_world_of(o)?;
     let started = std::time::Instant::now();
-    let source = planet_generators::classes::ClassSource::new(world.seed());
+    let source = planet_generators::classes::ClassSource::new(world.seed()).with_least_ocean(world.sea().min_area_fraction);
     let preview = planet_generators::shelf_preview::preview(&source, o.preview_km, threads);
     planet_generators::shelf_preview::write(dir, &preview).map_err(|e| format!("writing {}: {e}", dir.display()))?;
     writeln!(
@@ -743,7 +743,7 @@ fn generate_ice_preview(o: &Options, out: &mut dyn Write) -> Result<(), String> 
     let (threads, _) = planet_streaming::topology::bake_threads(o.threads)?;
     let world = global_world_of(o)?;
     let started = std::time::Instant::now();
-    let inputs = planet_generators::bake::inputs::BakeInputs::new(world.seed(), threads);
+    let inputs = planet_generators::bake::inputs::BakeInputs::with_least_ocean(world.seed(), world.sea().min_area_fraction, threads);
     let history = planet_generators::ice::IceHistory::earth();
     let preview = planet_generators::ice_preview::preview(&inputs, &history, o.preview_km, threads);
     let mut sites = String::from(

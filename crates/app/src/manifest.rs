@@ -125,10 +125,10 @@ mod tests {
         assert_eq!(get("node"), "dd934e9e858a828bb73c45e8a4eb4d45");
         assert_eq!(get("body"), "91f0cebc78907779e2f87196650d468e");
         assert_eq!(get("emptyquery"), "a97668a9d9614a3f4a73f2fceae97219");
-        assert_eq!(get("stagekey32"), "ad7f2820858c41fde2c78e8816afa3f6");
-        assert_eq!(get("blockkey"), "983f66fa51bcc9195cb7023aff4888f6");
+        assert_eq!(get("stagekey32"), "30f89886e372a5ef8354fe23d6985e75");
+        assert_eq!(get("blockkey"), "d029204ff758e32f4df859aa4c12bee2");
         assert_eq!(get("nodesetid"), "92572f1974620d913454c89a22aca7be");
-        assert_eq!(get("oceankey"), "31192efd2f311968e196d7330fee3649");
+        assert_eq!(get("oceankey"), "f5e9a1366cd4ae180204b59023fe530a");
         assert_eq!(m.lines().filter(|l| l.starts_with("persistent ")).count(), 10);
         assert!(m.starts_with(&planet_generators::manifest::determinism_manifest()), "the generators' manifest comes first, unchanged");
         let mut keys: Vec<&str> = m.lines().map(|l| l.rsplit_once(' ').unwrap().0).collect();

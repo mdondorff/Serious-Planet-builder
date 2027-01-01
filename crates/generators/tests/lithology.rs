@@ -132,6 +132,27 @@ fn the_strata_are_bands_of_30_to_170_metres_whose_erodibility_is_continuous_in_t
 
 // spec: GEN-116
 #[test]
+fn the_province_terms_over_the_sea_are_those_with_its_floor() {
+    // Over the sea the terms are taken without the elevation; it would enter the basin term alone, times how far inland the place lies.
+    let (source, _) = lithology(2);
+    let mut sea = 0;
+    for i in 0..3000 {
+        let z = 1.0 - (2.0 * f64::from(i) + 1.0) / 3000.0;
+        let (r, a) = (libm::sqrt(1.0 - z * z), f64::from(i) * 2.399_963);
+        let d = Vec3::new(r * libm::cos(a), r * libm::sin(a), z);
+        let (p, q) = (source.eval(d), Provinces::of_source(&source, d));
+        if p.land_depth >= 0.0 {
+            continue;
+        }
+        sea += 1;
+        assert_eq!([q.core, q.old_margin, q.back_arc], [p.terms.core, p.terms.old_margin, p.terms.back_arc], "at {d:?}");
+        assert_eq!(q.basin.to_bits(), 0f64.to_bits(), "no basin of sediments at sea, at {d:?}");
+    }
+    assert!(sea > 1000, "{sea} reads at sea");
+}
+
+// spec: GEN-116
+#[test]
 fn the_province_lattice_reads_back_the_class_sources_terms_at_its_nodes_and_is_continuous_across_a_face_edge() {
     let (source, lith) = lithology(2);
     let n = lith.provinces().cells();

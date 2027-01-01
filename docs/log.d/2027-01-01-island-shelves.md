@@ -1,0 +1,1 @@
+- 2027-01-01 **island-shelves** (GEN-118, GEN-136, STRM-073: the sea floor from the coast's points, a shelf by the size of the island, and a dry floor with relief, at most 430 m deep, for enclosed ground below sea level; `CLASS_SOURCE_VERSION` 12, `GLOBAL_VERSION` 10, stores are baked again; the check on Rasierklinge is in `docs/parking.md`).

@@ -175,10 +175,10 @@ impl PreviewBase {
     }
 
     /// The base of a session from the default class source (GEN-115): the height, rainfall and temperature of every H0 cell of `n` cells a face edge (`class_sample` at the cell centres, rows dealt to
-    /// `threads` threads; each cell is its own sample, so the result does not depend on the thread count), the sea at 0 m. The base word is the seed's, so another seed is another preview id.
-    pub fn from_class_source(n: usize, seed: u64, threads: usize) -> PreviewBase {
+    /// `threads` threads; each cell is its own sample, so the result does not depend on the thread count), the sea at 0 m. `least_ocean` is the body's least ocean as a share of its surface: ground under it lies dry, as in the bake (GEN-118). The base word is made of the seed and that share, so another of either is another preview id.
+    pub fn from_class_source(n: usize, seed: u64, least_ocean: f64, threads: usize) -> PreviewBase {
         let grid = GlobalGrid::new(n, PLANET_RADIUS_M);
-        let inputs = crate::bake::inputs::BakeInputs::new(seed, threads);
+        let inputs = crate::bake::inputs::BakeInputs::with_least_ocean(seed, least_ocean, threads);
         let len = grid.len();
         let (mut z0, mut p, mut t) = (vec![0f64; len], vec![0f32; len], vec![0f32; len]);
         let chunk = len.div_ceil(threads.max(1));
@@ -195,7 +195,14 @@ impl PreviewBase {
                 });
             }
         });
-        PreviewBase::new(grid, PLANET_RADIUS_M, 0.0, 1e-3, BaseFields { z0, p_mm: p, t_c: t }, PREVIEW_DOMAIN ^ seed)
+        PreviewBase::new(
+            grid,
+            PLANET_RADIUS_M,
+            0.0,
+            1e-3,
+            BaseFields { z0, p_mm: p, t_c: t },
+            mix(PREVIEW_DOMAIN ^ seed, least_ocean.to_bits()),
+        )
     }
 
     /// The base height of every cell, metres.

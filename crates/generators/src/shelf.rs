@@ -34,6 +34,8 @@ pub struct ShelfProfile {
     pub min_sea_ramp: f64,
     /// The shelf by island size of [`crate::classes::SeaFloor::Points`]; the lattice's floor does not read it.
     pub islands: IslandShelf,
+    /// The ground below sea level that no ocean reaches, with the same switch.
+    pub dry: DryFloor,
 }
 
 /// The parameters of a shelf that follows the size of its island ([`crate::coast_points`]).
@@ -116,6 +118,102 @@ impl IslandShelf {
     }
 }
 
+/// The parameters of dry basins below sea level ([`crate::dry_basin`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DryFloor {
+    /// The least connected area below sea level that is an ocean, as a share of the sphere: the bake's rule ([`crate::ocean`], ADR 0041 point 2). Earth state.
+    pub ocean_min_area_fraction: f64,
+    /// The depth in metres no basin reaches: the lowest dry land on Earth lies about 430 m below sea level, at the Dead Sea. Earth state.
+    pub depth_m: f64,
+    /// The deepest ground of the shallowest basin, in metres. Calibration: 111 to 159 m in Qattara, Turpan and Danakil, 16 m in Lake Eyre.
+    pub least_depth_m: f64,
+    /// The most depth in metres a km of a basin's width (the root of its area). Calibration: 2.7 in Turpan.
+    pub depth_per_km: f64,
+    /// How far off the field is read against the low side: a share of the basin's width, at most so many km. Calibration.
+    pub shift_share: f64,
+    pub shift_km: f64,
+    /// The share of the field's depth that shapes the ramp where that read finds land. Calibration.
+    pub far_side: f64,
+    /// The share of the basin's greatest field depth at which the pan begins. Calibration: 32 to 72 % of the ground deeper than half the depth on Earth.
+    pub pan_share: f64,
+    /// The field depth by which most of the fall from the shore is done: that of a usual coast about 5 km out. Calibration.
+    pub scarp_depth: f64,
+    /// The strength of the rolling ground (0: none). Calibration: relief of 1 to 12 m about 5 km wide on Earth.
+    pub rolling: f64,
+    /// The benches between the shore and the pan, and how firmly the ground keeps to them (0: not at all). Calibration.
+    pub benches: f64,
+    pub bench_weight: f64,
+    /// The widths of a basin in km (the root of its area) between which the benches set in: in a smaller one their steps are narrower than the bake's lattice of 0.6 km. Numerical.
+    pub bench_basin_km: (f64, f64),
+    /// The height of the hills as a share of the depth under them (0: none). Calibration.
+    pub hills: f64,
+    /// The wavelengths of the rolling ground in km, the longest first. Look.
+    pub rolling_km: [f64; 4],
+    /// The wavelengths of the hills in km, the longest first. Look.
+    pub hills_km: [f64; 3],
+    /// The wavelength in km of the places where hard beds hold the ground up in benches. Look.
+    pub hard_km: f64,
+    /// The greatest depth in metres of ground too small for a sample of the coast, and the field depth by which most of that is reached. Numerical.
+    pub puddle_m: f64,
+    pub puddle_depth: f64,
+}
+
+impl DryFloor {
+    /// The Earth preset.
+    pub fn earth() -> DryFloor {
+        DryFloor {
+            ocean_min_area_fraction: planet_world_def::EARTH_OCEAN_MIN_AREA_FRACTION,
+            depth_m: 430.0,
+            least_depth_m: 80.0,
+            depth_per_km: 3.0,
+            shift_share: 0.1,
+            shift_km: 50.0,
+            far_side: 0.3,
+            pan_share: 0.7,
+            scarp_depth: 0.012,
+            rolling: 1.0,
+            benches: 5.0,
+            bench_weight: 0.7,
+            bench_basin_km: (60.0, 160.0),
+            hills: 1.0,
+            rolling_km: [70.0, 30.0, 13.0, 6.0],
+            hills_km: [90.0, 22.0, 8.0],
+            hard_km: 110.0,
+            puddle_m: 20.0,
+            puddle_depth: 0.02,
+        }
+    }
+
+    fn check(&self) {
+        let positive = [
+            self.depth_m,
+            self.least_depth_m,
+            self.depth_per_km,
+            self.shift_km,
+            self.pan_share,
+            self.scarp_depth,
+            self.benches,
+            self.hard_km,
+            self.puddle_m,
+            self.puddle_depth,
+        ];
+        assert!(
+            positive.iter().chain(&self.rolling_km).chain(&self.hills_km).all(|v| v.is_finite() && *v > 0.0),
+            "the dry basins' lengths, shares and depths are positive and finite: {self:?}"
+        );
+        let (none, full) = self.bench_basin_km;
+        assert!(
+            none.is_finite() && full.is_finite() && 0.0 <= none && none < full,
+            "the benches set in between two ordered widths: {self:?}"
+        );
+        assert!(self.puddle_m <= self.depth_m, "ground too small for a sample is not deeper than the deepest basin: {self:?}");
+        assert!(self.least_depth_m <= self.depth_m, "the shallowest basin is not deeper than the deepest: {self:?}");
+        let shares = [self.ocean_min_area_fraction, self.shift_share, self.far_side, self.pan_share, self.bench_weight, self.hills];
+        assert!(shares.iter().all(|v| (0.0..=1.0).contains(v)), "the dry basins' shares lie between 0 and 1: {self:?}");
+        assert!((0.0..=2.0).contains(&self.rolling), "the rolling ground is at most twice Earth's: {self:?}");
+    }
+}
+
 impl ShelfProfile {
     /// The Earth preset.
     pub fn earth() -> ShelfProfile {
@@ -132,6 +230,7 @@ impl ShelfProfile {
             min_sea_m: 5.0,
             min_sea_ramp: 0.01,
             islands: IslandShelf::earth(),
+            dry: DryFloor::earth(),
         }
     }
 
@@ -150,6 +249,8 @@ impl ShelfProfile {
         ];
         assert!(positive.iter().all(|v| v.is_finite() && *v > 0.0), "the shelf's depths and widths are positive and finite: {p:?}");
         p.islands.check();
+        p.dry.check();
+        assert!(p.min_sea_m <= p.dry.depth_m, "the least water is not deeper than the deepest dry ground: {p:?}");
         assert!(p.break_depth_m < p.abyssal_depth_m, "the shelf break lies above the abyssal plain: {p:?}");
         assert!(
             p.break_depth_m < p.islands.basin_depth_m && p.islands.basin_depth_m <= p.abyssal_depth_m,

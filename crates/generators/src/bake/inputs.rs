@@ -26,9 +26,14 @@ pub struct BakeInputs {
 }
 
 impl BakeInputs {
-    /// Builds the class lattice of `seed` on `threads` threads (same result for any count).
+    /// Builds the class lattice of `seed` on `threads` threads (same result for any count), for a body with Earth's least ocean.
     pub fn new(seed: u64, threads: usize) -> BakeInputs {
-        let source = ClassSource::new(seed).with_coast_threads(threads);
+        Self::with_least_ocean(seed, planet_world_def::EARTH_OCEAN_MIN_AREA_FRACTION, threads)
+    }
+
+    /// [`new`](Self::new) for a body whose least ocean is `fraction` of its surface ([`ClassSource::with_least_ocean`]).
+    pub fn with_least_ocean(seed: u64, fraction: f64, threads: usize) -> BakeInputs {
+        let source = ClassSource::new(seed).with_least_ocean(fraction).with_coast_threads(threads);
         let lattice = ClassLattice::build_with(&source, CLASS_LATTICE_N, threads);
         let uplift = Uplift::new(source.seed());
         BakeInputs {
@@ -47,6 +52,11 @@ impl BakeInputs {
     /// precipitation of the global field and, later, the aridity of the class rules and the discharge of the carve read it.
     pub fn orography(&self) -> &Orography {
         self.orography.get_or_init(|| Orography::build(self.source.seed(), &self.source, self.orography_cells, &SEASONS, self.threads))
+    }
+
+    /// The least ocean of the class source, as a share of the body's surface.
+    pub fn least_ocean(&self) -> f64 {
+        self.source.shelf().dry.ocean_min_area_fraction
     }
 
     /// The seed of the class source (a bake that samples it must be the world of this seed).

@@ -23,7 +23,8 @@ pub const CLASS_LIST_VERSION: u32 = 1;
 /// 9: the bands' turned lattices by default (GEN-140, owner 2026-11-19).
 /// 10: the land floor under a negative band follows the base instead of the flat `MIN_LAND_M` (GEN-215, S-Erosion-9 D1).
 /// 11: the land floor damps the negative band by the band's reference depth and keeps the valley floors' relief (GEN-215 revised, S-Erosion-9 E1).
-pub const CLASS_SOURCE_VERSION: u32 = 11;
+/// 12: shelves that follow the size of the island ([`SeaFloor::Points`], GEN-118, owner 2026-12-31).
+pub const CLASS_SOURCE_VERSION: u32 = 12;
 pub const CLASS_COUNT: usize = 8;
 pub const CLASS_NAMES: [&str; CLASS_COUNT] =
     ["plain", "rolling plain", "hills", "mountains", "high mountains", "plateau", "badlands", "sand sea"];
@@ -73,8 +74,8 @@ pub enum SeaFloor {
     /// The coast points themselves: a shelf as wide as the land around it carries ([`crate::coast_points`]).
     Points,
 }
-/// The sea floor of the default source. [`SeaFloor::Points`] lands switched off (ADR 0118 point 2); a change of this constant raises [`CLASS_SOURCE_VERSION`] and `GLOBAL_VERSION`.
-pub const SEA_FLOOR: SeaFloor = SeaFloor::Lattice;
+/// The sea floor of the default source: [`SeaFloor::Points`] since version 12 (owner, 2026-12-31). A change of this constant raises [`CLASS_SOURCE_VERSION`] and `GLOBAL_VERSION`.
+pub const SEA_FLOOR: SeaFloor = SeaFloor::Points;
 /// The plateau field's uplift in metres (GEN-096).
 const PLATEAU_UPLIFT_M: f64 = 600.0;
 /// The base elevation of the land far from the coast and the land depth over which it is reached (GEN-096).
@@ -201,7 +202,7 @@ pub struct ClassPoint {
     pub weights: [f64; CLASS_COUNT],
 }
 
-/// How many coasts of a kind a process keeps (a lattice of the default size is about 8 MB, the points of one world about 80 MB): the worlds a viewer or a test opens in turn.
+/// How many coasts of a kind a process keeps (a lattice of the default size is about 8 MB, the points of one world at most about 135 MB): the worlds a viewer or a test opens in turn.
 const COAST_MEMO_CAP: usize = 4;
 
 /// The key is everything the value depends on: the seed (the plates and the field follow from it), the radius and the whole shelf profile; a new input must join it.
@@ -394,7 +395,11 @@ impl ClassSource {
     fn ocean_floor_m(&self, d: Vec3, land_depth: f64) -> f64 {
         let sea = -land_depth;
         if self.sea_floor == SeaFloor::Points {
-            return self.coast_points().floor_m(d, sea).min(-self.shelf.min_sea_m * smoothstep(0.0, self.shelf.min_sea_ramp, sea));
+            let points = self.coast_points();
+            if let Some(basin) = points.basin(d) {
+                return points.dry_floor_m(&basin, d, sea, &|d| -crate::global::continent_land_depth(self.seed, d));
+            }
+            return points.floor_m(d, sea).min(-self.shelf.min_sea_m * smoothstep(0.0, self.shelf.min_sea_ramp, sea));
         }
         let (signed_km, activity) = self.coast_lattice().read(d);
         let profile = self.shelf.floor_m(signed_km.max(0.0), self.shelf.width_km(activity));
@@ -622,22 +627,39 @@ impl ClassSource {
             COAST_TOP_M * smoothstep(0.0, COAST_RAMP_DEPTH, t.land_depth)
         };
         let ridge = ridge_at(self.seed, t.warped);
-        let e0 = (coast
-            + BELT_AMPLITUDE_M * terms.core * (0.5 + 0.5 * ridge)
-            + 2000.0 * terms.back_arc
-            + 200.0 * terms.old_margin.max(0.5 * terms.flank)
-            + PLATEAU_UPLIFT_M * terms.plateau_field)
-            .clamp(MIN_ELEVATION_M, MAX_ELEVATION_M);
-        let rolling = smoothstep(0.45, 0.6, 0.5 + 0.5 * fbm(self.seed, LAYER_ROLLING, d, 3.0, 3));
+        let e0 = raised_m(coast, 0.5 + 0.5 * ridge, &terms);
         // The class decision reads the base elevation without the ridge term's fine structure, so that the weights change gently (GEN-097's step limit).
-        let e_smooth = (coast
-            + BELT_AMPLITUDE_M * terms.core * 0.75
-            + 2000.0 * terms.back_arc
-            + 200.0 * terms.old_margin.max(0.5 * terms.flank)
-            + PLATEAU_UPLIFT_M * terms.plateau_field)
-            .clamp(MIN_ELEVATION_M, MAX_ELEVATION_M);
-        let weights = class_weights(&terms, e_smooth, rolling);
+        let weights = class_weights(&terms, raised_m(coast, 0.75, &terms), self.rolling(d));
         ClassPoint { terms, land_depth: t.land_depth, e0, weights }
+    }
+
+    /// The class weights of [`eval`](Self::eval) at `d`, the same bits. They read the elevation only above [`HIGH_FROM_M`]: over a sea that would stay under it with a floor at the sea level the floor,
+    /// the dear part, is not asked for.
+    pub fn weights(&self, d: Vec3) -> [f64; CLASS_COUNT] {
+        let t = terrain(self.seed, d);
+        let terms = self.mask_terms(d, t.land_depth, t.inland);
+        if t.land_depth >= 0.0 || raised_m(0.0, 0.75, &terms) > HIGH_FROM_M {
+            return self.eval(d).weights;
+        }
+        class_weights(&terms, 0.0, self.rolling(d))
+    }
+
+    /// The source for a body whose least ocean is `fraction` of its surface (`body.<n>.sea.min_area_fraction`): the ground below sea level that the bake leaves dry gets the dry floor (GEN-118).
+    pub fn with_least_ocean(self, fraction: f64) -> ClassSource {
+        let mut shelf = self.shelf;
+        shelf.dry.ocean_min_area_fraction = fraction;
+        self.with_shelf(shelf)
+    }
+
+    /// The mask terms of [`eval`](Self::eval) at `d`.
+    pub fn terms(&self, d: Vec3) -> MaskTerms {
+        let t = terrain(self.seed, d);
+        self.mask_terms(d, t.land_depth, t.inland)
+    }
+
+    /// The membership of the rolling plain in the plains.
+    fn rolling(&self, d: Vec3) -> f64 {
+        smoothstep(0.45, 0.6, 0.5 + 0.5 * fbm(self.seed, LAYER_ROLLING, d, 3.0, 3))
     }
 
     /// The slope of the base elevation `e0` at `d` in metres per metre (GEN-179): the length of the central differences of `e0` along two tangents, [`SLOPE_STEP_M`] either side of `d`, over twice the step.
@@ -782,6 +804,16 @@ pub fn hill_amplitude_for_k(k: f64) -> f64 {
     30.0 + 145.0 * smoothstep(1.0, 5.0, k) + 650.0 * smoothstep(5.0, 7.5, k)
 }
 
+/// The base elevation in metres over the ground `coast` of the coast's rules: the belts with the share `ridge` of their height, the back arcs, the old margins and the plateaus (GEN-096).
+fn raised_m(coast: f64, ridge: f64, terms: &MaskTerms) -> f64 {
+    (coast
+        + BELT_AMPLITUDE_M * terms.core * ridge
+        + 2000.0 * terms.back_arc
+        + 200.0 * terms.old_margin.max(0.5 * terms.flank)
+        + PLATEAU_UPLIFT_M * terms.plateau_field)
+        .clamp(MIN_ELEVATION_M, MAX_ELEVATION_M)
+}
+
 /// The default class weights from the mask terms, the class elevation `e_class` (GEN-096 without the band and the ridge factor) and the rolling-plain membership (GEN-095), summing to 1.
 pub fn class_weights(terms: &MaskTerms, e0: f64, rolling: f64) -> [f64; CLASS_COUNT] {
     // Mountains follow the core with a gain, so the flanks of a belt that is high enough to be above 2 km are mountains, not hills.
@@ -892,7 +924,7 @@ impl ClassLattice {
             (0..=n)
                 .map(|i| {
                     let s = 2.0 * i as f64 / n as f64 - 1.0;
-                    quantize_weights(&source.eval(face_to_direction(&map, Face(f as u8), s, t)).weights)
+                    quantize_weights(&source.weights(face_to_direction(&map, Face(f as u8), s, t)))
                 })
                 .collect::<Vec<_>>()
         });

@@ -277,14 +277,15 @@ fn the_class_source_version_goes_with_its_output() {
     }
     assert_eq!(
         (CLASS_SOURCE_VERSION, hash),
-        (11, FINGERPRINT),
+        (12, FINGERPRINT),
         "the default source's output changed: bump CLASS_SOURCE_VERSION and record the new fingerprint"
     );
 }
 
 // Re-pinned 2026-11-19 by `gen140-default` (GEN-140, owner 2026-11-19: the turned lattice is the default).
 // Re-pinned 2026-12-07 by `e1-valley-relief` (GEN-215: 64 alpine nodes of seed 14 added to the hashed points, CLASS_SOURCE_VERSION 11).
-const FINGERPRINT: u64 = 5061318017849953435;
+// Re-pinned 2026-12-31 by `island-shelves` (GEN-118, GEN-136: the shelf by island size and the dry floor, CLASS_SOURCE_VERSION 12): ground below sea level moved.
+const FINGERPRINT: u64 = 15020015983704332655;
 
 // spec: GEN-103
 #[test]

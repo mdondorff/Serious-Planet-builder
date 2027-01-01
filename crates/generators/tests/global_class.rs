@@ -122,4 +122,5 @@ fn the_class_field_is_pinned_so_that_a_change_of_the_class_source_must_bump_its_
 }
 
 // Re-pinned 2026-11-19 by `gen140-default` (GEN-140, owner 2026-11-19: the turned lattice is the default), with CLASS_SOURCE_VERSION 9: the hill and mountain bands turned.
-const PINNED_BITS: [u32; 6] = [1116281087, 3290137450, 1158740374, 3248661044, 3314327552, 3314327552];
+// Re-pinned 2026-12-31 by `island-shelves` (GEN-118, CLASS_SOURCE_VERSION 12): three of the four directions below sea level moved, the two on land did not.
+const PINNED_BITS: [u32; 6] = [1116281087, 3281087779, 1158740374, 3246877533, 3314327552, 3314000466];

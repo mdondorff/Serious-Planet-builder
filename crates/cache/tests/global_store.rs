@@ -158,7 +158,7 @@ fn a_block_key_covers_the_tile_the_cells_the_grid_and_the_stage_key_and_the_know
     assert_ne!(w.stage_key(32), w.stage_key(64));
     assert_ne!(w.stage_key(32), world(8).stage_key(32));
     assert_eq!(KIND_GLOBAL_BLOCK, 3);
-    assert_eq!(GLOBAL_VERSION, 9, "the known answers belong to this version");
+    assert_eq!(GLOBAL_VERSION, 10, "the known answers belong to this version");
     assert_eq!(w.stage_key(32).to_hex(), KNOWN_STAGE_KEY);
     assert_eq!(base.to_hex(), KNOWN_BLOCK_KEY);
 }
@@ -392,8 +392,8 @@ fn another_body_or_a_missing_node_is_refused_and_the_radius_is_in_the_key_but_no
 }
 
 // Both keys moved with GLOBAL_VERSION 4 (the ocean channel; 3 was the latitude from the +z pole): the stage key names the bake version.
-const KNOWN_STAGE_KEY: &str = "ad7f2820858c41fde2c78e8816afa3f6";
-const KNOWN_BLOCK_KEY: &str = "983f66fa51bcc9195cb7023aff4888f6";
+const KNOWN_STAGE_KEY: &str = "30f89886e372a5ef8354fe23d6985e75";
+const KNOWN_BLOCK_KEY: &str = "d029204ff758e32f4df859aa4c12bee2"; // moved with GLOBAL_VERSION 10 (the shelf by island size, GEN-118); was 983f66fa51bcc9195cb7023aff4888f6 under 9
 const KNOWN_NODE_SET_ID: &str = "92572f1974620d913454c89a22aca7be";
 
 // spec: STRM-023
@@ -649,7 +649,7 @@ fn the_ocean_channel_needs_the_blocks_and_names_the_missing_one() {
     assert!(ocean_table_of_store(&TileStore::open(d.path(), w.params()).unwrap(), &w, 8, 2).is_ok());
 }
 
-const KNOWN_OCEAN_KEY: &str = "31192efd2f311968e196d7330fee3649";
+const KNOWN_OCEAN_KEY: &str = "f5e9a1366cd4ae180204b59023fe530a"; // moved with GLOBAL_VERSION 10 (the shelf by island size, GEN-118); was 31192efd2f311968e196d7330fee3649 under 9
 
 // spec: STRM-023
 // spec: STRM-013

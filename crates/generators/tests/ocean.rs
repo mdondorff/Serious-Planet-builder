@@ -305,7 +305,7 @@ fn the_lattice_trait_reads_the_grid_and_refuses_a_vertex_beyond_it() {
 fn known_answers_of_a_small_bake_are_pinned() {
     // The serial reference and the tiled computation agree (asserted above for these inputs) and give these values on every
     // platform. If a value moves, the bake or the area formula changed: bump GLOBAL_VERSION and re-record.
-    assert_eq!(GLOBAL_VERSION, 9, "new known answers belong with a new global version");
+    assert_eq!(GLOBAL_VERSION, 10, "new known answers belong with a new global version");
     assert_eq!(SEA_LEVEL_F32, 0.1);
     let g = bake(1, &TangentWarp, 128, 4).unwrap();
     let (rt, rg) = reference_ocean(&g, &TangentWarp, EARTH_OCEAN_MIN_AREA_FRACTION).unwrap();
@@ -315,13 +315,13 @@ fn known_answers_of_a_small_bake_are_pinned() {
     let sea_vertices = g.faces.iter().flatten().filter(|s| is_sea(s)).count();
     assert!(sea_nodes as usize <= sea_vertices);
     assert_eq!(rt.components.len(), KNOWN_COMPONENTS);
-    assert_eq!(rt.hash(), KNOWN_TABLE_HASH);
-    assert_eq!(rg.hash(), KNOWN_OCEAN_HASH);
+    let got = (rt.hash(), rg.hash());
+    assert_eq!(got, (KNOWN_TABLE_HASH, KNOWN_OCEAN_HASH), "the table and the ocean bits: {got:#018x?}");
 }
 
 const KNOWN_COMPONENTS: usize = 202;
-const KNOWN_TABLE_HASH: u64 = 0xedd4_bfa8_fbf8_3199;
-const KNOWN_OCEAN_HASH: u64 = 0x3274_5e39_e4cf_c1a3;
+const KNOWN_TABLE_HASH: u64 = 0x80c9_174e_c92a_f6a9; // the hash names the version: was 0xedd4bfa8fbf83199 under GLOBAL_VERSION 9
+const KNOWN_OCEAN_HASH: u64 = 0xd977_489b_51f7_0a97; // the hash names the version, no bit moved: was 0x32745e39e4cfc1a3 under GLOBAL_VERSION 9
 
 // spec: GEN-022
 #[test]

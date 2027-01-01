@@ -1,9 +1,9 @@
-//! GEN-118, GEN-136: the sea floor from the coast points, switched off by default.
+//! GEN-118, GEN-136: the sea floor from the coast points and the floor of enclosed ground.
 
 use planet_core::Vec3;
 use planet_generators::classes::{ClassSource, SeaFloor, SEA_FLOOR};
 use planet_generators::coast_points::CoastPoints;
-use planet_generators::shelf::{IslandShelf, ShelfProfile};
+use planet_generators::shelf::{DryFloor, IslandShelf, ShelfProfile};
 
 const R_KM: f64 = 6371.0;
 
@@ -147,9 +147,9 @@ fn source(threads: usize) -> ClassSource {
 
 // spec: GEN-118
 #[test]
-fn the_points_are_switched_off_and_change_the_sea_only() {
-    assert_eq!(SEA_FLOOR, SeaFloor::Lattice, "switching on raises CLASS_SOURCE_VERSION and GLOBAL_VERSION (ADR 0118)");
-    let (old, new) = (ClassSource::new(7), source(2));
+fn the_points_are_the_default_and_change_the_sea_only() {
+    assert_eq!(SEA_FLOOR, SeaFloor::Points, "a change of the default raises CLASS_SOURCE_VERSION and GLOBAL_VERSION");
+    let (old, new) = (ClassSource::new(7).with_sea_floor(SeaFloor::Lattice), source(2));
     let (mut sea, mut shelf, mut changed, mut deepest) = (0usize, 0usize, 0usize, 0.0f64);
     for i in 0..8000 {
         let d = fib(i, 8000);
@@ -310,4 +310,171 @@ fn the_line_where_two_shelves_meet_is_rounded_and_wanders() {
     let other = build(earth, 8);
     let apart = along.iter().map(|&y| (bend(&made, y).1 - bend(&other, y).1).abs()).fold(0.0, f64::max);
     assert!(apart > 0.5, "another seed gives another line: {apart} km apart at most");
+}
+
+// spec: GEN-118
+#[test]
+fn the_parameters_of_the_dry_basins_are_validated() {
+    let deep = ShelfProfile { min_sea_m: 431.0, ..ShelfProfile::earth() };
+    assert!(std::panic::catch_unwind(|| ShelfProfile::new(deep)).is_err(), "a least water under the deepest dry ground is refused");
+    let earth = DryFloor::earth();
+    for bad in [
+        DryFloor { depth_m: 0.0, ..earth },
+        DryFloor { least_depth_m: 500.0, ..earth },
+        DryFloor { depth_per_km: f64::NAN, ..earth },
+        DryFloor { shift_share: -0.1, ..earth },
+        DryFloor { shift_km: 0.0, ..earth },
+        DryFloor { pan_share: 0.0, ..earth },
+        DryFloor { scarp_depth: -1.0, ..earth },
+        DryFloor { benches: 0.0, ..earth },
+        DryFloor { bench_weight: 1.5, ..earth },
+        DryFloor { bench_basin_km: (160.0, 60.0), ..earth },
+        DryFloor { hills: 2.0, ..earth },
+        DryFloor { rolling: 3.0, ..earth },
+        DryFloor { rolling_km: [70.0, 30.0, 0.0, 6.0], ..earth },
+        DryFloor { hills_km: [90.0, f64::INFINITY, 8.0], ..earth },
+        DryFloor { hard_km: -110.0, ..earth },
+        DryFloor { puddle_m: 431.0, ..earth },
+        DryFloor { puddle_depth: 0.0, ..earth },
+        DryFloor { ocean_min_area_fraction: 1.5, ..earth },
+    ] {
+        let profile = ShelfProfile { dry: bad, ..ShelfProfile::earth() };
+        assert!(std::panic::catch_unwind(|| ShelfProfile::new(profile)).is_err(), "{bad:?} is refused");
+    }
+}
+
+// spec: GEN-118
+#[test]
+fn enclosed_ground_below_sea_level_gets_no_ocean_floor() {
+    // A sea of 500 km radius in a planet of land: an ocean for a small least area, a dry basin for Earth's.
+    let c = Vec3::new(1.0, 0.985, 1.012).normalized();
+    let field = |d: Vec3| (libm::acos(d.dot(c).clamp(-1.0, 1.0)) * R_KM - 500.0) / 1000.0;
+    let build = |ocean_min_area_fraction: f64| {
+        let dry = DryFloor { ocean_min_area_fraction, ..DryFloor::earth() };
+        CoastPoints::build(&field, &|_| 0.0, ShelfProfile { dry, coast_lattice_cells: 128, ..ShelfProfile::earth() }, R_KM, 7, 2)
+    };
+    let (dry, ocean) = (build(DryFloor::earth().ocean_min_area_fraction), build(1e-4));
+    let east = Vec3::new(-c.y, c.x, 0.0).normalized();
+    let basin = dry.basin(c).expect("the sea is a dry basin");
+    let share = 0.5 * (1.0 - libm::cos(500.0 / R_KM));
+    assert!((basin.size / share - 1.0).abs() < 0.02 && basin.field_depth > 0.44, "{basin:?}, the cap is {share} of the sphere");
+    let (mut last, mut deepest) = (0.0f64, 0.0f64);
+    for k in -999..=999 {
+        // From shore to shore.
+        let a = f64::from(k) * 0.5 / R_KM;
+        let d = c * libm::cos(a) + east * libm::sin(a);
+        let sea = (-field(d)).max(0.0);
+        assert!(dry.basin(d) == Some(basin) && ocean.basin(d).is_none(), "one basin, or an ocean");
+        let h = dry.dry_floor_m(&basin, d, sea, &|d| -field(d));
+        assert!((-430.0..=0.0).contains(&h), "{h} m");
+        (last, deepest) = (ocean.floor_m(d, sea).min(last), deepest.min(h));
+    }
+    // Ground no sample finds, on land for the samples, is a puddle.
+    let far = Vec3::new(-1.0, 0.2, 0.1).normalized();
+    let puddle = dry.basin(far).expect("no ocean on land");
+    let h = dry.dry_floor_m(&puddle, far, 0.5, &|_| 0.5);
+    assert!(puddle.size == 0.0 && (-20.0..0.0).contains(&h), "{puddle:?}: {h} m");
+    assert!(last < -4000.0 && deepest < -70.0, "the ocean's floor {last} m, the dry floor {deepest} m");
+}
+
+// spec: GEN-118
+#[test]
+fn dry_ground_of_the_default_source_stays_below_sea_level_and_has_no_step() {
+    let s = source(2);
+    let (mut dry, mut worst) = (0usize, 0.0f64);
+    for i in 0..60_000 {
+        let d = fib(i, 60_000);
+        let a = s.eval(d);
+        if a.land_depth >= 0.0 || s.coast_points().basin(d).is_none() {
+            continue;
+        }
+        dry += 1;
+        assert!((-430.0..=0.0).contains(&a.e0), "{} m at {d:?}", a.e0);
+        let b = s.eval((d + Vec3::new(1e-6, -1e-6, 0.0)).normalized());
+        if b.land_depth < 0.0 {
+            worst = worst.max((a.e0 - b.e0).abs());
+        }
+    }
+    assert!(dry > 100, "dry ground among the reads: {dry}");
+    assert!(worst < 5.0, "a step of {worst} m over 9 m");
+}
+
+// spec: GEN-118
+#[test]
+fn the_dry_ground_shows_no_line_of_the_lattice_its_basins_are_found_on() {
+    use planet_core::cube::{direction_to_face, face_to_direction, TangentWarp};
+    let s = source(2);
+    let fine = 128.0 * 8.0;
+    let depth = |d: Vec3| -planet_generators::global::continent_land_depth(7, d);
+    let floor = |d: Vec3| {
+        let sea = depth(d);
+        let basin = if sea > 0.0 { s.coast_points().basin(d)? } else { return None };
+        Some(s.coast_points().dry_floor_m(&basin, d, sea, &depth))
+    };
+    // The bend of the ground over 120 m across a line of the samples, and across a line half a cell beside it.
+    let (mut on, mut beside, mut places) = (0.0, 0.0, 0usize);
+    for d in (0..400_000).map(|i| fib(i, 400_000)).filter(|d| floor(*d).is_some()) {
+        let (face, u, v) = direction_to_face(&TangentWarp, d);
+        for axis in 0..2 {
+            let bend = |phase: f64| {
+                let line = |x: f64| (((x + 1.0) * 0.5 * fine).floor() + phase) * 2.0 / fine - 1.0;
+                let at = |m: f64| {
+                    let o = m / (R_KM * 1000.0 * core::f64::consts::FRAC_PI_4);
+                    let (u, v) = if axis == 0 { (line(u) + o, v) } else { (u, line(v) + o) };
+                    floor(face_to_direction(&TangentWarp, face, u, v))
+                };
+                Some((at(60.0)? - 2.0 * at(0.0)? + at(-60.0)?).abs().min(0.2))
+            };
+            if let (Some(a), Some(b)) = (bend(0.0), bend(0.5)) {
+                (on, beside, places) = (on + a, beside + b, places + 1);
+            }
+        }
+    }
+    assert!(places > 2000, "places read: {places}");
+    let ratio = on / beside;
+    assert!((0.8..1.25).contains(&ratio), "the ground bends {ratio} times as much on the lines as beside them ({places} places)");
+}
+
+/// The FNV-1a hash of the dry ground read below.
+const DRY_FINGERPRINT: u64 = 9644860056838327374;
+
+// spec: GEN-118
+#[test]
+fn the_dry_ground_goes_with_the_class_source_version() {
+    // A basin of seed 1 at 34 S, 87 W, every degree.
+    let s = ClassSource::new(1);
+    let (mut hash, mut heights) = (0xcbf2_9ce4_8422_2325u64, Vec::new());
+    for lat in -38..=-30 {
+        for lon in -92..=-82 {
+            let (a, b) = (f64::from(lat).to_radians(), f64::from(lon).to_radians());
+            let d = Vec3::new(libm::cos(a) * libm::cos(b), libm::cos(a) * libm::sin(b), libm::sin(a));
+            let p = s.eval(d);
+            if p.land_depth < 0.0 && s.coast_points().basin(d).is_some() {
+                heights.push(p.e0);
+                hash = p.e0.to_bits().to_le_bytes().iter().fold(hash, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3));
+            }
+        }
+    }
+    let (ramp, pan) = (heights.iter().filter(|h| **h > -120.0).count(), heights.iter().filter(|h| **h < -190.0).count());
+    assert!(ramp > 5 && pan > 5, "the reads cover the ramp and the pan: {heights:?}");
+    assert_eq!(
+        (planet_generators::classes::CLASS_SOURCE_VERSION, hash),
+        (12, DRY_FINGERPRINT),
+        "the dry ground changed: bump CLASS_SOURCE_VERSION and record the new fingerprint"
+    );
+}
+
+// spec: GEN-095
+#[test]
+fn the_weights_alone_are_the_bits_of_the_whole_read() {
+    let s = source(2);
+    let (mut sea, mut high) = (0usize, 0usize);
+    for i in 0..20_000 {
+        let d = fib(i, 20_000);
+        let a = s.eval(d);
+        assert_eq!(a.weights.map(f64::to_bits), s.weights(d).map(f64::to_bits), "at {d:?}");
+        sea += usize::from(a.land_depth < 0.0);
+        high += usize::from(a.weights[planet_generators::classes::HIGH_MOUNTAINS] > 0.0);
+    }
+    assert!(sea > 5000 && high > 20, "the reads cover the sea and high mountains: {sea}, {high}");
 }

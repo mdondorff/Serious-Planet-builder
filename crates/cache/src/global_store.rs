@@ -997,6 +997,13 @@ impl GlobalWorld {
     /// When the class source is of another seed than the world's: it would bake its elevation over this world's coasts and store that under this world's key.
     pub fn with_class_source(mut self, inputs: Arc<BakeInputs>) -> GlobalWorld {
         assert_eq!(inputs.seed(), self.seed, "the class source is of seed {} but the world's seed is {}", inputs.seed(), self.seed);
+        assert_eq!(
+            inputs.least_ocean().to_bits(),
+            self.sea.min_area_fraction.to_bits(),
+            "the class source's least ocean is {} of the surface but the world's is {}",
+            inputs.least_ocean(),
+            self.sea.min_area_fraction
+        );
         self = self.keyed_as_class_source();
         self.class_source = Some(inputs);
         self
@@ -1008,6 +1015,8 @@ impl GlobalWorld {
         let mut params = BakeInputs::id().to_le_bytes().to_vec();
         params.extend(BakeInputs::climate_id().to_le_bytes());
         params.extend(self.seed.to_le_bytes());
+        // The dry floor stands where the ocean rule leaves the ground dry (GEN-118).
+        params.extend(self.sea.min_area_fraction.to_bits().to_le_bytes());
         self.reads.retain(|r| !matches!(r, ReadEntry::Query { kind: QUERY_FIELD_SOURCE, .. }));
         self.reads.push(ReadEntry::Query { kind: QUERY_FIELD_SOURCE, params, result: [0; 16] });
         self
@@ -2930,5 +2939,7 @@ pub fn class_inputs(def: &WorldDefinition, seed: u64, threads: usize) -> Arc<Bak
     static MEMO: std::sync::OnceLock<std::sync::Mutex<Memo<u64, Arc<BakeInputs>>>> = std::sync::OnceLock::new();
     let key = class_inputs_key(def, seed);
     let mut memo = MEMO.get_or_init(|| std::sync::Mutex::new(Memo::new(CLASS_INPUTS_CAP))).lock().expect("the class inputs memo");
-    memo.get_or_insert_with(key, || Arc::new(BakeInputs::new(seed, threads)))
+    // `GlobalWorld::from_definition` refuses a definition without a readable sea before it asks for its inputs.
+    let fraction = def.sea(BodyId::PLANET).map_or(planet_world_def::EARTH_OCEAN_MIN_AREA_FRACTION, |s| s.min_area_fraction);
+    memo.get_or_insert_with(key, || Arc::new(BakeInputs::with_least_ocean(seed, fraction, threads)))
 }
