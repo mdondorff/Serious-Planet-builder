@@ -248,7 +248,7 @@ impl Default for Params {
             smooth_course_passes: 6,
             smooth_course_sigma_cells: 2.5,
             smooth_course_c0: 0.3,
-            bend_min_width_m: 12.0,
+            bend_min_width_m: 18.0,
             bend_smooth_m: 480.0,
             bend_upstream_fade_w: 1.4,
             bend_steps: 500,

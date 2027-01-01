@@ -485,12 +485,14 @@ fn howard_knutson_step<F, G, H>(
         return;
     }
 
-    // 1. Dimensionless signed curvature `k_dim = W * kappa` with Hickin–Nanson saturation
-    //    (peaks around R ~ 3.3 W, stalls for tight R < 2.3 W so bends stay broad rounded U-bends instead of coils/hairpins).
+    // 1. Dimensionless signed curvature `k_dim = W * kappa` with Hickin–Nanson saturation.
+    //    B2: fade `k_sat` from 0.35 (medium <= 80 m) back to 0.30 (wide >= 120 m, matching approved 9b42760).
     let mut k_dim = vec![0.0f64; n];
     for i in 1..(n - 1) {
         let kr = (pts[i].w * signed_curvature(pts, i)).clamp(-0.65, 0.65);
-        k_dim[i] = kr / (1.0 + (kr / 0.35).powi(2));
+        let wide_t_i = smoothstep(80.0, 120.0, pts[i].w);
+        let k_sat = 0.35 + wide_t_i * (0.30 - 0.35);
+        k_dim[i] = kr / (1.0 + (kr / k_sat).powi(2));
     }
     let mut k_tmp = vec![0.0f64; n];
     for _ in 0..3 {
@@ -520,15 +522,17 @@ fn howard_knutson_step<F, G, H>(
         let decay = libm::exp(-ds_prev / lf);
         up_num = up_num * decay + k_dim[i] * ds_prev;
         up_den = up_den * decay + ds_prev;
-        // Keep streams under `min_w` (12 m) completely calm (G6 A2)
+        // Keep streams under `min_w` (18 m) completely calm (G6 B2: eliminates 12-25 m zigzag)
         if p.w <= min_w {
             continue;
         }
+        let wide_t = smoothstep(80.0, 120.0, p.w);
         let k_up = if up_den > 0.0 { up_num / up_den } else { k_dim[i] };
         let r1 = OMEGA * k_dim[i] + GAMMA * k_up;
         let (nx, ny) = left_normal(pts, i);
-        // Gentle cross-channel lithology softness seed (lithology primarily acts via local bank mobility `e_rock`)
-        let rock_nudge = 0.008 * p.w * rock_bias_eval(p.x, p.y, p.w, nx, ny);
+        // B2: cross-channel lithology nudge fades from 0.008 (medium <= 80 m) back to 0.035 (wide >= 120 m)
+        let rock_nudge_c = 0.008 + wide_t * (0.035 - 0.008);
+        let rock_nudge = rock_nudge_c * p.w * rock_bias_eval(p.x, p.y, p.w, nx, ny);
         // Outward bank is `-n` for positive curvature (`R1 > 0` -> move along `-n`)
         let raw_dn = -mig_rate * p.w * r1 + rock_nudge;
         if raw_dn.abs() < 1.0e-5 {
@@ -541,18 +545,20 @@ fn howard_knutson_step<F, G, H>(
         let mx = dir_sign * nx;
         let my = dir_sign * ny;
 
-        // Mobility factors (Rule 5, Rule 29, Rule 38):
-        // - Width eligibility: zero below `min_w` (12 m), quadratic ramp over 12..34 m so <12 m streams stay calm,
-        //   12-25 m streams stay gently curved without tight coils (F1 370..385, 1140..1160), and >=34 m rivers get full mobility.
-        let w_lin = smoothstep(min_w, min_w * 2.85, p.w);
+        // Mobility factors (Rule 5, Rule 29, Rule 38, G6 B2):
+        // - Width eligibility: bends begin at `min_w` (18 m) and reach full strength at 45 m (`smoothstep(18, 45, W)^2`).
+        let w_lin = smoothstep(min_w, (min_w * 2.5).max(45.0), p.w);
         let w_fac = w_lin * w_lin;
         if w_fac <= 0.0 {
             continue;
         }
-        // - Width pacing at 500 steps: medium (30-80 m) rivers start from 480 m smoothed C_0 and need slightly faster
-        //   dimensionless growth, while wide (>= 150 m) trunks pace at ~0.68x so they stay in peak S-bend maturity
-        //   instead of over-cutting and flattening against the belt wall (F1 1080..1380, 100..400).
-        let size_pace = libm::pow(80.0 / p.w.max(30.0), 0.42).clamp(0.62, 1.35);
+        // - Width pacing at 500 steps (G6 B2): 1.0 for W <= 80 m, `(80 / W)^1.5` in between, clamped to 0.42
+        //   for wide rivers >= ~140 m (matching approved 9b42760's 220 steps at 0.23: 500 * 0.42 * 0.24 = 50.4).
+        let size_pace = if p.w <= 80.0 {
+            1.0
+        } else {
+            libm::pow(80.0 / p.w, 1.5).max(0.42)
+        };
         // - Slope / gorge suppression: strong meanders on flat/gentle plains (`S < 0.008`), calm in steep gorges (`S > 0.02`)
         let slope_fac = 1.0 / (1.0 + (p.slope / 0.0085).powi(2));
         // - Endpoint pin fade over `max(600 m, 4 W)` so joins, sources, and lake shores stay smooth and connected
@@ -567,20 +573,31 @@ fn howard_knutson_step<F, G, H>(
         if wall_fac <= 1.0e-4 {
             continue;
         }
-        // - Rule 5 uneven bank strength read `1.5 * W` ahead of the moving bank (clay plugs, fresh bars, fans, rock, planet noise)
-        let px_ahead = p.x + 1.5 * p.w * mx;
-        let py_ahead = p.y + 1.5 * p.w * my;
-        let (patch_mult, belt_var_frac) = bank_patch_eval(px_ahead, py_ahead, p.w);
+        // - Rule 5 uneven bank strength & varying belt limit for medium rivers (<= 80 m),
+        //   faded smoothly to `(1.0, 1.0)` over 80..120 m so wide rivers retain sweeping S-bends (G6 B2).
+        let (patch_mult, belt_var_frac) = if wide_t >= 1.0 {
+            (1.0, 1.0)
+        } else {
+            let px_ahead = p.x + 1.5 * p.w * mx;
+            let py_ahead = p.y + 1.5 * p.w * my;
+            let (raw_patch, raw_belt_var) = bank_patch_eval(px_ahead, py_ahead, p.w);
+            (
+                raw_patch + wide_t * (1.0 - raw_patch),
+                raw_belt_var + wide_t * (1.0 - raw_belt_var),
+            )
+        };
 
-        // - Softer, gently varying belt-width limit (<= max_belt_w * W): fades over 0.65..0.98 of belt_cap
-        //   so rivers turn back naturally instead of running straight along the belt fence (G6 A2: F1 1080..1380, 100..400).
+        // - Belt-width limit (<= max_belt_w * W): 0.65..0.98 for medium rivers (<= 80 m),
+        //   faded back to 0.72..1.00 for wide rivers (>= 120 m, matching approved 9b42760).
         let off_x = p.x - p.rx;
         let off_y = p.y - p.ry;
         let d_lat = libm::hypot(off_x, off_y);
         let moving_outward_of_belt = off_x * mx + off_y * my > 0.0;
         let belt_cap = max_belt_w * p.w * belt_var_frac;
+        let belt_lo = 0.65 + wide_t * (0.72 - 0.65);
+        let belt_hi = 0.98 + wide_t * (1.00 - 0.98);
         let belt_fac = if moving_outward_of_belt {
-            1.0 - smoothstep(0.65 * belt_cap, 0.98 * belt_cap, d_lat)
+            1.0 - smoothstep(belt_lo * belt_cap, belt_hi * belt_cap, d_lat)
         } else {
             1.0
         };
@@ -1635,6 +1652,35 @@ mod tests {
         }
         for (p, &(ox, oy)) in pts.iter().zip(&orig) {
             assert!((p.x - ox).abs() < 1e-9 && (p.y - oy).abs() < 1e-9, "stream <12m moved");
+        }
+    }
+
+    #[test]
+    fn streams_under_18m_stay_calm_and_wide_rivers_fade_patches() {
+        let open_wall = |_: f64, _: f64, _: f64, _: f64, _: f64, _: f64, _: f64, _: f64| 1.0;
+        let zero_bias = |_: f64, _: f64, _: f64, _: f64, _: f64| 0.0;
+        let strong_patch = |_: f64, _: f64, _: f64| (4.0, 0.85);
+        let unit_patch = |_: f64, _: f64, _: f64| (1.0, 1.0);
+
+        // 16 m stream must stay completely still with min_w = 18 m
+        let mut pts16 = make_sine_reach(80, 25.0, 16.0, 18.0, 11.0 * 16.0);
+        let orig16: Vec<(f64, f64)> = pts16.iter().map(|p| (p.x, p.y)).collect();
+        for _ in 0..40 {
+            howard_knutson_step(&mut pts16, 1.4, 5.0, 18.0, 0.24, &open_wall, &zero_bias, &strong_patch);
+        }
+        for (p, &(ox, oy)) in pts16.iter().zip(&orig16) {
+            assert!((p.x - ox).abs() < 1e-9 && (p.y - oy).abs() < 1e-9, "stream <=18m moved");
+        }
+
+        // >=120 m river must produce identical coordinates with strong_patch vs unit_patch
+        let mut pts_a = make_sine_reach(120, 80.0, 130.0, 18.0, 11.0 * 130.0);
+        let mut pts_b = pts_a.clone();
+        for _ in 0..30 {
+            howard_knutson_step(&mut pts_a, 1.4, 5.0, 18.0, 0.24, &open_wall, &zero_bias, &strong_patch);
+            howard_knutson_step(&mut pts_b, 1.4, 5.0, 18.0, 0.24, &open_wall, &zero_bias, &unit_patch);
+        }
+        for (a, b) in pts_a.iter().zip(&pts_b) {
+            assert!((a.x - b.x).abs() < 1e-12 && (a.y - b.y).abs() < 1e-12, "wide river did not fade patches");
         }
     }
 

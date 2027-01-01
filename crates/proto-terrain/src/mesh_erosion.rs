@@ -938,6 +938,7 @@ pub struct Coarse814Result {
     pub geo_area_814: Vec<f64>,
     pub q_m3s_814: Vec<f64>,
     pub shift_field: Option<crate::smooth_courses::CourseShiftField>,
+    pub pos_smooth_814: Vec<(f64, f64)>,
     pub bends: Option<crate::bends::Bends814Result>,
     pub elapsed_s: f64,
 }
@@ -1258,7 +1259,10 @@ pub fn solve_coarse_814(
     let delta_z: Vec<f32> = solved_z.iter().zip(&base_z).map(|(&s, &b)| s - b).collect();
     let pre_lakes_kept = pre_lakes.as_ref().map_or(0, |p| p.lakes.len());
     let pre_lakes_sed_removed = pre_lakes.as_ref().map_or(0, |p| p.removed_by_sediment);
-    let shift_field = smooth_res.map(|sc| sc.shift_field);
+    let (shift_field, pos_smooth_814) = match smooth_res {
+        Some(sc) => (Some(sc.shift_field), sc.pos_new),
+        None => (None, (0..n).map(|u| mesh.global_pos(u)).collect()),
+    };
     crate::cost_audit::add_ns(&crate::cost_audit::C1.stage_814_total_ns, t0);
     crate::cost_audit::C1
         .stage_814_plan_ns
@@ -1279,6 +1283,7 @@ pub fn solve_coarse_814(
         geo_area_814: geo_area,
         q_m3s_814,
         shift_field,
+        pos_smooth_814,
         bends: bends_res,
         elapsed_s: t0.elapsed().as_secs_f64(),
     })
@@ -2168,13 +2173,15 @@ pub fn solve_shared_204_hydro(
         }
     });
 
-    // Seed 204 m outer-edge inflows from coarse 814 m catchments entering across the shared 204 m window edge
+    // Seed 204 m outer-edge inflows from coarse 814 m catchments entering across the shared 204 m window edge.
+    // Stay strictly inside the non-outlet interior (`1..w_204-2`, `1..h_204-2`) so Voronoi jitter never drops
+    // an incoming 814 m river's catchment onto an `outlet[idx] == true` outer border site!
     let mut seed_area_204 = vec![0.0f64; n204];
     let mut seed_q_204 = vec![0.0f64; n204];
-    let in_x0 = (i0_204 + 1) as f64;
-    let in_y0 = (j0_204 + 1) as f64;
-    let in_x1 = (i0_204 + w_204 - 1) as f64;
-    let in_y1 = (j0_204 + h_204 - 1) as f64;
+    let in_x0 = (i0_204 + 2) as f64;
+    let in_y0 = (j0_204 + 2) as f64;
+    let in_x1 = (i0_204 + w_204 - 2) as f64;
+    let in_y1 = (j0_204 + h_204 - 2) as f64;
     let inside_204 = |x: f64, y: f64| x >= in_x0 && x < in_x1 && y >= in_y0 && y < in_y1;
     let has_q_814 = coarse.q_m3s_814.len() == coarse.mesh.len();
     for u in 0..coarse.mesh.len() {
@@ -2189,7 +2196,10 @@ pub fn solve_shared_204_hydro(
         let vx = vx8 * FINE204_PER_814 as f64;
         let vy = vy8 * FINE204_PER_814 as f64;
         if !inside_204(ux, uy) && inside_204(vx, vy) {
-            if let Some((idx, _)) = mesh_u.nearest_site_5x5(vx, vy) {
+            if let Some((raw_idx, _)) = mesh_u.nearest_site_5x5(vx, vy) {
+                let ix = (raw_idx % w_204).clamp(1, w_204.saturating_sub(2));
+                let iy = (raw_idx / w_204).clamp(1, h_204.saturating_sub(2));
+                let idx = iy * w_204 + ix;
                 seed_area_204[idx] += coarse.geo_area_814[u];
                 if has_q_814 {
                     seed_q_204[idx] += coarse.q_m3s_814[u];
@@ -2227,6 +2237,7 @@ pub fn solve_shared_204_hydro(
         let z_cut_for_riv = post.as_ref().map_or(z_u, |p| p.z204_cut.as_slice());
         let z_for_riv = post.as_ref().map_or(z_u, |p| p.z204_after.as_slice());
         let lakes_for_riv = post.as_ref().map_or(&[][..], |p| p.lakes.as_slice());
+        let core_box_102 = (rx0_204 * 2.0, ry0_204 * 2.0, rx1_204 * 2.0, ry1_204 * 2.0);
         let net = crate::rivers::build_river_network_204(
             inputs,
             mesh_u,
@@ -2238,6 +2249,14 @@ pub fn solve_shared_204_hydro(
             &seed_area_204,
             &seed_q_204,
             coarse.bends.as_ref(),
+            (
+                &coarse.mesh,
+                &coarse.pos_smooth_814,
+                &coarse.recv_814,
+                &coarse.geo_area_814,
+                coarse.pre_lakes.as_ref(),
+            ),
+            core_box_102,
             cell_m_102,
             params,
         );
@@ -2245,7 +2264,7 @@ pub fn solve_shared_204_hydro(
         let rs = t_riv.elapsed().as_secs_f64();
         let rrep = &net.report;
         println!(
-            "  [STEP 6 RIVERS] reaches={} open_lake_outlets={} len={:.1}km (>=200km2: {:.1}km) fit_shift(mean={:.1}m, max={:.1}m) | W9: cross={} self={} open_ends={} jumps={} orphans={} graph_up={} ({:.2}s)",
+            "  [STEP 6 RIVERS] reaches={} open_lake_outlets={} len={:.1}km (>=200km2: {:.1}km) fit_shift(mean={:.1}m, max={:.1}m) | W9: cross={} self={} open_ends={} miss814={} bad_reset={} jumps={} orphans={} graph_up={} ({:.2}s)",
             rrep.reaches,
             rrep.open_lake_outlets,
             rrep.total_len_km,
@@ -2255,6 +2274,8 @@ pub fn solve_shared_204_hydro(
             rrep.w9_crossings,
             rrep.w9_self_contacts,
             rrep.w9_unexplained_ends,
+            rrep.w9_missing_814_sites,
+            rrep.w9_unexplained_resets,
             rrep.w9_area_jumps,
             rrep.w9_orphan_starts,
             rrep.graph_uphill_segments,
@@ -2280,10 +2301,11 @@ pub fn solve_shared_204_hydro(
             s3.river_len_km,
         );
         println!(
-            "  [STEP 7 BENDS VAR] 30-80m: n={} medH={:.2}W dH={:.1}% dL={:.1}% | >=80m: n={} medH={:.2}W dH={:.1}% dL={:.1}% | <12m: n={} medH={:.2}W",
-            s2.bend_count, s2.bend_height_med_w, s2.bend_diff_h_pct, s2.bend_diff_l_pct,
-            s3.bend_count, s3.bend_height_med_w, s3.bend_diff_h_pct, s3.bend_diff_l_pct,
-            s0.bend_count, s0.bend_height_med_w,
+            "  [STEP 7 BENDS VAR] 12-30m: str={:.1}% n={} medH={:.2}W | 30-80m: str={:.1}% n={} medH={:.2}W dH={:.1}% dL={:.1}% | >=80m: str={:.1}% n={} medH={:.2}W dH={:.1}% dL={:.1}% | <12m: str={:.1}% n={}",
+            s1.straight_pct, s1.bend_count, s1.bend_height_med_w,
+            s2.straight_pct, s2.bend_count, s2.bend_height_med_w, s2.bend_diff_h_pct, s2.bend_diff_l_pct,
+            s3.straight_pct, s3.bend_count, s3.bend_height_med_w, s3.bend_diff_h_pct, s3.bend_diff_l_pct,
+            s0.straight_pct, s0.bend_count,
         );
         (Some(net), rs)
     } else {
@@ -2794,6 +2816,25 @@ pub fn run_fine_204_from_coarse(
         tile.cell_m,
         params,
     );
+    if region.name == "M1b" {
+        if let Some(net) = hydro.rivers.as_ref() {
+            let z_for_riv = hydro.post.as_ref().map_or(tile.z204.as_slice(), |p| p.z204_after.as_slice());
+            let lakes_for_riv = hydro.post.as_ref().map_or(&[][..], |p| p.lakes.as_slice());
+            crate::rivers::prove_b1_planted_gap(
+                region.name,
+                net,
+                &coarse.mesh,
+                &coarse.pos_smooth_814,
+                &coarse.recv_814,
+                &coarse.geo_area_814,
+                coarse.pre_lakes.as_ref(),
+                &tile.mesh204,
+                z_for_riv,
+                lakes_for_riv,
+                (tile.rx0_204 * 2.0, tile.ry0_204 * 2.0, tile.rx1_204 * 2.0, tile.ry1_204 * 2.0),
+            );
+        }
+    }
     let mesh_clone = tile.mesh204.clone();
     let base_clone = tile.base204.clone();
     let z_clone = tile.z204.clone();

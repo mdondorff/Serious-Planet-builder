@@ -75,12 +75,14 @@ pub struct RiverReach {
     pub pts: Vec<RiverSample>,
 }
 
-/// Sinuosity (`river_len / valley_len`) and bend-variety summary for one width class.
+/// Sinuosity (`river_len / valley_len`), straight-piece share, and bend-variety summary for one width class.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SinuosityClass {
     pub river_len_km: f64,
     pub valley_len_km: f64,
     pub ratio: f64,
+    /// Share (%) of river length in this width class lying in straight pieces (`>= 10 W` long, within `0.35 W` of a line).
+    pub straight_pct: f64,
     pub bend_count: usize,
     pub bend_height_med_w: f64,
     /// Median relative height difference between neighbouring bends `|H_{i+1}-H_i|/max(H_i,H_{i+1})` (%).
@@ -99,7 +101,12 @@ pub struct RiverNetworkReport {
     pub fit_max_shift_m: f64,
     pub w9_crossings: usize,
     pub w9_self_contacts: usize,
+    /// W9 (G6 B1.2): real count of open river ends (outside lake/sea/edge) + join continuity failures (< 80% area carried on).
     pub w9_unexplained_ends: usize,
+    /// W9 (G6 B1.3): 814 m river sites (>= 300 km^2, excluding lakes & below closed/dry lakes) missing >= 60% area within 14 cells of 102 m.
+    pub w9_missing_814_sites: usize,
+    /// W9 (G6 B1.4): Section 4B resets (>= 250 km^2 un-fed start) that are NOT below a kept Closed/Dry lake.
+    pub w9_unexplained_resets: usize,
     /// W9 (G6 A1): reaches with an unexplained area jump > 20% without a real inflow.
     pub w9_area_jumps: usize,
     /// W9 (G6 A1): reaches starting at >= 300 km^2 from nothing (not window edge, not lake outlet, no inflow).
@@ -115,7 +122,7 @@ pub struct RiverNetworkReport {
     pub a2_net_straight_km: f64,
     /// Global 102 m coordinates `(x0, y0, x1, y1, med_w_m)` of the longest straight reach >= 200 km^2.
     pub a2_worst_span: Option<(f64, f64, f64, f64, f64)>,
-    /// River length / valley length & bend variety by width class: [<12 m, 12..30 m, 30..80 m, >=80 m].
+    /// River length / valley length, straight-piece share & bend variety by width class: [<12 m, 12..30 m, 30..80 m, >=80 m].
     pub sinuosity: [SinuosityClass; 4],
 }
 
@@ -644,6 +651,534 @@ fn fit_reach_to_valley(
     (sum_abs, max_abs, n.saturating_sub(2))
 }
 
+/// Computes per-site `814 m` kept-lake masks and effective catchment area after subtracting water
+/// permanently trapped by kept Closed/Dry lakes (both `204 m` kept lakes and `814 m` pre-erosion
+/// closed/dry basins, G6 B1.3 & B1.4).
+fn compute_814_lake_masks(
+    mesh814: &CompactVoronoi,
+    recv_814: &[i32],
+    geo_area_814: &[f64],
+    pre_lakes: Option<&crate::lakes::PreErosionLakes814>,
+    mesh204: &CompactVoronoi,
+    site_lake: &[i32],
+    lakes: &[LakeRecord],
+) -> (Vec<bool>, Vec<bool>, Vec<f64>, Vec<f64>) {
+    let n8 = mesh814.len();
+    let mut in_any_lake_814 = vec![false; n8];
+    let mut in_closed_dry_814 = vec![false; n8];
+    if let Some(pl) = pre_lakes {
+        for u8 in 0..n8.min(pl.is_any_lake_cell.len()) {
+            if pl.is_any_lake_cell[u8] {
+                in_any_lake_814[u8] = true;
+                if !pl.is_open_lake_cell[u8] {
+                    in_closed_dry_814[u8] = true;
+                }
+            }
+        }
+    }
+    for lk in lakes {
+        let is_cd = lk.state != LakeState::Open;
+        for &u204 in &lk.wet_sites {
+            if u204 >= mesh204.len() {
+                continue;
+            }
+            let (gx204, gy204) = mesh204.global_pos(u204);
+            if let Some((u8, _)) = mesh814.nearest_site_5x5(gx204 * 0.25, gy204 * 0.25) {
+                in_any_lake_814[u8] = true;
+                if is_cd {
+                    in_closed_dry_814[u8] = true;
+                }
+            }
+        }
+    }
+    for u8 in 0..n8 {
+        let (gx8, gy8) = mesh814.global_pos(u8);
+        if let Some((u204, _)) = mesh204.nearest_site_5x5(gx8 * 4.0, gy8 * 4.0) {
+            let li = site_lake[u204];
+            if li >= 0 {
+                in_any_lake_814[u8] = true;
+                if lakes[li as usize].state != LakeState::Open {
+                    in_closed_dry_814[u8] = true;
+                }
+            }
+        }
+    }
+
+    // Kahn topological propagation of catchment area trapped by Closed/Dry lakes along `recv_814`
+    let mut indeg8 = vec![0u32; n8];
+    for u8 in 0..n8 {
+        let r = recv_814[u8];
+        if r >= 0 && (r as usize) < n8 {
+            indeg8[r as usize] += 1;
+        }
+    }
+    let mut q8: VecDeque<usize> = VecDeque::new();
+    for u8 in 0..n8 {
+        if indeg8[u8] == 0 {
+            q8.push_back(u8);
+        }
+    }
+    let mut consumed_814 = vec![0.0f64; n8];
+    while let Some(u8) = q8.pop_front() {
+        if in_closed_dry_814[u8] {
+            consumed_814[u8] = geo_area_814[u8];
+        } else {
+            consumed_814[u8] = consumed_814[u8].min(geo_area_814[u8]);
+        }
+        let r = recv_814[u8];
+        if r >= 0 && (r as usize) < n8 {
+            let rv = r as usize;
+            consumed_814[rv] += consumed_814[u8];
+            if indeg8[rv] > 0 {
+                indeg8[rv] -= 1;
+                if indeg8[rv] == 0 {
+                    q8.push_back(rv);
+                }
+            }
+        }
+    }
+    let eff_area_814: Vec<f64> = (0..n8)
+        .map(|u8| (geo_area_814[u8] - consumed_814[u8]).max(0.0))
+        .collect();
+    (in_any_lake_814, in_closed_dry_814, consumed_814, eff_area_814)
+}
+
+/// Checks whether `(x102, y102)` sits at the solved `204 m` domain edge, at sea (`z <= 0`), or touching a kept lake.
+fn is_at_sea_edge_or_lake(
+    x102: f64,
+    y102: f64,
+    dom_x0: f64,
+    dom_y0: f64,
+    dom_x1: f64,
+    dom_y1: f64,
+    mesh204: &CompactVoronoi,
+    z204_after: &[f64],
+    site_lake: &[i32],
+) -> (bool, Option<usize>) {
+    if x102 <= dom_x0 + 6.0 || x102 >= dom_x1 - 6.0 || y102 <= dom_y0 + 6.0 || y102 >= dom_y1 - 6.0 {
+        return (true, None);
+    }
+    let qx204 = (x102 + 0.5) * 0.5;
+    let qy204 = (y102 + 0.5) * 0.5;
+    if let Some((u, _)) = mesh204.nearest_site_5x5(qx204, qy204) {
+        let ux = u % mesh204.w;
+        let uy = u / mesh204.w;
+        if ux <= 1 || uy <= 1 || ux + 2 >= mesh204.w || uy + 2 >= mesh204.h || z204_after[u] <= 0.0 {
+            return (true, None);
+        }
+        if site_lake[u] >= 0 {
+            return (true, Some(site_lake[u] as usize));
+        }
+        let mut hit_sea_or_edge = false;
+        let mut hit_lake = None;
+        mesh204.for_each_neighbor(u, |v, _| {
+            let vx = v % mesh204.w;
+            let vy = v / mesh204.w;
+            if vx == 0 || vy == 0 || vx + 1 == mesh204.w || vy + 1 == mesh204.h || z204_after[v] <= 0.0 {
+                hit_sea_or_edge = true;
+            }
+            if hit_lake.is_none() && site_lake[v] >= 0 {
+                hit_lake = Some(site_lake[v] as usize);
+            }
+        });
+        if hit_sea_or_edge || hit_lake.is_some() {
+            return (true, hit_lake);
+        }
+    }
+    (false, None)
+}
+
+/// G6 B1.2: Real measurement of open river ends (ending outside a kept lake, the sea, and the solved domain edge)
+/// AND downstream continuity at every join (`>= 80%` of arrival area must carry on downstream).
+#[allow(clippy::too_many_arguments)]
+fn audit_open_ends_and_continuity(
+    reaches: &[RiverReach],
+    mesh204: &CompactVoronoi,
+    z204_after: &[f64],
+    site_lake: &[i32],
+    dom_x0: f64,
+    dom_y0: f64,
+    dom_x1: f64,
+    dom_y1: f64,
+    verbose: bool,
+) -> (usize, usize) {
+    let mut open_ends = 0usize;
+    let mut bad_continuity = 0usize;
+    let mut open_logs = 0usize;
+    let mut cont_logs = 0usize;
+
+    for r in reaches {
+        let m = r.pts.len();
+        if m < 2 {
+            continue;
+        }
+        let last = r.pts[m - 1];
+        match r.end {
+            ReachEnd::Lake { lake_idx, .. } => {
+                if matches!(r.start, ReachStart::LakeOutlet { lake_idx: s_li, .. } if s_li == lake_idx) {
+                    open_ends += 1;
+                    if verbose && open_logs < 12 {
+                        open_logs += 1;
+                        println!(
+                            "    [W9 SELF-LAKE-LOOP] rid={} lake={} end=({:.1},{:.1}) area={:.1}km2 handed={:?}",
+                            r.id,
+                            lake_idx,
+                            last.x102,
+                            last.y102,
+                            last.area_m2 * 1e-6,
+                            r.handed_id
+                        );
+                    }
+                }
+            }
+            ReachEnd::SeaOrEdge => {
+                let (valid, _) = is_at_sea_edge_or_lake(
+                    last.x102, last.y102, dom_x0, dom_y0, dom_x1, dom_y1, mesh204, z204_after, site_lake,
+                );
+                if !valid {
+                    open_ends += 1;
+                    if verbose && open_logs < 12 {
+                        open_logs += 1;
+                        println!(
+                            "    [W9 OPEN END] rid={} end=({:.1},{:.1}) area={:.1}km2 w={:.1}m handed={:?}",
+                            r.id,
+                            last.x102,
+                            last.y102,
+                            last.area_m2 * 1e-6,
+                            last.width_m,
+                            r.handed_id
+                        );
+                    }
+                }
+            }
+            ReachEnd::Join { parent_reach, parent_pt } => {
+                let mut ok = false;
+                let mut p_area = 0.0f64;
+                let mut d_cells = f64::INFINITY;
+                if parent_reach < reaches.len() && !reaches[parent_reach].pts.is_empty() {
+                    let p_pts = &reaches[parent_reach].pts;
+                    let idx = parent_pt.min(p_pts.len() - 1);
+                    let jp = p_pts[idx];
+                    d_cells = libm::hypot(last.x102 - jp.x102, last.y102 - jp.y102);
+                    // Parent carries on at `idx` (or `idx + 1` if join lands right before the next sample)
+                    p_area = jp.area_m2.max(p_pts[(idx + 1).min(p_pts.len() - 1)].area_m2);
+                    if p_area >= 0.80 * last.area_m2 && d_cells <= 8.0 {
+                        ok = true;
+                    }
+                }
+                if !ok {
+                    bad_continuity += 1;
+                    if verbose && cont_logs < 12 {
+                        cont_logs += 1;
+                        println!(
+                            "    [W9 CONT<80%] rid={} -> parent={} pt={} end=({:.1},{:.1}) a_in={:.1}km2 p_a={:.1}km2 dist={:.1}c",
+                            r.id,
+                            parent_reach,
+                            parent_pt,
+                            last.x102,
+                            last.y102,
+                            last.area_m2 * 1e-6,
+                            p_area * 1e-6,
+                            d_cells
+                        );
+                    }
+                }
+            }
+        }
+    }
+    (open_ends, bad_continuity)
+}
+
+/// G6 B1.3: Compares every `814 m` river site (`>= 300 km^2`, inside `core_box_102`, excluding kept lakes
+/// and stretches below kept Closed/Dry lakes) against the `RiverNetwork`:
+/// requires a network sample carrying `>= 60%` of the effective `814 m` area within `14` cells of `102 m`.
+#[allow(clippy::too_many_arguments)]
+fn audit_814_coverage(
+    reaches: &[RiverReach],
+    mesh814: &CompactVoronoi,
+    pos_smooth_814: &[(f64, f64)],
+    recv_814: &[i32],
+    geo_area_814: &[f64],
+    in_any_lake_814: &[bool],
+    consumed_814: &[f64],
+    eff_area_814: &[f64],
+    mesh204: &CompactVoronoi,
+    z204_after: &[f64],
+    core_box_102: (f64, f64, f64, f64),
+    verbose: bool,
+) -> usize {
+    const SEARCH_R_102: f64 = 14.0;
+    const SEARCH_R2: f64 = SEARCH_R_102 * SEARCH_R_102;
+    const INV_CELL: f64 = 1.0 / SEARCH_R_102;
+    let mut grid: HashMap<(i32, i32), Vec<(f64, f64, f64)>> = HashMap::new();
+    for r in reaches {
+        for p in &r.pts {
+            if p.area_m2 < 100.0e6 {
+                continue;
+            }
+            let gx = libm::floor(p.x102 * INV_CELL) as i32;
+            let gy = libm::floor(p.y102 * INV_CELL) as i32;
+            grid.entry((gx, gy)).or_default().push((p.x102, p.y102, p.area_m2));
+        }
+    }
+
+    let (cx0, cy0, cx1, cy1) = core_box_102;
+    let mut missing = 0usize;
+    let mut miss_logs = 0usize;
+    for u8 in 0..mesh814.len() {
+        if in_any_lake_814[u8] || recv_814[u8] < 0 {
+            continue;
+        }
+        // B1.3: leave out stretches materially below Closed/Dry lakes (`>= 25%` of upstream catchment trapped)
+        if geo_area_814[u8] > 1.0 && consumed_814[u8] >= 0.25 * geo_area_814[u8] {
+            continue;
+        }
+        let eff_a = eff_area_814[u8];
+        if eff_a < 300.0e6 {
+            continue;
+        }
+        let (x8, y8) = if u8 < pos_smooth_814.len() {
+            pos_smooth_814[u8]
+        } else {
+            mesh814.global_pos(u8)
+        };
+        let x102 = x8 * 8.0 - 0.5;
+        let y102 = y8 * 8.0 - 0.5;
+        if x102 < cx0 || x102 > cx1 || y102 < cy0 || y102 > cy1 {
+            continue;
+        }
+        // Skip sea cells
+        if let Some((u204, _)) = mesh204.nearest_site_5x5((x102 + 0.5) * 0.5, (y102 + 0.5) * 0.5) {
+            if z204_after[u204] <= 0.0 {
+                continue;
+            }
+        }
+        let need_a = 0.60 * eff_a;
+        let gx = libm::floor(x102 * INV_CELL) as i32;
+        let gy = libm::floor(y102 * INV_CELL) as i32;
+        let mut found = false;
+        let mut best_a = 0.0f64;
+        'chk: for dy in -1..=1 {
+            for dx in -1..=1 {
+                if let Some(bucket) = grid.get(&(gx + dx, gy + dy)) {
+                    for &(px, py, pa) in bucket {
+                        let d2 = (px - x102).powi(2) + (py - y102).powi(2);
+                        if d2 <= SEARCH_R2 {
+                            if pa > best_a {
+                                best_a = pa;
+                            }
+                            if pa >= need_a {
+                                found = true;
+                                break 'chk;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !found {
+            missing += 1;
+            if verbose && miss_logs < 12 {
+                miss_logs += 1;
+                println!(
+                    "    [W9 MISS 814] pos=({:.1},{:.1}) eff_a={:.1}km2 (raw={:.1}km2, best_net={:.1}km2 within 14c)",
+                    x102,
+                    y102,
+                    eff_a * 1e-6,
+                    geo_area_814[u8] * 1e-6,
+                    best_a * 1e-6
+                );
+            }
+        }
+    }
+    missing
+}
+
+/// G6 B1.5: Proves both B1.2 (open ends + 80% join continuity) and B1.3 (814 m >= 300 km^2 river coverage)
+/// with a planted ~10 km interior gap and a planted join area drop, matching W8's planted-fault proof.
+#[allow(clippy::too_many_arguments)]
+pub fn prove_b1_planted_gap(
+    region_name: &str,
+    net: &RiverNetwork,
+    mesh814: &CompactVoronoi,
+    pos_smooth_814: &[(f64, f64)],
+    recv_814: &[i32],
+    geo_area_814: &[f64],
+    pre_lakes: Option<&crate::lakes::PreErosionLakes814>,
+    mesh204: &CompactVoronoi,
+    z204_after: &[f64],
+    lakes: &[LakeRecord],
+    core_box_102: (f64, f64, f64, f64),
+) {
+    let n204 = mesh204.len();
+    let mut site_lake = vec![-1i32; n204];
+    for (li, lk) in lakes.iter().enumerate() {
+        for &u in &lk.wet_sites {
+            if u < n204 {
+                site_lake[u] = li as i32;
+            }
+        }
+    }
+    let (in_any_lake_814, _, consumed_814, eff_area_814) =
+        compute_814_lake_masks(mesh814, recv_814, geo_area_814, pre_lakes, mesh204, &site_lake, lakes);
+    let dom_x0 = mesh204.i0 as f64 * 2.0 - 0.5;
+    let dom_y0 = mesh204.j0 as f64 * 2.0 - 0.5;
+    let dom_x1 = (mesh204.i0 + mesh204.w) as f64 * 2.0 - 0.5;
+    let dom_y1 = (mesh204.j0 + mesh204.h) as f64 * 2.0 - 0.5;
+    let (cx0, cy0, cx1, cy1) = core_box_102;
+
+    let (clean_open, clean_cont) = audit_open_ends_and_continuity(
+        &net.reaches, mesh204, z204_after, &site_lake, dom_x0, dom_y0, dom_x1, dom_y1, false,
+    );
+    let clean_miss814 = audit_814_coverage(
+        &net.reaches,
+        mesh814,
+        pos_smooth_814,
+        recv_814,
+        geo_area_814,
+        &in_any_lake_814,
+        &consumed_814,
+        &eff_area_814,
+        mesh204,
+        z204_after,
+        core_box_102,
+        false,
+    );
+
+    // Pick a large interior reach (>= 500 km^2) with >= 250 samples (~12.5 km) well inside the core box
+    let mut best_target: Option<(usize, usize, usize, f64)> = None; // (rid, i_start, i_end, area)
+    for (ri, r) in net.reaches.iter().enumerate() {
+        let mut run_start = None;
+        for (i, p) in r.pts.iter().enumerate() {
+            let in_core_safe = p.area_m2 >= 500.0e6
+                && p.x102 >= cx0 + 40.0
+                && p.x102 <= cx1 - 40.0
+                && p.y102 >= cy0 + 40.0
+                && p.y102 <= cy1 - 40.0;
+            if in_core_safe {
+                if run_start.is_none() {
+                    run_start = Some(i);
+                }
+            } else if let Some(rs) = run_start.take() {
+                if i - rs >= 250 {
+                    let mid = (rs + i) / 2;
+                    let a = r.pts[mid].area_m2;
+                    if best_target.is_none_or(|b| a > b.3) {
+                        best_target = Some((ri, rs, i, a));
+                    }
+                }
+            }
+        }
+        if let Some(rs) = run_start {
+            let i = r.pts.len();
+            if i - rs >= 250 {
+                let mid = (rs + i) / 2;
+                let a = r.pts[mid].area_m2;
+                if best_target.is_none_or(|b| a > b.3) {
+                    best_target = Some((ri, rs, i, a));
+                }
+            }
+        }
+    }
+
+    let Some((target_ri, rs, re, target_a)) = best_target else {
+        println!("  [B1 PLANTED GAP {region_name}] skipped (no >=500km2 reach >=12.5km inside core)");
+        return;
+    };
+
+    // Plant 1: cut a ~10 km gap (200 samples) out of `target_ri` -> upstream stops mid-valley as `SeaOrEdge`!
+    let mid = (rs + re) / 2;
+    let cut_lo = mid.saturating_sub(100).max(rs + 2);
+    let cut_hi = (mid + 100).min(re.saturating_sub(2));
+    let mut planted = net.reaches.clone();
+    let p_lo = planted[target_ri].pts[cut_lo];
+    let p_hi = planted[target_ri].pts[cut_hi];
+    let gap_km = (p_hi.s_m - p_lo.s_m) * 1e-3;
+    let mut tail_pts = planted[target_ri].pts[cut_hi..].to_vec();
+    for tp in &mut tail_pts {
+        tp.area_m2 = 50.0e6;
+    }
+    let tail_end = planted[target_ri].end;
+    planted[target_ri].pts.truncate(cut_lo + 1);
+    planted[target_ri].end = ReachEnd::SeaOrEdge;
+    planted.push(RiverReach {
+        id: planted.len() as u32,
+        start: ReachStart::Headwater,
+        end: tail_end,
+        is_lake_outlet: false,
+        has_widened_floor: false,
+        handed_id: None,
+        valley_len_m: 1.0,
+        max_area_m2: 50.0e6,
+        pts: tail_pts,
+    });
+    let (pl_open, _pl_cont1) = audit_open_ends_and_continuity(
+        &planted, mesh204, z204_after, &site_lake, dom_x0, dom_y0, dom_x1, dom_y1, false,
+    );
+    let pl_miss814 = audit_814_coverage(
+        &planted,
+        mesh814,
+        pos_smooth_814,
+        recv_814,
+        geo_area_814,
+        &in_any_lake_814,
+        &consumed_814,
+        &eff_area_814,
+        mesh204,
+        z204_after,
+        core_box_102,
+        false,
+    );
+
+    // Plant 2: drop a parent reach's area at an active join to 50% of its tributary's arrival area -> tests 80% continuity!
+    let mut planted_cont = net.reaches.clone();
+    let mut cont_target = None;
+    for (ri, r) in net.reaches.iter().enumerate() {
+        if let ReachEnd::Join { parent_reach, parent_pt } = r.end {
+            if let Some(last) = r.pts.last() {
+                if last.area_m2 >= 100.0e6 && parent_reach < planted_cont.len() {
+                    cont_target = Some((ri, parent_reach, parent_pt, last.area_m2));
+                    break;
+                }
+            }
+        }
+    }
+    let pl_cont2 = if let Some((_, pri, ppt, a_in)) = cont_target {
+        let p_pts = &mut planted_cont[pri].pts;
+        let idx = ppt.min(p_pts.len() - 1);
+        p_pts[idx].area_m2 = 0.50 * a_in;
+        if idx + 1 < p_pts.len() {
+            p_pts[idx + 1].area_m2 = 0.50 * a_in;
+        }
+        audit_open_ends_and_continuity(
+            &planted_cont, mesh204, z204_after, &site_lake, dom_x0, dom_y0, dom_x1, dom_y1, false,
+        )
+        .1
+    } else {
+        0
+    };
+
+    let pass = pl_open > clean_open && pl_miss814 > clean_miss814 && (cont_target.is_none() || pl_cont2 > clean_cont);
+    println!(
+        "  [B1 PLANTED GAP {}] rid={} area={:.0}km2 gap={:.1}km ({:.0},{:.0})->({:.0},{:.0}) | clean(open={},cont={},miss814={}) -> planted(open={},cont={},miss814={}) {}",
+        region_name,
+        target_ri,
+        target_a * 1e-6,
+        gap_km,
+        p_lo.x102,
+        p_lo.y102,
+        p_hi.x102,
+        p_hi.y102,
+        clean_open,
+        clean_cont,
+        clean_miss814,
+        pl_open,
+        pl_cont2,
+        pl_miss814,
+        if pass { "PASS" } else { "FAIL" }
+    );
+}
+
 /// Builds the ONE smooth fitted river network on the shared 204 m post-lake domain (Rules 2, 15, 28, 29, 30, 31, 45).
 #[allow(clippy::too_many_arguments)]
 pub fn build_river_network_204(
@@ -657,6 +1192,14 @@ pub fn build_river_network_204(
     seed_area_204: &[f64],
     seed_q_204: &[f64],
     handed: Option<&Bends814Result>,
+    coarse_814: (
+        &CompactVoronoi,
+        &[(f64, f64)],
+        &[i32],
+        &[f64],
+        Option<&crate::lakes::PreErosionLakes814>,
+    ),
+    core_box_102: (f64, f64, f64, f64),
     cell_m_102: f64,
     params: &Params,
 ) -> RiverNetwork {
@@ -976,6 +1519,29 @@ pub fn build_river_network_204(
                 let qx204 = (hp.x102 + 0.5) * 0.5;
                 let qy204 = (hp.y102 + 0.5) * 0.5;
                 let near_site = mesh204.nearest_site_5x5(qx204, qy204).map(|(u, _)| u);
+                if near_site.is_some_and(|u| z204_after[u] <= 0.0) {
+                    // Handed reach reached the ocean (`z <= 0`): if it already flowed over dry land,
+                    // close cleanly at the coast and stop permanently! If still at entry before dry land, skip.
+                    if cur_raw.len() >= 2 {
+                        cur_raw.push((hp.x102, hp.y102, hp.area_m2, hp.q_m3s, hp.near_cutoff, hp.ref_x102, hp.ref_y102));
+                        pieces.push(Piece {
+                            raw: std::mem::take(&mut cur_raw),
+                            end_lake: None,
+                            starts_at_lake: cur_start_lake.take(),
+                            reaches_parent: false,
+                            off_ground_cnt: cur_off_cnt,
+                            max_off_m: cur_max_off,
+                        });
+                        stopped_at_lake = true;
+                        break;
+                    } else {
+                        cur_raw.clear();
+                        cur_start_lake = None;
+                        cur_off_cnt = 0;
+                        cur_max_off = 0.0;
+                        continue;
+                    }
+                }
                 let in_lk = near_site.and_then(|u| {
                     let li = site_lake[u];
                     if li >= 0 {
@@ -985,6 +1551,17 @@ pub fn build_river_network_204(
                     }
                 });
                 if let Some((li, lvl)) = in_lk {
+                    if cur_start_lake.is_some_and(|(sli, _)| sli == li) {
+                        // Handed reach grazed a wet pixel of the SAME lake it just exited!
+                        // Discard the shore-grazing sliver, release the outlet claim, and keep walking until it leaves cleanly.
+                        cur_raw.clear();
+                        cur_start_lake = None;
+                        handed_claimed_open_outlet[li] = false;
+                        cur_off_cnt = 0;
+                        cur_max_off = 0.0;
+                        prev_lake = Some((li, lvl));
+                        continue;
+                    }
                     // Handed reach enters a kept lake: close upstream piece cleanly at the lake shore (Rule 18)
                     if cur_raw.len() >= 2 {
                         // Append shore contact point so the river reaches into the lake mouth cleanly
@@ -1073,28 +1650,8 @@ pub fn build_river_network_204(
                 });
             }
 
-            // Drop handed pieces whose 814 m bed was not anchored into the 204 m ground (e.g. skipped by L13)
-            // so Step 2B traces them cleanly in their true 204 m valleys without W8/W10 hillside cuts.
-            // Never keep a mid-window downstream fragment if an upstream non-lake piece was dropped (prevents A1 orphans).
-            let mut any_dropped = false;
-            pieces.retain(|pc| {
-                let bad_frac = pc.off_ground_cnt as f64 / pc.raw.len().max(1) as f64;
-                let starts_at_edge = pc.raw.first().is_some_and(|&(x, y, ..)| {
-                    x <= dom_x0 + 4.5 || x >= dom_x1 - 4.5 || y <= dom_y0 + 4.5 || y >= dom_y1 - 4.5
-                });
-                let drop_orphan = any_dropped && pc.starts_at_lake.is_none() && !starts_at_edge;
-                if bad_frac > 0.08 || pc.max_off_m > 35.0 || drop_orphan {
-                    any_dropped = true;
-                    if let Some((li, _)) = pc.starts_at_lake {
-                        handed_claimed_open_outlet[li] = false;
-                    }
-                    false
-                } else {
-                    true
-                }
-            });
-
-            // Collect kept reference centerline points for belt/valley claiming (never claim dropped post-lake tails!)
+            // B1.1: Never drop handed river stretches! Every dry-land piece stays in the network and,
+            // if it sits off the post-lake 204 m ground, is fitted into the lowest line of its valley (Rule 30).
             let mut kept_ref_pts: Vec<(f64, f64)> = Vec::new();
             for pc in &pieces {
                 for r in &pc.raw {
@@ -1104,6 +1661,7 @@ pub fn build_river_network_204(
 
             // Process pieces downstream-to-upstream (reverse order) if split, though usually 1 piece
             for piece in pieces.into_iter().rev() {
+                let bad_frac = piece.off_ground_cnt as f64 / piece.raw.len().max(1) as f64;
                 // Enforce monotonic non-decreasing area and Q along the piece
                 let mut poly: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(piece.raw.len());
                 let mut a_run = 0.0f64;
@@ -1163,7 +1721,7 @@ pub fn build_river_network_204(
                                 }
                             }
                             if let Some((pri, best_j, d2)) = best_hit {
-                                if d2.sqrt() <= 16.0 {
+                                if d2.sqrt() <= 30.0 {
                                     let jp = reaches[pri].pts[best_j];
                                     if let Some(last) = poly.last_mut() {
                                         last.0 = jp.x102;
@@ -1176,6 +1734,12 @@ pub fn build_river_network_204(
                     }
                 }
 
+                // B1.1: Never drop a handed river stretch! Keep every dry-land piece and, if it lacks a widened
+                // floor or sits poorly in the post-lake 204 m ground (`bad_frac > 0.08 || max_off_m > 35 m`),
+                // fit it into the lowest line of its 204 m valley (Rule 30), while keeping on-ground wide bent
+                // rivers un-folded on their widened floors.
+                let piece_off_ground = bad_frac > 0.08 || piece.max_off_m > 35.0;
+                let piece_has_widened_floor = hr.has_widened_floor && !piece_off_ground;
                 let mut pts = resample_polyline(&poly, 0.5, cell_m_102);
                 if pts.len() < 2 {
                     continue;
@@ -1193,10 +1757,10 @@ pub fn build_river_network_204(
                     }
                 }
 
-                // Gentle width-scaled smoothing preserving Rule 29 bends while preventing any tight wide-river kinks
-                if !hr.has_widened_floor {
+                // Rule 30: fit reaches without a widened floor (or off-ground stretches) into the lowest
+                // line of their 204 m valley; keep on-ground bent wide rivers on their widened floors un-folded.
+                if !piece_has_widened_floor {
                     smooth_samples_by_width(&mut pts, cell_m_102, 120.0, 1.5);
-                    // Rule 30: only reaches WITHOUT a widened floor fit into the 204 m valley bottom!
                     let (fs, fm, fc) = fit_reach_to_valley(
                         &mut pts,
                         mesh204,
@@ -1319,14 +1883,14 @@ pub fn build_river_network_204(
                     start,
                     end,
                     is_lake_outlet: is_lo,
-                    has_widened_floor: hr.has_widened_floor,
+                    has_widened_floor: piece_has_widened_floor,
                     handed_id: Some(hr.id),
                     valley_len_m: valley_len_piece.max(1.0),
                     max_area_m2: max_a,
                     pts,
                 });
             }
-            // Also claim the pre-bend reference valley centerline `C_0` of the KEPT pieces of this handed reach
+            // Also claim the pre-bend reference valley centerline `C_0` of the KEPT on-ground pieces of this handed reach
             // using the nearest kept piece's own reach ID (never a distant piece on the other side of a lake!).
             if let Some(rids) = handed_to_reaches.get(&hr.id) {
                 let ref_r_m = 2.5 * mesh204.dx_m;
@@ -1335,6 +1899,9 @@ pub fn build_river_network_204(
                 for &(ref_x102, ref_y102) in &kept_ref_pts {
                     let mut best_rid: Option<(usize, f64)> = None;
                     for &rid in rids {
+                        if !reaches[rid].has_widened_floor {
+                            continue;
+                        }
                         for ps in &reaches[rid].pts {
                             let d2 = (ps.x102 - ref_x102).powi(2) + (ps.y102 - ref_y102).powi(2);
                             if best_rid.is_none_or(|b| d2 < b.1) {
@@ -1347,6 +1914,13 @@ pub fn build_river_network_204(
                     };
                     if d2 > max_snap_d2 {
                         continue;
+                    }
+                    // Leave Headwater `pts[0]` unclaimed so upstream Step 2B headwaters reach `pts[0]` directly
+                    if matches!(reaches[near_rid].start, ReachStart::Headwater) {
+                        let p0 = reaches[near_rid].pts[0];
+                        if libm::hypot(ref_x102 - p0.x102, ref_y102 - p0.y102) <= 6.0 {
+                            continue;
+                        }
                     }
                     let qx204 = (ref_x102 + 0.5) * 0.5;
                     let qy204 = (ref_y102 + 0.5) * 0.5;
@@ -1379,7 +1953,7 @@ pub fn build_river_network_204(
                 }
             }
         }
-        // Claim 204 m sites inside every swept meander belt ONLY when an active kept piece lies nearby,
+        // Claim 204 m sites inside every swept meander belt ONLY when an active kept on-ground piece lies nearby,
         // binding each claimed site to its actual nearest kept piece (never a distant split piece!).
         for bs in &hb.belt_segs {
             let Some(rids) = handed_to_reaches.get(&bs.reach_id) else {
@@ -1391,6 +1965,9 @@ pub fn build_river_network_204(
             let max_belt_snap_d2 = max_belt_snap_c * max_belt_snap_c;
             let mut best_rid: Option<(usize, f64)> = None;
             for &rid in rids {
+                if !reaches[rid].has_widened_floor {
+                    continue;
+                }
                 for ps in &reaches[rid].pts {
                     let d2 = (ps.x102 - mx102).powi(2) + (ps.y102 - my102).powi(2);
                     if best_rid.is_none_or(|b| d2 < b.1) {
@@ -1403,6 +1980,12 @@ pub fn build_river_network_204(
             };
             if d2 > max_belt_snap_d2 {
                 continue;
+            }
+            if matches!(reaches[near_rid].start, ReachStart::Headwater) {
+                let p0 = reaches[near_rid].pts[0];
+                if libm::hypot(mx102 - p0.x102, my102 - p0.y102) <= 6.0 {
+                    continue;
+                }
             }
             let bx0 = (bs.x0 + 0.5) * 0.5;
             let by0 = (bs.y0 + 0.5) * 0.5;
@@ -1440,6 +2023,232 @@ pub fn build_river_network_204(
                 }
             }
         }
+
+        // B1.1: Interior open-end continuation for Step 2A handed reaches.
+        // If a handed reach stops strictly inside the solved domain (e.g., at a vanished 814 m pre-lake
+        // that was filled/removed on 204 m, like M1b (287, 905), or a split piece beyond snap range),
+        // continue tracing downstream along the 204 m D8 graph into another handed reach, kept lake,
+        // sea level, or solved domain edge, carrying 100% of upstream area & Q and fitting via Rule 30.
+        let reaches_ancestor_2a = |rs: &[RiverReach], start: usize, target: usize| -> bool {
+            let mut cur = start;
+            let mut guard = 0usize;
+            while guard < rs.len() {
+                guard += 1;
+                if cur == target {
+                    return true;
+                }
+                match rs[cur].end {
+                    ReachEnd::Join { parent_reach, .. } if parent_reach < rs.len() => cur = parent_reach,
+                    _ => break,
+                }
+            }
+            false
+        };
+        for ri in 0..reaches.len() {
+            if !matches!(reaches[ri].end, ReachEnd::SeaOrEdge) || reaches[ri].pts.len() < 2 {
+                continue;
+            }
+            let tail = *reaches[ri].pts.last().unwrap();
+            let (valid_end, adj_lake) = is_at_sea_edge_or_lake(
+                tail.x102, tail.y102, dom_x0, dom_y0, dom_x1, dom_y1, mesh204, z204_after, &site_lake,
+            );
+            if let Some(li) = adj_lake {
+                reaches[ri].end = ReachEnd::Lake { lake_idx: li, lake_level_m: lakes[li].level_m };
+                continue;
+            }
+            if valid_end {
+                continue;
+            }
+            let qx204 = (tail.x102 + 0.5) * 0.5;
+            let qy204 = (tail.y102 + 0.5) * 0.5;
+            let Some((start_u, _)) = mesh204.nearest_site_5x5(qx204, qy204) else {
+                continue;
+            };
+            let mut ext_nodes: Vec<usize> = vec![start_u];
+            let mut visited: std::collections::HashSet<usize> = std::collections::HashSet::new();
+            visited.insert(start_u);
+            let mut cur = start_u;
+            let mut new_end = ReachEnd::SeaOrEdge;
+            let mut join_target: Option<usize> = None;
+            let mut guard = 0usize;
+            while guard < n {
+                guard += 1;
+                if let Some((h_rid, _)) = claimed_by_handed[cur] {
+                    if h_rid != ri && !reaches_ancestor_2a(&reaches, h_rid, ri) {
+                        join_target = Some(h_rid);
+                        break;
+                    }
+                }
+                if site_lake[cur] >= 0 {
+                    let li = site_lake[cur] as usize;
+                    new_end = ReachEnd::Lake { lake_idx: li, lake_level_m: lakes[li].level_m };
+                    break;
+                }
+                if outlet[cur] || recv[cur] < 0 {
+                    break;
+                }
+                let rv = recv[cur] as usize;
+                if !visited.insert(rv) {
+                    break;
+                }
+                ext_nodes.push(rv);
+                if site_lake[rv] >= 0 {
+                    let li = site_lake[rv] as usize;
+                    new_end = ReachEnd::Lake { lake_idx: li, lake_level_m: lakes[li].level_m };
+                    break;
+                }
+                if let Some((h_rid, _)) = claimed_by_handed[rv] {
+                    if h_rid != ri && !reaches_ancestor_2a(&reaches, h_rid, ri) {
+                        join_target = Some(h_rid);
+                        break;
+                    }
+                }
+                if outlet[rv] {
+                    break;
+                }
+                cur = rv;
+            }
+            let mut ext_poly: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(ext_nodes.len() + 2);
+            ext_poly.push((tail.x102, tail.y102, tail.area_m2, tail.q_m3s));
+            let mut a_run = tail.area_m2;
+            let mut q_run = tail.q_m3s;
+            let q_per_a = if tail.area_m2 > 1.0e5 {
+                (tail.q_m3s / tail.area_m2).clamp(1.0e-9, 5.0e-6)
+            } else {
+                1.0e-8
+            };
+            for &u in ext_nodes.iter().skip(1) {
+                let (gx, gy) = mesh204.global_pos(u);
+                let px = gx * 2.0 - 0.5;
+                let py = gy * 2.0 - 0.5;
+                let d_cell = mesh204.poly_area_m2(u);
+                a_run += d_cell;
+                q_run += d_cell * q_per_a;
+                ext_poly.push((px, py, a_run, q_run));
+            }
+            if let Some(h_rid) = join_target {
+                let p_pts = &reaches[h_rid].pts;
+                let last_e = *ext_poly.last().unwrap();
+                let mut best_j = 0usize;
+                let mut best_d2 = f64::INFINITY;
+                for (j, ps) in p_pts.iter().enumerate() {
+                    let d2 = (ps.x102 - last_e.0).powi(2) + (ps.y102 - last_e.1).powi(2);
+                    if d2 < best_d2 {
+                        best_d2 = d2;
+                        best_j = j;
+                    }
+                }
+                let jp = p_pts[best_j];
+                if let Some(last_p) = ext_poly.last_mut() {
+                    last_p.0 = jp.x102;
+                    last_p.1 = jp.y102;
+                }
+                new_end = ReachEnd::Join { parent_reach: h_rid, parent_pt: best_j };
+            }
+            if ext_poly.len() >= 2 {
+                // Smooth 204 m D8 jitter (endpoints pinned), resample, and fit via Rule 30
+                let mut prev = ext_poly.clone();
+                for _ in 0..4 {
+                    prev.copy_from_slice(&ext_poly);
+                    for i in 1..(ext_poly.len() - 1) {
+                        ext_poly[i].0 = 0.25 * prev[i - 1].0 + 0.5 * prev[i].0 + 0.25 * prev[i + 1].0;
+                        ext_poly[i].1 = 0.25 * prev[i - 1].1 + 0.5 * prev[i].1 + 0.25 * prev[i + 1].1;
+                    }
+                }
+                let mut ext_pts = resample_polyline(&ext_poly, 0.5, cell_m_102);
+                if ext_pts.len() >= 2 {
+                    smooth_samples_by_width(&mut ext_pts, cell_m_102, 120.0, 1.5);
+                    let (fs, fm, fc) = fit_reach_to_valley(
+                        &mut ext_pts,
+                        mesh204,
+                        &z204_f32,
+                        &site_lake,
+                        cell_m_102,
+                        params.river_fit_max_shift_m,
+                    );
+                    fit_sum_m += fs;
+                    fit_cnt += fc;
+                    if fm > fit_max_m {
+                        fit_max_m = fm;
+                    }
+                    relax_tight_bends_samples(&mut ext_pts, cell_m_102, 2.15, 10);
+                    let ext_len_m = ext_pts.last().map_or(0.0, |p| p.s_m);
+                    // Claim newly extended 204 m sites for `ri` so Step 2B joins cleanly onto the continuation
+                    for p in &ext_pts[1..] {
+                        let qx = (p.x102 + 0.5) * 0.5;
+                        let qy = (p.y102 + 0.5) * 0.5;
+                        let claim_r_c = ((1.0 * p.width_m).max(1.8 * mesh204.dx_m)) / mesh204.dx_m;
+                        let pad = libm::ceil(claim_r_c + 1.0) as isize;
+                        let ix = libm::floor(qx) as isize - mesh204.i0 as isize;
+                        let iy = libm::floor(qy) as isize - mesh204.j0 as isize;
+                        for oy in -pad..=pad {
+                            let y = iy + oy;
+                            if y < 0 || y >= h204 as isize {
+                                continue;
+                            }
+                            for ox in -pad..=pad {
+                                let x = ix + ox;
+                                if x < 0 || x >= w204 as isize {
+                                    continue;
+                                }
+                                let u = y as usize * w204 + x as usize;
+                                if site_lake[u] >= 0 || claimed_by_handed[u].is_some() {
+                                    continue;
+                                }
+                                let (gx, gy) = mesh204.global_pos(u);
+                                let d_m = libm::hypot(gx - qx, gy - qy) * mesh204.dx_m;
+                                if d_m <= claim_r_c * mesh204.dx_m {
+                                    claimed_by_handed[u] = Some((ri, d_m));
+                                }
+                            }
+                        }
+                    }
+                    reaches[ri].pts.extend_from_slice(&ext_pts[1..]);
+                    recompute_arc_len(&mut reaches[ri].pts, cell_m_102);
+                    // Rule 31 bank-to-bank self-contact cleanup after appending the continuation
+                    {
+                        let rpts = &mut reaches[ri].pts;
+                        let mut si = 0usize;
+                        while si + 6 < rpts.len() {
+                            let mut sj = None;
+                            for j in (si + 6)..rpts.len() {
+                                let w_max = rpts[si].width_m.max(rpts[j].width_m);
+                                let thresh = params.bend_cutoff_bank_w * w_max;
+                                if rpts[j].s_m - rpts[si].s_m > 4.5 * w_max {
+                                    let d_center = libm::hypot(rpts[j].x102 - rpts[si].x102, rpts[j].y102 - rpts[si].y102) * cell_m_102;
+                                    if d_center - 0.5 * (rpts[si].width_m + rpts[j].width_m) < thresh {
+                                        sj = Some(j);
+                                        break;
+                                    }
+                                }
+                            }
+                            if let Some(j) = sj {
+                                rpts.drain((si + 1)..j);
+                                recompute_arc_len(rpts, cell_m_102);
+                                rpts[si].near_cutoff = true;
+                            } else {
+                                si += 1;
+                            }
+                        }
+                    }
+                    reaches[ri].valley_len_m += ext_len_m;
+                    reaches[ri].end = new_end;
+                    let new_tail = *reaches[ri].pts.last().unwrap();
+                    reaches[ri].max_area_m2 = reaches[ri].max_area_m2.max(new_tail.area_m2);
+                    println!(
+                        "    [B1 EXTEND] rid={} (handed={:?}) from ({:.1},{:.1}) +{:.2}km -> ({:.1},{:.1}) end={:?}",
+                        ri,
+                        reaches[ri].handed_id,
+                        tail.x102,
+                        tail.y102,
+                        ext_len_m * 1e-3,
+                        new_tail.x102,
+                        new_tail.y102,
+                        new_end
+                    );
+                }
+            }
+        }
     }
 
     // Rule 14: never trace a duplicate 204 m outlet for an open lake whose outlet was already handed over cleanly
@@ -1463,7 +2272,7 @@ pub fn build_river_network_204(
                     let mut near_handed = false;
                     let ix = (i % w204) as isize;
                     let iy = (i / w204) as isize;
-                    let sr: isize = if seed_area_204[i] >= 300.0e6 { 10 } else { 3 };
+                    let sr: isize = 3;
                     let sr_f = sr as f64 + 0.5;
                     'chk_nh: for oy in -sr..=sr {
                         let ny = iy + oy;
@@ -1745,14 +2554,12 @@ pub fn build_river_network_204(
                     best_j = j;
                 }
             }
-            if best_d2 <= 25.0 * 25.0 {
-                let jp = p_pts[best_j];
-                if let Some(tail) = poly.last_mut() {
-                    tail.0 = jp.x102;
-                    tail.1 = jp.y102;
-                }
-                end = ReachEnd::Join { parent_reach: pri_new, parent_pt: best_j };
+            let jp = p_pts[best_j];
+            if let Some(tail) = poly.last_mut() {
+                tail.0 = jp.x102;
+                tail.1 = jp.y102;
             }
+            end = ReachEnd::Join { parent_reach: pri_new, parent_pt: best_j };
         }
 
         let mut pts = resample_polyline(&poly, 0.5, cell_m_102);
@@ -1861,7 +2668,7 @@ pub fn build_river_network_204(
                 && reaches[parent_reach].handed_id.is_some()
                 && matches!(reaches[parent_reach].start, ReachStart::Headwater)
                 && parent_pt > 0
-                && parent_pt <= 30
+                && parent_pt <= 64
                 && parent_pt + 2 < reaches[parent_reach].pts.len()
             {
                 let a_in = r.pts.last().map_or(0.0, |p| p.area_m2);
@@ -1892,6 +2699,296 @@ pub fn build_river_network_204(
                             *parent_pt = parent_pt.saturating_sub(trim_pt);
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // Precompute 814 m kept-lake and Closed/Dry consumed-area masks for Step 3C, B1.3 & B1.4 audits
+    let (mesh814, pos_smooth_814, recv_814, geo_area_814, pre_lakes_814) = coarse_814;
+    let (in_any_lake_814, in_closed_dry_814, consumed_814, eff_area_814) =
+        compute_814_lake_masks(mesh814, recv_814, geo_area_814, pre_lakes_814, mesh204, &site_lake, lakes);
+
+    // 3C. B1.4: If an interior `ReachStart::Headwater` handed reach starts >= 250 km^2 without a Step 2B
+    //     start feeder AND is NOT below a Closed/Dry lake (e.g. a real 300..385 km^2 814 m river start whose
+    //     <300 km^2 upstream headwater was un-traced on 204 m), trace its missing 50..300 km^2 upstream
+    //     headwater reach(es) on `mesh814` (stopping at <50 km^2, kept lake, or 204 m domain edge), fit via
+    //     Rule 30 into the 204 m valley, and attach cleanly at `pts[0]` before Step 4 crossing cleanup!
+    let mut below_cd_by_walk: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    {
+        let mut unfed_starts: Vec<usize> = Vec::new();
+        for ri in 0..reaches.len() {
+            if !matches!(reaches[ri].start, ReachStart::Headwater) || reaches[ri].pts.len() < 2 {
+                continue;
+            }
+            let p0 = reaches[ri].pts[0];
+            if p0.area_m2 < 250.0e6 {
+                continue;
+            }
+            let at_edge = p0.x102 <= dom_x0 + 10.0
+                || p0.x102 >= dom_x1 - 10.0
+                || p0.y102 <= dom_y0 + 10.0
+                || p0.y102 >= dom_y1 - 10.0;
+            if at_edge {
+                continue;
+            }
+            let has_feeder = reaches.iter().any(|r| {
+                matches!(r.end, ReachEnd::Join { parent_reach, parent_pt } if parent_reach == ri && parent_pt <= 2)
+            });
+            if has_feeder {
+                continue;
+            }
+            let qx8 = (p0.x102 + 0.5) / 8.0;
+            let qy8 = (p0.y102 + 0.5) / 8.0;
+            let mut below_cd = false;
+            if let Some((u8, _)) = mesh814.nearest_site_5x5(qx8, qy8) {
+                if in_closed_dry_814[u8] || consumed_814[u8] >= 100.0e6 {
+                    below_cd = true;
+                } else {
+                    mesh814.for_each_neighbor(u8, |v8, _| {
+                        if in_closed_dry_814[v8] || consumed_814[v8] >= 100.0e6 {
+                            below_cd = true;
+                        }
+                    });
+                }
+            }
+            if !below_cd {
+                unfed_starts.push(ri);
+            }
+        }
+        if !unfed_starts.is_empty() {
+            let n8 = mesh814.len();
+            let mut up_814: Vec<Vec<usize>> = vec![Vec::new(); n8];
+            for u8 in 0..n8 {
+                let r = recv_814[u8];
+                if r >= 0 && (r as usize) < n8 {
+                    up_814[r as usize].push(u8);
+                }
+            }
+            let mut visited_814: std::collections::HashSet<usize> = std::collections::HashSet::new();
+            for &target_ri in &unfed_starts {
+                let p0 = reaches[target_ri].pts[0];
+                let q_per_a = if p0.area_m2 > 1.0e5 {
+                    (p0.q_m3s / p0.area_m2).clamp(1.0e-9, 5.0e-6)
+                } else {
+                    1.0e-8
+                };
+                let qx8 = (p0.x102 + 0.5) / 8.0;
+                let qy8 = (p0.y102 + 0.5) / 8.0;
+                // Find the 814 m site closest to `(qx8, qy8)` in `pos_smooth_814` whose area matches `p0.area_m2`
+                // (using a 7x7 grid search so smooth_courses shifts up to 1.8 cells still locate the exact start site).
+                let ix8 = libm::floor(qx8) as isize - mesh814.i0 as isize;
+                let iy8 = libm::floor(qy8) as isize - mesh814.j0 as isize;
+                let mut best_u8: Option<(usize, f64)> = None;
+                for oy in -3..=3 {
+                    let y = iy8 + oy;
+                    if y < 0 || y >= mesh814.h as isize {
+                        continue;
+                    }
+                    for ox in -3..=3 {
+                        let x = ix8 + ox;
+                        if x < 0 || x >= mesh814.w as isize {
+                            continue;
+                        }
+                        let v8 = y as usize * mesh814.w + x as usize;
+                        if geo_area_814[v8] < 150.0e6 {
+                            continue;
+                        }
+                        let (sx, sy) = if v8 < pos_smooth_814.len() {
+                            pos_smooth_814[v8]
+                        } else {
+                            mesh814.global_pos(v8)
+                        };
+                        let d = libm::hypot(sx - qx8, sy - qy8);
+                        if d <= 3.0 {
+                            let score = d + 0.8 * ((geo_area_814[v8] - p0.area_m2).abs() / p0.area_m2.max(1.0));
+                            if best_u8.is_none_or(|b| score < b.1) {
+                                best_u8 = Some((v8, score));
+                            }
+                        }
+                    }
+                }
+                let Some((start_u8, _)) = best_u8 else {
+                    continue;
+                };
+                if in_closed_dry_814[start_u8] || consumed_814[start_u8] >= 100.0e6 {
+                    below_cd_by_walk.insert(target_ri);
+                    continue;
+                }
+                // Queue of upstream headwater branches to trace: `(start_u8, parent_reach, parent_pt, target_x102, target_y102, depth)`
+                let mut branch_q: VecDeque<(usize, usize, usize, f64, f64, usize)> = VecDeque::new();
+                branch_q.push_back((start_u8, target_ri, 0, p0.x102, p0.y102, 0));
+                visited_814.insert(start_u8);
+                while let Some((b_start, par_ri, par_pt, tx102, ty102, b_depth)) = branch_q.pop_front() {
+                    if b_depth > 4 {
+                        continue;
+                    }
+                    let mut chain: Vec<usize> = vec![b_start];
+                    let mut side_branches: Vec<(usize, usize)> = Vec::new(); // (chain_idx, side_u8)
+                    let mut cur = b_start;
+                    let mut f_start = ReachStart::Headwater;
+                    let mut hit_cd_immediately = false;
+                    let mut guard = 0usize;
+                    while guard < 1024 {
+                        guard += 1;
+                        let mut ups: Vec<(f64, usize)> = up_814[cur]
+                            .iter()
+                            .copied()
+                            .filter(|&u| !visited_814.contains(&u) && geo_area_814[u] >= 50.0e6)
+                            .map(|u| (geo_area_814[u], u))
+                            .collect();
+                        ups.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                        let Some(&(_, main_u)) = ups.first() else {
+                            break;
+                        };
+                        for &(_, side_u) in ups.iter().skip(1) {
+                            if visited_814.insert(side_u) {
+                                side_branches.push((chain.len() - 1, side_u));
+                            }
+                        }
+                        if in_closed_dry_814[main_u] || consumed_814[main_u] >= 100.0e6 {
+                            if chain.len() <= 3 && b_depth == 0 {
+                                hit_cd_immediately = true;
+                            }
+                            break;
+                        }
+                        let (x8, y8) = if main_u < pos_smooth_814.len() {
+                            pos_smooth_814[main_u]
+                        } else {
+                            mesh814.global_pos(main_u)
+                        };
+                        let x102 = x8 * 8.0 - 0.5;
+                        let y102 = y8 * 8.0 - 0.5;
+                        // Stop cleanly if we enter a kept 204 m lake
+                        if let Some((u204, _)) = mesh204.nearest_site_5x5((x102 + 0.5) * 0.5, (y102 + 0.5) * 0.5) {
+                            let li = site_lake[u204];
+                            if li >= 0 {
+                                let lk = &lakes[li as usize];
+                                if lk.state != LakeState::Open {
+                                    if chain.len() <= 3 && b_depth == 0 {
+                                        hit_cd_immediately = true;
+                                    }
+                                    break;
+                                } else {
+                                    f_start = ReachStart::LakeOutlet {
+                                        lake_idx: li as usize,
+                                        lake_level_m: lk.level_m,
+                                    };
+                                    visited_814.insert(main_u);
+                                    chain.push(main_u);
+                                    break;
+                                }
+                            }
+                        }
+                        visited_814.insert(main_u);
+                        chain.push(main_u);
+                        if x102 <= dom_x0 + 4.5
+                            || x102 >= dom_x1 - 4.5
+                            || y102 <= dom_y0 + 4.5
+                            || y102 >= dom_y1 - 4.5
+                        {
+                            f_start = ReachStart::EdgeInflow;
+                            break;
+                        }
+                        cur = main_u;
+                    }
+                    if hit_cd_immediately {
+                        below_cd_by_walk.insert(target_ri);
+                        continue;
+                    }
+                    if chain.len() < 2 {
+                        continue;
+                    }
+                    // Build upstream-to-downstream polyline ending at `(tx102, ty102)`
+                    chain.reverse();
+                    let mut poly: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(chain.len() + 1);
+                    let mut a_run = 0.0f64;
+                    for &u8 in &chain {
+                        let (x8, y8) = if u8 < pos_smooth_814.len() {
+                            pos_smooth_814[u8]
+                        } else {
+                            mesh814.global_pos(u8)
+                        };
+                        let x102 = (x8 * 8.0 - 0.5).clamp(dom_x0 + 1.5, dom_x1 - 1.5);
+                        let y102 = (y8 * 8.0 - 0.5).clamp(dom_y0 + 1.5, dom_y1 - 1.5);
+                        a_run = a_run.max(geo_area_814[u8]);
+                        poly.push((x102, y102, a_run, a_run * q_per_a));
+                    }
+                    if let Some(lp) = poly.last_mut() {
+                        lp.0 = tx102;
+                        lp.1 = ty102;
+                    }
+                    if matches!(f_start, ReachStart::Headwater) {
+                        let fp = poly[0];
+                        if fp.0 <= dom_x0 + 8.0
+                            || fp.0 >= dom_x1 - 8.0
+                            || fp.1 <= dom_y0 + 8.0
+                            || fp.1 >= dom_y1 - 8.0
+                        {
+                            f_start = ReachStart::EdgeInflow;
+                        }
+                    }
+                    let mut pts = resample_polyline(&poly, 0.5, cell_m_102);
+                    if pts.len() < 2 {
+                        continue;
+                    }
+                    smooth_samples_by_width(&mut pts, cell_m_102, 130.0, 2.0);
+                    let (fs, fm, fc) = fit_reach_to_valley(
+                        &mut pts,
+                        mesh204,
+                        &z204_f32,
+                        &site_lake,
+                        cell_m_102,
+                        params.river_fit_max_shift_m,
+                    );
+                    fit_sum_m += fs;
+                    fit_cnt += fc;
+                    if fm > fit_max_m {
+                        fit_max_m = fm;
+                    }
+                    relax_tight_bends_samples(&mut pts, cell_m_102, 2.15, 10);
+                    if let Some(lp) = pts.last_mut() {
+                        lp.x102 = tx102;
+                        lp.y102 = ty102;
+                    }
+                    recompute_arc_len(&mut pts, cell_m_102);
+                    let fid = reaches.len();
+                    let f_len = pts.last().map_or(1.0, |p| p.s_m).max(1.0);
+                    let f_max_a = pts.iter().map(|p| p.area_m2).fold(0.0f64, f64::max);
+                    let is_lo = matches!(f_start, ReachStart::LakeOutlet { .. });
+                    // Queue any side branches attached along `chain` (now reversed)
+                    let clen = chain.len();
+                    for (orig_ci, side_u) in side_branches {
+                        let rev_ci = clen - 1 - orig_ci;
+                        let (sx8, sy8) = if chain[rev_ci] < pos_smooth_814.len() {
+                            pos_smooth_814[chain[rev_ci]]
+                        } else {
+                            mesh814.global_pos(chain[rev_ci])
+                        };
+                        let sx102 = sx8 * 8.0 - 0.5;
+                        let sy102 = sy8 * 8.0 - 0.5;
+                        let mut bj = 0usize;
+                        let mut bd2 = f64::INFINITY;
+                        for (j, ps) in pts.iter().enumerate() {
+                            let d2 = (ps.x102 - sx102).powi(2) + (ps.y102 - sy102).powi(2);
+                            if d2 < bd2 {
+                                bd2 = d2;
+                                bj = j;
+                            }
+                        }
+                        branch_q.push_back((side_u, fid, bj, pts[bj].x102, pts[bj].y102, b_depth + 1));
+                    }
+                    reaches.push(RiverReach {
+                        id: fid as u32,
+                        start: f_start,
+                        end: ReachEnd::Join { parent_reach: par_ri, parent_pt: par_pt },
+                        is_lake_outlet: is_lo,
+                        has_widened_floor: false,
+                        handed_id: None,
+                        valley_len_m: f_len,
+                        max_area_m2: f_max_a,
+                        pts,
+                    });
                 }
             }
         }
@@ -1953,79 +3050,116 @@ pub fn build_river_network_204(
         }
         false
     };
-    for a in 0..n_final {
-        for b in (a + 1)..n_final {
-            if !aabb_overlap(&r_boxes[a], &r_boxes[b]) {
-                continue;
-            }
-            let mut hit: Option<(usize, usize)> = None;
-            let n_seg_a = reaches[a].pts.len().saturating_sub(1);
-            let n_seg_b = reaches[b].pts.len().saturating_sub(1);
-            'cross: for (cb_idx, cb) in c_boxes[b].iter().enumerate() {
-                if !aabb_overlap(&r_boxes[a], cb) {
+    for _pass in 0..8 {
+        let mut any_hit = false;
+        for a in 0..n_final {
+            for b in (a + 1)..n_final {
+                if !aabb_overlap(&r_boxes[a], &r_boxes[b]) {
                     continue;
                 }
-                let ib0 = cb_idx * 16;
-                let ib1 = (ib0 + 16).min(n_seg_b);
-                for (ca_idx, ca) in c_boxes[a].iter().enumerate() {
-                    if !aabb_overlap(ca, cb) {
+                let mut hit: Option<(usize, usize)> = None;
+                let n_seg_a = reaches[a].pts.len().saturating_sub(1);
+                let n_seg_b = reaches[b].pts.len().saturating_sub(1);
+                'cross: for (cb_idx, cb) in c_boxes[b].iter().enumerate() {
+                    if !aabb_overlap(&r_boxes[a], cb) {
                         continue;
                     }
-                    let ia0 = ca_idx * 16;
-                    let ia1 = (ia0 + 16).min(n_seg_a);
-                    for ib in ib0..ib1 {
-                        let b0 = reaches[b].pts[ib];
-                        let b1 = reaches[b].pts[ib + 1];
-                        let bx_lo = b0.x102.min(b1.x102);
-                        let bx_hi = b0.x102.max(b1.x102);
-                        let by_lo = b0.y102.min(b1.y102);
-                        let by_hi = b0.y102.max(b1.y102);
-                        for ia in ia0..ia1 {
-                            let a0 = reaches[a].pts[ia];
-                            let a1 = reaches[a].pts[ia + 1];
-                            if a0.x102.max(a1.x102) < bx_lo
-                                || a0.x102.min(a1.x102) > bx_hi
-                                || a0.y102.max(a1.y102) < by_lo
-                                || a0.y102.min(a1.y102) > by_hi
-                            {
-                                continue;
+                    let ib0 = cb_idx * 16;
+                    let ib1 = (ib0 + 16).min(n_seg_b);
+                    for (ca_idx, ca) in c_boxes[a].iter().enumerate() {
+                        if !aabb_overlap(ca, cb) {
+                            continue;
+                        }
+                        let ia0 = ca_idx * 16;
+                        let ia1 = (ia0 + 16).min(n_seg_a);
+                        for ib in ib0..ib1 {
+                            let b0 = reaches[b].pts[ib];
+                            let b1 = reaches[b].pts[ib + 1];
+                            let bx_lo = b0.x102.min(b1.x102);
+                            let bx_hi = b0.x102.max(b1.x102);
+                            let by_lo = b0.y102.min(b1.y102);
+                            let by_hi = b0.y102.max(b1.y102);
+                            for ia in ia0..ia1 {
+                                let a0 = reaches[a].pts[ia];
+                                let a1 = reaches[a].pts[ia + 1];
+                                if a0.x102.max(a1.x102) < bx_lo
+                                    || a0.x102.min(a1.x102) > bx_hi
+                                    || a0.y102.max(a1.y102) < by_lo
+                                    || a0.y102.min(a1.y102) > by_hi
+                                {
+                                    continue;
+                                }
+                                if seg_intersect_strict(a0.x102, a0.y102, a1.x102, a1.y102, b0.x102, b0.y102, b1.x102, b1.y102).is_some() {
+                                    hit = Some((ia + 1, ib + 1));
+                                    break 'cross;
+                                }
                             }
-                            if seg_intersect_strict(a0.x102, a0.y102, a1.x102, a1.y102, b0.x102, b0.y102, b1.x102, b1.y102).is_some() {
-                                hit = Some((ia + 1, ib + 1));
-                                break 'cross;
+                        }
+                    }
+                }
+                if let Some((ia_hit, ib_hit)) = hit {
+                    any_hit = true;
+                    let area_a = reaches[a].pts[ia_hit.min(reaches[a].pts.len() - 1)].area_m2;
+                    let area_b = reaches[b].pts[ib_hit.min(reaches[b].pts.len() - 1)].area_m2;
+                    let a_is_big = if (area_a - area_b).abs() > 1.0e6 {
+                        area_a >= area_b
+                    } else {
+                        true
+                    };
+                    // Pick `(big, big_pt, small, small_pt)`, avoiding cycles in the Join graph
+                    let (big, big_pt, small, small_pt) = if a_is_big && !reaches_ancestor(&reaches, a, b) {
+                        (a, ia_hit, b, ib_hit)
+                    } else if !reaches_ancestor(&reaches, b, a) {
+                        (b, ib_hit, a, ia_hit)
+                    } else {
+                        (a, ia_hit, b, ib_hit)
+                    };
+                    let jp = reaches[big].pts[big_pt];
+                    reaches[small].pts.truncate(small_pt + 1);
+                    if let Some(last) = reaches[small].pts.last_mut() {
+                        last.x102 = jp.x102;
+                        last.y102 = jp.y102;
+                    }
+                    reaches[small].end = ReachEnd::Join { parent_reach: big, parent_pt: big_pt };
+                    recompute_arc_len(&mut reaches[small].pts, cell_m_102);
+                    let (rb, cb) = build_bbox(&reaches[small].pts);
+                    r_boxes[small] = rb;
+                    c_boxes[small] = cb;
+                    // Re-attach any child reach that previously joined the truncated tail of `small`
+                    for ci in 0..n_final {
+                        if ci == small || ci == big {
+                            continue;
+                        }
+                        if let ReachEnd::Join { parent_reach, parent_pt } = reaches[ci].end {
+                            if parent_reach == small && parent_pt > small_pt {
+                                let ctail = *reaches[ci].pts.last().unwrap();
+                                let mut best_j = big_pt;
+                                let mut best_d2 = f64::INFINITY;
+                                for (j, ps) in reaches[big].pts.iter().enumerate() {
+                                    let d2 = (ps.x102 - ctail.x102).powi(2) + (ps.y102 - ctail.y102).powi(2);
+                                    if d2 < best_d2 {
+                                        best_d2 = d2;
+                                        best_j = j;
+                                    }
+                                }
+                                let bjp = reaches[big].pts[best_j];
+                                if let Some(clast) = reaches[ci].pts.last_mut() {
+                                    clast.x102 = bjp.x102;
+                                    clast.y102 = bjp.y102;
+                                }
+                                reaches[ci].end = ReachEnd::Join { parent_reach: big, parent_pt: best_j };
+                                recompute_arc_len(&mut reaches[ci].pts, cell_m_102);
+                                let (crb, ccb) = build_bbox(&reaches[ci].pts);
+                                r_boxes[ci] = crb;
+                                c_boxes[ci] = ccb;
                             }
                         }
                     }
                 }
             }
-            if let Some((ia_hit, ib_hit)) = hit {
-                let area_a = reaches[a].pts[ia_hit.min(reaches[a].pts.len() - 1)].area_m2;
-                let area_b = reaches[b].pts[ib_hit.min(reaches[b].pts.len() - 1)].area_m2;
-                let a_is_big = if (area_a - area_b).abs() > 1.0e6 {
-                    area_a >= area_b
-                } else {
-                    true
-                };
-                // Pick `(big, big_pt, small, small_pt)`, avoiding cycles in the Join graph
-                let (big, big_pt, small, small_pt) = if a_is_big && !reaches_ancestor(&reaches, a, b) {
-                    (a, ia_hit, b, ib_hit)
-                } else if !reaches_ancestor(&reaches, b, a) {
-                    (b, ib_hit, a, ia_hit)
-                } else {
-                    (a, ia_hit, b, ib_hit)
-                };
-                let jp = reaches[big].pts[big_pt];
-                reaches[small].pts.truncate(small_pt + 1);
-                if let Some(last) = reaches[small].pts.last_mut() {
-                    last.x102 = jp.x102;
-                    last.y102 = jp.y102;
-                }
-                reaches[small].end = ReachEnd::Join { parent_reach: big, parent_pt: big_pt };
-                recompute_arc_len(&mut reaches[small].pts, cell_m_102);
-                let (rb, cb) = build_bbox(&reaches[small].pts);
-                r_boxes[small] = rb;
-                c_boxes[small] = cb;
-            }
+        }
+        if !any_hit {
+            break;
         }
     }
 
@@ -2074,6 +3208,7 @@ pub fn build_river_network_204(
         }
     }
 
+    let mut w9_unexplained_resets = 0usize;
     for &ri in &topo_up_to_down {
         let m = reaches[ri].pts.len();
         if m < 2 {
@@ -2096,6 +3231,7 @@ pub fn build_river_network_204(
         let mut joins_at: Vec<(usize, f64, f64)> = Vec::with_capacity(child_joins[ri].len());
         let mut sum_in_a = 0.0f64;
         let mut has_start_feeder = false;
+        let mut start_feeder_max_idx = 2usize;
         for &(cid, ppt) in &child_joins[ri] {
             if let Some(clast) = reaches[cid].pts.last() {
                 let idx = ppt.min(m - 1);
@@ -2103,11 +3239,15 @@ pub fn build_river_network_204(
                 sum_in_a += clast.area_m2;
                 if idx <= 2 {
                     has_start_feeder = true;
+                } else if idx <= 10 && orig_a0 >= 250.0e6 && clast.area_m2 >= 0.30 * orig_a0 {
+                    has_start_feeder = true;
+                    start_feeder_max_idx = start_feeder_max_idx.max(idx);
                 }
             }
         }
 
-        // True starting (a0, q0) per Rule 2 & A1:
+        // True starting (a0, q0) per Rule 2, A1 & B1.4:
+        let mut used_start_feeder = false;
         let (a0, q0) = match reaches[ri].start {
             ReachStart::EdgeInflow => (orig_a0, orig_q0),
             ReachStart::LakeOutlet { lake_idx, .. } => {
@@ -2123,17 +3263,72 @@ pub fn build_river_network_204(
                 if at_edge {
                     (orig_a0, orig_q0)
                 } else if has_start_feeder {
-                    // Fed at its start by a Step 2B headwater reach -> start at 0 so total = sum of inflows at pts[0]
+                    // Fed at its start by a headwater reach -> start at 0 and credit start feeders at pts[0]
+                    used_start_feeder = true;
                     (0.0, 0.0)
                 } else if orig_a0 >= 250.0e6 {
-                    // Interior handed reach with no upstream feeder (e.g., started below a Closed/Dry lake):
-                    // reset to true local 204 m headwater runoff (< 240 km^2) so no water leaks out of closed basins!
+                    // B1.4: Resetting an un-fed >= 250 km^2 start is legitimate ONLY below a kept Closed/Dry lake.
+                    // Audit every reset explicitly and count any reset without an upstream Closed/Dry lake as a W9 error!
                     let qx204 = (p0.x102 + 0.5) * 0.5;
                     let qy204 = (p0.y102 + 0.5) * 0.5;
                     let loc_a = mesh204
                         .nearest_site_5x5(qx204, qy204)
                         .map_or(50.0e6, |(u, _)| area_m2[u].clamp(50.0e6, 240.0e6));
                     let loc_q = loc_a * q_per_a;
+
+                    let qx8 = (p0.x102 + 0.5) / 8.0;
+                    let qy8 = (p0.y102 + 0.5) / 8.0;
+                    let mut below_cd = below_cd_by_walk.contains(&ri);
+                    if !below_cd {
+                        if let Some((u8, _)) = mesh814.nearest_site_5x5(qx8, qy8) {
+                            if in_closed_dry_814[u8] || consumed_814[u8] >= 100.0e6 {
+                                below_cd = true;
+                            } else {
+                                mesh814.for_each_neighbor(u8, |v8, _| {
+                                    if in_closed_dry_814[v8] || consumed_814[v8] >= 100.0e6 {
+                                        below_cd = true;
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    if !below_cd {
+                        // Also check directly whether a kept Closed/Dry lake wet site sits within 24 cells (2.4 km)
+                        'chk_cd: for lk in lakes {
+                            if lk.state == LakeState::Open {
+                                continue;
+                            }
+                            for &wu in &lk.wet_sites {
+                                if wu < n {
+                                    let (wx, wy) = mesh204.global_pos(wu);
+                                    if libm::hypot(wx - qx204, wy - qy204) <= 12.0 {
+                                        below_cd = true;
+                                        break 'chk_cd;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if below_cd {
+                        println!(
+                            "    [4B RESET] rid={} pos=({:.1},{:.1}) {:.1}->{:.1}km2 reason=below_closed_or_dry_lake",
+                            reaches[ri].id,
+                            p0.x102,
+                            p0.y102,
+                            orig_a0 * 1e-6,
+                            loc_a * 1e-6
+                        );
+                    } else {
+                        w9_unexplained_resets += 1;
+                        println!(
+                            "    [4B RESET ERROR] rid={} pos=({:.1},{:.1}) {:.1}->{:.1}km2 reason=UNEXPLAINED_NO_CLOSED_OR_DRY_LAKE",
+                            reaches[ri].id,
+                            p0.x102,
+                            p0.y102,
+                            orig_a0 * 1e-6,
+                            loc_a * 1e-6
+                        );
+                    }
                     (loc_a, loc_q)
                 } else {
                     (orig_a0, orig_q0)
@@ -2141,8 +3336,18 @@ pub fn build_river_network_204(
             }
         };
 
-        // Smooth local hillslope lateral runoff along the reach (strictly bounded so no stale 814 m ghost jump leaks in)
-        let orig_da = (orig_a1 - orig_a0 - sum_in_a).max(0.0);
+        if used_start_feeder {
+            for entry in &mut joins_at {
+                if entry.0 <= start_feeder_max_idx {
+                    entry.0 = 0;
+                }
+            }
+        }
+
+        // Smooth local hillslope lateral runoff along the reach (strictly bounded so no stale 814 m ghost jump leaks in).
+        // When `used_start_feeder` set `a0 = 0`, `sum_in_a` already accounts for the starting catchment, so do NOT subtract `orig_a0` twice!
+        let base_a0_for_da = if used_start_feeder { 0.0 } else { orig_a0 };
+        let orig_da = (orig_a1 - base_a0_for_da - sum_in_a).max(0.0);
         let max_lat_da = (total_s * 1.0e-3 * 12.0e6).max(40.0e6);
         let lat_da = orig_da.min(max_lat_da);
         let lat_dq = lat_da * q_per_a;
@@ -2326,6 +3531,9 @@ pub fn build_river_network_204(
                 let mut best_d2 = f64::INFINITY;
                 let mut best_z = None;
                 for &rid in cand_rids {
+                    if !reaches[rid].has_widened_floor {
+                        continue;
+                    }
                     for p in &reaches[rid].pts {
                         let d2 = (p.x102 - x).powi(2) + (p.y102 - y).powi(2);
                         if d2 < best_d2 {
@@ -2374,6 +3582,8 @@ pub fn build_river_network_204(
     let mut a2_worst_span: Option<(f64, f64, f64, f64, f64)> = None;
     let mut sin_riv = [0.0f64; 4]; // [<12, 12..30, 30..80, >=80]
     let mut sin_val = [0.0f64; 4];
+    let mut cls_len_m = [0.0f64; 4];
+    let mut cls_straight_m = [0.0f64; 4];
     let mut bend_h_all: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
     let mut bend_dh_all: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
     let mut bend_dl_all: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
@@ -2561,11 +3771,72 @@ pub fn build_river_network_204(
                     }
                 } else if let Some(s0) = seg_start.take() {
                     let sub = &r.pts[s0..i];
+                    if sub.len() < 2 {
+                        continue;
+                    }
+                    let sub_len_m = (sub.last().unwrap().s_m - sub[0].s_m).max(0.0);
+                    cls_len_m[cls] += sub_len_m;
+                    let med_w = sub[sub.len() / 2].width_m.max(5.0);
+                    let ds_avg = (sub_len_m / (sub.len() - 1) as f64).max(10.0);
+
+                    // B2 straight-piece share: pieces >= 10 W long staying within 0.35 W of a line
+                    {
+                        let stride = ((0.4 * med_w / ds_avg).floor() as usize).clamp(1, 3);
+                        let mut ps: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(sub.len() / stride + 2);
+                        for (idx, p) in sub.iter().enumerate() {
+                            if idx % stride == 0 || idx + 1 == sub.len() {
+                                ps.push((p.x102 * cell_m_102, p.y102 * cell_m_102, p.width_m, p.s_m));
+                            }
+                        }
+                        if ps.len() >= 2 {
+                            let mut covered = vec![false; ps.len() - 1];
+                            for a in 0..(ps.len() - 1) {
+                                let (x0, y0, _, _) = ps[a];
+                                let mut best_b = a;
+                                for b in (a + 1)..ps.len() {
+                                    let (x1, y1, _, _) = ps[b];
+                                    let dx = x1 - x0;
+                                    let dy = y1 - y0;
+                                    let chord = libm::hypot(dx, dy);
+                                    let w_mid = ps[(a + b) / 2].2.max(5.0);
+                                    let tol = 0.35 * w_mid;
+                                    let mut ok = true;
+                                    if chord > 1.0e-6 {
+                                        let inv = 1.0 / chord;
+                                        for &(xk, yk, _, _) in &ps[(a + 1)..b] {
+                                            if ((xk - x0) * dy - (yk - y0) * dx).abs() * inv > tol {
+                                                ok = false;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    if ok {
+                                        best_b = b;
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                if best_b > a {
+                                    let chord = libm::hypot(ps[best_b].0 - x0, ps[best_b].1 - y0);
+                                    let w_mid = ps[(a + best_b) / 2].2.max(5.0);
+                                    if chord >= 10.0 * w_mid {
+                                        for cov in &mut covered[a..best_b] {
+                                            *cov = true;
+                                        }
+                                    }
+                                }
+                            }
+                            for k in 0..covered.len() {
+                                if covered[k] {
+                                    cls_straight_m[cls] += (ps[k + 1].3 - ps[k].3).max(0.0);
+                                }
+                            }
+                        }
+                    }
+
                     if sub.len() < 20 {
                         continue;
                     }
-                    let med_w = sub[sub.len() / 2].width_m.max(5.0);
-                    let ds_avg = ((sub.last().unwrap().s_m - sub[0].s_m) / (sub.len() - 1) as f64).max(10.0);
                     let step = ((med_w / ds_avg).round() as usize).max(2);
                     if sub.len() <= 2 * step + 2 {
                         continue;
@@ -2786,6 +4057,29 @@ pub fn build_river_network_204(
         }
     }
 
+    // B1.2: Real measurement of open river ends (outside kept lake / sea / solved edge) + >= 80% join continuity
+    let (w9_open_ends, w9_bad_cont) = audit_open_ends_and_continuity(
+        &reaches, mesh204, z204_after, &site_lake, dom_x0, dom_y0, dom_x1, dom_y1, true,
+    );
+    let w9_unexplained_ends = w9_open_ends + w9_bad_cont;
+
+    // B1.3: Compare every 814 m >= 300 km^2 river site (in core box, excluding lakes & below Closed/Dry lakes)
+    // against the RiverNetwork (>= 60% area within 14 cells of 102 m).
+    let w9_missing_814_sites = audit_814_coverage(
+        &reaches,
+        mesh814,
+        pos_smooth_814,
+        recv_814,
+        geo_area_814,
+        &in_any_lake_814,
+        &consumed_814,
+        &eff_area_814,
+        mesh204,
+        z204_after,
+        core_box_102,
+        true,
+    );
+
     let median_f64 = |v: &mut Vec<f64>| -> f64 {
         if v.is_empty() {
             return 0.0;
@@ -2805,6 +4099,7 @@ pub fn build_river_network_204(
             river_len_km: sin_riv[c] * 1.0e-3,
             valley_len_km: sin_val[c] * 1.0e-3,
             ratio: if sin_val[c] > 1.0 { sin_riv[c] / sin_val[c] } else { 1.0 },
+            straight_pct: if cls_len_m[c] > 1.0 { 100.0 * cls_straight_m[c] / cls_len_m[c] } else { 0.0 },
             bend_count: bend_h_all[c].len(),
             bend_height_med_w: median_f64(&mut bend_h_all[c]),
             bend_diff_h_pct: 100.0 * median_f64(&mut bend_dh_all[c]),
@@ -2821,7 +4116,9 @@ pub fn build_river_network_204(
         fit_max_shift_m: fit_max_m,
         w9_crossings,
         w9_self_contacts,
-        w9_unexplained_ends: 0, // Every reach ends at Join, Lake, or SeaOrEdge
+        w9_unexplained_ends,
+        w9_missing_814_sites,
+        w9_unexplained_resets,
         w9_area_jumps,
         w9_orphan_starts,
         graph_uphill_segments: graph_uphill,
