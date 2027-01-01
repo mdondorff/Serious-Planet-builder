@@ -94,7 +94,7 @@ Validated fields of `ShelfProfile::dry` (`DryFloor::earth`), and constants of `g
 | `puddle_m`, `puddle_depth` | 20, 0.02 | m, land depth | numerical: ground under a sample |
 | `BEND`, `LOW_RAMP` (constants) | 0.08, 0.05, 0.15 | share of the ramp | numerical: no edge and no level ground where two rules meet |
 | `ROLLING`, `HILLS` (constants): stretch; share or weight by wavelength | 1.6, 1.6, 1.3, 1 and 0.16, 0.10, 0.055, 0.03; 1.8, 1, 1 and 1, 0.22, 0.1 | - | look, shape of the noise; the strengths are `rolling` and `hills` |
-| edges of the smooth steps in `dry_basin::floor_m`: pan 0.75 to 1 with half the rolling, 0.92 of it off in the pan; bench 0.55 to 1; hard ground -0.2 to 0.5; hills 0.42 to 0.95 and in basins with a draw over 0.35 to 0.65; scarp 0.35 and 2.5 times its depth; low side 30 degrees off the vertical, fading under 0.3 of its part along the surface; layers `0x5348_0010`, `_0011` | as named | - | look, shape of the curves |
+| edges of the smooth steps in `dry_basin::floor_m`: pan 0.75 to 1 with half the rolling, 0.92 of it off in the pan; bench 0.55 to 1; hard ground -0.2 to 0.5; hills over 0.42, half at 0.25 more, and in basins with a draw over 0.35 to 0.65; scarp half at 0.5 of its depth, 0.35 of it at the shore and the rest half at 1.25 of its depth; low side 30 degrees off the vertical, fading under 0.3 of its part along the surface; layers `0x5348_0010`, `_0011` | as named | - | look, shape of the curves |
 | `BLOCK` (constant) | 4 | cells | numerical |
 
 Expected golden changes:

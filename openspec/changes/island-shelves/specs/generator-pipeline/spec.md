@@ -16,13 +16,12 @@ Detail:
 - `Points`, shoals: the floor does not lie under that depth times `smoothstep(0, 0.04, depth)`. This replaces the coast ramp; the minimum of water stays.
 - `Points`, enclosed ground: a connected area below sea level under the ocean's least area (ADR 0041 point 2: 1 million km2 on Earth) lies dry. The areas are found on the samples of the coast points; no ground changes sides of the sea level. The least area is the body's (`body.<n>.sea.min_area_fraction`), and part of the store's key.
 - `Points`, enclosed ground, known limit: the samples lie 2.4 km apart, the bake's vertices 0.6 km. A strait between the two can make an area dry here and ocean there, or the reverse. On seeds 1 and 14 no dry ground of the bake is missed, and 214 of 16 million reads are dry here only, none deeper than 173 m.
-- `Points`, dry floor, after Earth's dry basins (Qattara, Turpan, Danakil, Lake Eyre): `depth x ramp x scarp x (1 - hills)`.
+- `Points`, dry floor, after Earth's dry basins (Qattara, Turpan, Danakil, Lake Eyre): `least + (depth - least) x ramp x scarp x (1 - hills)`, `least` the least water of a sea at the place (5 m from a field depth of 0.01 on).
   - `depth`: per basin by the world's seed, evenly in the logarithm from 80 to 430 m, at most 3 m a km of the basin's width (the root of its area).
   - `ramp`: `1 - (1 - t)^2`, `t` the field's depth read off against the basin's low side, by 0.1 of its width and at most 50 km, over 0.7 of the basin's greatest field depth; at least 0.3 of the depth at the place, so that the ground falls where that read lies on land. One shore drops, the other rises slowly; the ground from `t = 1` on is the pan.
   - on the ramp: rolling ground (wavelengths 70, 30, 13 and 6 km), and 5 benches where the ground is hard (places 110 km apart); hills in a part of the basins (90, 22 and 8 km).
-  - no cut: where two of these rules meet or one ends, the floor bends over a width and is nowhere level. An edge stored on the bake's lattice comes out as steps along the lattice.
+  - no cut: with the Earth preset the ground of a basin is nowhere exactly level and has no edge. Two rules meet over a width (0.08 of `t`, 0.05 of the ramp); the rolling ground is `ramp x exp(rolling / (ramp + 0.15))`; a hill is `x^2 / (x^2 + 0.25^2)` of its noise above 0.42. An edge stored on the bake's lattice comes out as steps along the lattice.
   - `scarp`: `x^2 / (x^2 + h^2)`, `x` the field depth and `h` half of 0.012: 0 at the shore, towards 1 with the depth; times 0.35 to 1 by the same rule with `h` 0.015 at the place displaced by the coast's noise: bays and spurs.
-  - the least water of GEN-118's sea (5 m) is part of the depth, not a limit to it.
   - an area too small for a sample: at most 20 m deep.
 - `Points`, seams: a line where two shelves meet has no ruled course and no edge. The floor is read at a direction displaced by a noise (4 octaves from 48 km, each component at most 0.12 of the octave's wavelength, by the world's seed), as the mean of 12 reads of the formula within 4 km of it. Both fade to 0 at the coast by `depth / (depth + 0.01)`. The rounding stays under the finest wavelength of the continent value (31 km). No stored result is smoothed.
 
@@ -60,7 +59,7 @@ The Earth preset of `ShelfProfile`:
 
 #### Scenario: Parameters
 - **WHEN** a parameter set has a non-positive or non-finite depth or width, a break not above the abyssal plain, a ramp with equal or reversed edges, or cells that are not a power of two
-- **THEN** construction refuses it, and so it does for the `Points` parameters: a length, share or depth that is not positive and finite (the wandering share and the rounding may be 0: no wandering, no rounding), a slope share over 1, a negative bay widening, a variation whose limits do not lie on both sides of 1, a basin above the shelf break or under the abyssal plain, a basin range without two ordered edges, a wandering share under 0 or over 0.2, a negative rounding, or for the dry floor a length, depth, wavelength or number of benches that is not positive and finite, ground too small for a sample deeper than the deepest basin, a shallowest basin deeper than the deepest, a share outside 0 to 1, or a rolling over 2
+- **THEN** construction refuses it, and so it does for the `Points` parameters: a length, share or depth that is not positive and finite (the wandering share and the rounding may be 0: no wandering, no rounding), a slope share over 1, a negative bay widening, a variation whose limits do not lie on both sides of 1, a basin above the shelf break or under the abyssal plain, a basin range without two ordered edges, a wandering share under 0 or over 0.2, a negative rounding, or for the dry floor a length, depth, wavelength or number of benches that is not positive and finite, ground too small for a sample or a least water deeper than the deepest basin, a shallowest basin deeper than the deepest, a share outside 0 to 1, or a rolling over 2
 
 #### Scenario: The preview
 - **WHEN** `generate --shelf-preview DIR [--seed N | --world F] [--km N]` is run, and combined with another generate command or with `--world` and `--seed`
@@ -84,7 +83,7 @@ The Earth preset of `ShelfProfile`:
 
 #### Scenario: Dry floor
 - **WHEN** 20 round basins of 150 km radius are cut in 12 directions without noise, 40 with it, the dry ground of the default source is read at pairs of places 9 m apart, and its bend over 120 m on the lines of the samples the basins are found on and half a cell beside them
-- **THEN** along the low side the way from one shore to half the depth is over twice that from the other; the basins' depths range from under 130 to over 300 m; 32 to 72 % of the ground, as on Earth, is deeper than half the depth; the shore stays at 0; nothing reaches -430 m or rises above 0; no pair differs by 5 m; no km of the cuts is level; the bend on the lines is 0.8 to 1.25 times that beside them; and in a basin wide enough to hold its axis the floor has no step there
+- **THEN** along the low side the way from one shore to half the depth is over twice that from the other; the basins' depths range from under 130 to over 300 m; 32 to 72 % of the ground, as on Earth, is deeper than half the depth; the shore stays at 0; nothing reaches -430 m or rises above 0; no pair differs by 5 m; no km of the cuts is level, and no slope changes by 0.0003 within 1 m; the bend, counted up to 0.2 m a place, on the lines is 0.8 to 1.25 times that beside them; and in a basin wide enough to hold its axis the floor has no step there
 
 #### Scenario: Seams
 - **WHEN** the slopes of two islands meet, with and without the wandering and the rounding

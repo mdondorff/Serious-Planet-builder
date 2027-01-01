@@ -242,6 +242,7 @@ impl ShelfProfile {
         assert!(positive.iter().all(|v| v.is_finite() && *v > 0.0), "the shelf's depths and widths are positive and finite: {p:?}");
         p.islands.check();
         p.dry.check();
+        assert!(p.min_sea_m <= p.dry.depth_m, "the least water is not deeper than the deepest dry ground: {p:?}");
         assert!(p.break_depth_m < p.abyssal_depth_m, "the shelf break lies above the abyssal plain: {p:?}");
         assert!(
             p.break_depth_m < p.islands.basin_depth_m && p.islands.basin_depth_m <= p.abyssal_depth_m,

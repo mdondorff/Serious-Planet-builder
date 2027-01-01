@@ -432,6 +432,35 @@ fn the_dry_ground_shows_no_line_of_the_lattice_its_basins_are_found_on() {
     assert!((0.8..1.25).contains(&ratio), "the ground bends {ratio} times as much on the lines as beside them ({places} places)");
 }
 
+/// The FNV-1a hash of the dry ground read below.
+const DRY_FINGERPRINT: u64 = 0;
+
+// spec: GEN-118
+#[test]
+fn the_dry_ground_goes_with_the_class_source_version() {
+    // A basin of seed 1 at 34 S, 87 W, every degree.
+    let s = ClassSource::new(1);
+    let (mut hash, mut heights) = (0xcbf2_9ce4_8422_2325u64, Vec::new());
+    for lat in -38..=-30 {
+        for lon in -92..=-82 {
+            let (a, b) = (f64::from(lat).to_radians(), f64::from(lon).to_radians());
+            let d = Vec3::new(libm::cos(a) * libm::cos(b), libm::cos(a) * libm::sin(b), libm::sin(a));
+            let p = s.eval(d);
+            if p.land_depth < 0.0 && s.coast_points().basin(d).is_some() {
+                heights.push(p.e0);
+                hash = p.e0.to_bits().to_le_bytes().iter().fold(hash, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3));
+            }
+        }
+    }
+    let (ramp, pan) = (heights.iter().filter(|h| **h > -120.0).count(), heights.iter().filter(|h| **h < -190.0).count());
+    assert!(ramp > 5 && pan > 5, "the reads cover the ramp and the pan: {heights:?}");
+    assert_eq!(
+        (planet_generators::classes::CLASS_SOURCE_VERSION, hash),
+        (12, DRY_FINGERPRINT),
+        "the dry ground changed: bump CLASS_SOURCE_VERSION and record the new fingerprint"
+    );
+}
+
 // spec: GEN-095
 #[test]
 fn the_weights_alone_are_the_bits_of_the_whole_read() {

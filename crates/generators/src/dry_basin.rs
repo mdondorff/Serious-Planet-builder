@@ -92,7 +92,7 @@ pub fn floor_m(
 ) -> f64 {
     let sea = sea.max(0.0);
     if basin.size == 0.0 {
-        return -least_m - (p.puddle_m - least_m).max(0.0) * smoothstep(0.0, p.puddle_depth, sea);
+        return -least_m - (p.puddle_m - least_m).max(0.0) * rise(sea, 0.5 * p.puddle_depth);
     }
     let axis = low_side(seed, basin, at);
     // Along the surface. In a basin wide enough to hold the axis itself the shift fades towards it, where no direction is the low one.
@@ -101,7 +101,7 @@ pub fn floor_m(
     let shift = (p.shift_share * width_km(basin, radius_km)).min(p.shift_km) / radius_km / length.max(NEAR_AXIS);
     let (lee, own) = (depth((wound + along * shift).normalized()), depth(wound));
     let full = p.pan_share * basin.field_depth.max(p.scarp_depth);
-    let t = larger(larger(lee / full, p.far_side * own / full, BEND.0), 0.0, BEND.0).min(1.0);
+    let t = 1.0 - larger(1.0 - larger(larger(lee / full, p.far_side * own / full, BEND.0), 0.0, BEND.0), 0.0, BEND.0);
     // The beds dip along the axis: the ground rolls in rises across it.
     let noise = |km: f64, (octave, stretch, weight): (u32, f64, f64)| {
         let q = d * (2.0 * radius_km / km);
@@ -210,7 +210,7 @@ mod tests {
             assert!(most > 1.0, "{other:?} moves the floor by {most} m");
         }
         let small = |p: &DryFloor| floor_m(p, 7, R_KM, &basin(3, 0.0), c, c, c, 0.05, 5.0, &|_| 0.05);
-        assert_eq!((small(&earth), small(&DryFloor { puddle_m: 7.0, ..earth })), (-20.0, -7.0));
+        assert!((-20.0..-18.0).contains(&small(&earth)) && (-7.0..-6.0).contains(&small(&DryFloor { puddle_m: 7.0, ..earth })));
     }
 
     // spec: GEN-118
@@ -225,6 +225,34 @@ mod tests {
                 let level = h[1..300].windows(2).filter(|w| w[0] == w[1]).count();
                 assert_eq!(level, 0, "basin {cell}: {level} of 298 km of the cut are level");
             }
+        }
+    }
+
+    // spec: GEN-118
+    #[test]
+    fn the_dry_floor_has_no_edge_and_the_least_depth_is_part_of_it() {
+        let p = DryFloor::earth();
+        let c = Vec3::new(-0.3, 0.2, 0.9).normalized();
+        let u = Vec3::new(-c.y, c.x, 0.0).normalized();
+        // A round basin of 150 km radius in a field without an edge of its own.
+        let depth = |d: Vec3| 0.3 - (d - c).dot(d - c) * (0.3 * R_KM * R_KM / (150.0 * 150.0));
+        for cell in 0..24 {
+            let floor = |m: f64, least: f64| {
+                let a = m / 1000.0 / R_KM;
+                let d = c * libm::cos(a) + u * libm::sin(a);
+                floor_m(&p, 7, R_KM, &basin(cell, 266.0), c, d, d, depth(d), least, &depth)
+            };
+            let h: Vec<f64> = (-7400..=7400).map(|k| floor(f64::from(k) * 20.0, 5.0)).collect();
+            assert!(h.iter().all(|v| (-p.depth_m..=-5.0).contains(v)), "basin {cell}: not between 5 m and the lowest dry land");
+            // An edge keeps its change of slope however close one looks; a bend loses it.
+            let at = (1..h.len() - 1).max_by(|a, b| {
+                let bend = |k: usize| libm::fabs(h[k - 1] - 2.0 * h[k] + h[k + 1]);
+                bend(*a).total_cmp(&bend(*b))
+            });
+            let m = (at.expect("places") as f64 - 7400.0) * 20.0;
+            let sharp = (-20..=20).map(|k| m + f64::from(k)).map(|m| libm::fabs(floor(m - 1.0, 5.0) - 2.0 * floor(m, 5.0) + floor(m + 1.0, 5.0)));
+            let sharp = sharp.fold(0.0, f64::max);
+            assert!(sharp < 3e-4, "basin {cell}, {m} m: the slope changes by {sharp} within 1 m");
         }
     }
 
