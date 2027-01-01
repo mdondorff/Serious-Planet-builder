@@ -154,6 +154,10 @@ Owner, 2026-11-12 (ADR 0120). These items are outside the current milestone, one
   - An F9 bundle does not record the switch; a replay draws with the map on.
   - After the owner's yes: remove the switch, `WorldTerrain::with_rain_map` and the branch that draws without the map where a bake has one. Keep the check against stale tiles and its fallback.
   - Same clean-up, owner's word needed: the coarse shadow map is loaded and stored (53 MB) but drawn by nothing since #1109 (`spikes/far-tile-rain/results/results.md`, point 4).
+- Validate the shelves by island size and the dry basins on Rasierklinge (GEN-118, `GLOBAL_VERSION` 10; owner, 2027-01-01). Trigger: the next session on the laptop.
+  - First: bake the worlds and regions again. A store made from `change/island-shelves-on` before the merge has the same key with other dry ground: delete it.
+  - Look: dry basins after bake, erosion and fine relief, in the low sun, for stair steps or straight lines: seed 1 at 34 S 87 W and 20 S 173 E, seed 14 at 9 N 37 W.
+  - Cost: the full bake (estimate: about one hour of processor time more) and the frame time (a perf window).
 - Straight rain bands (owner, 2026-12-11; D2's far views): the precipitation field shows straight-edged bands about 220 km long (hills-300km). A climate-field item; option 3's ramp hides them.
   - Stage (explorer's CPU probe, 2026-12-12): GEN-117's monsoon term (`orography.rs` `wind_at`): its wind is the finite-difference gradient (h 0.08 rad, about 510 km) of the 64-cell land-fraction lattice (about 156 km a cell), read bilinearly, so the wind breaks along straight lattice-aligned lines and the vapour advection turns them into rain blocks of one to two land cells.
   - Evidence: seed 14 around the hills, the production lattice (512): the two seasons with the monsoon 207-1,290 mm in blocks; the same seasons without it 193-406 mm and the annual wind 54-327 mm, both smooth (`lanes/digest/sprints/S-GroundTex-5/d2-far/rain-bands-probe.png`).

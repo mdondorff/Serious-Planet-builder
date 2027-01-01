@@ -1465,7 +1465,8 @@ Verify: A
 Status: active
 Source: owner 2026-11-04 (planner inbox, change `field-bake-class-source`); STRM-065, ADR 0006
 
-Detail: - the class source's identity (`BakeInputs::id()`, covering the class source's and class list's versions, the lattice size and the class tables) and the seed enter the bake's read set as a query entry (kind 6; its parameters are the identity then the seed, little-endian, its result zero; a read-set entry that is not a node of the definition, STRM-011), so the stage key and every key sourced from it differ from the legacy world's and from another seed's;
+Detail: - the class source's identity (`BakeInputs::id()`, covering the class source's and class list's versions, the lattice size and the class tables), the identity of the climate, the seed and the body's least ocean (`body.<n>.sea.min_area_fraction`; GEN-118: ground under it lies dry) enter the bake's read set as a query entry (kind 6; its parameters in that order, little-endian, its result zero; a read-set entry that is not a node of the definition, STRM-011), so the stage key and every key sourced from it differ from the legacy world's and from another seed's;
+- a class source built for another seed or another least ocean than the world's SHALL be refused, naming both;
 - a world that does not ask for the class source keeps every key it had;
 - `GlobalWorld::check_source(store, res)` SHALL report `Ok(true)` when the store holds the first block of the bake under this world's key, `Ok(false)` when it holds no block of that tile, and an error naming the expected key, the key found and the source this world samples when it holds the tile under another key (another source, seed or version): refused, never mixed (ADR 0006);
 - an offline reader (`generate --prefill-dir | --coupled-run` with `--global-dir`) SHALL build the world from what the store records: `GlobalWorld::for_store` returns the class world when the store holds the class bake, the legacy world when it holds that, refuses a store that holds both unless `--class-source` or `--legacy-source` says which, and refuses a choice the store does not hold and a store that holds neither (another seed, version or resolution), naming the keys;
@@ -1486,6 +1487,10 @@ Detail: - the class source's identity (`BakeInputs::id()`, covering the class so
 #### Scenario: The command
 - **WHEN** `generate --global-dir --class-source` is run twice and `--verify-global` with and without `--class-source`
 - **THEN** the second run writes no block, the verify with it matches every entry, and the verify without it compares nothing
+
+#### Scenario: Least ocean
+- **WHEN** a definition with another least ocean is asked for its class source and its stage key, and a class source of another least ocean is given to a world
+- **THEN** the class source has the definition's value, the key differs from that of Earth's value, and the second is refused
 
 ### Requirement: STRM-074 The layer has a manifest
 The erosion layer's store directory SHALL hold a manifest, one plain text file (`layer-manifest.txt`), from which a reader rebuilds the keys of the layer's records and bounds its pyramid without options:
