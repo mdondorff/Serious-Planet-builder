@@ -250,7 +250,8 @@ mod tests {
                 bend(*a).total_cmp(&bend(*b))
             });
             let m = (at.expect("places") as f64 - 7400.0) * 20.0;
-            let sharp = (-20..=20).map(|k| m + f64::from(k)).map(|m| libm::fabs(floor(m - 1.0, 5.0) - 2.0 * floor(m, 5.0) + floor(m + 1.0, 5.0)));
+            let sharp =
+                (-20..=20).map(|k| m + f64::from(k)).map(|m| libm::fabs(floor(m - 1.0, 5.0) - 2.0 * floor(m, 5.0) + floor(m + 1.0, 5.0)));
             let sharp = sharp.fold(0.0, f64::max);
             assert!(sharp < 3e-4, "basin {cell}, {m} m: the slope changes by {sharp} within 1 m");
         }
