@@ -453,11 +453,12 @@ impl CoastPoints {
         }
     }
 
-    /// The dry floor in metres of `basin` at `d`, whose field depth is `sea` ([`crate::dry_basin`]); `depth` reads the field's depth at another direction.
+    /// The dry floor in metres of `basin` at `d`, whose field depth is `sea` ([`crate::dry_basin`]), at least as deep as the least water of a sea would be; `depth` reads the field's depth at another direction.
     pub fn dry_floor_m(&self, basin: &Basin, d: Vec3, sea: f64, depth: &dyn Fn(Vec3) -> f64) -> f64 {
         let (n, c) = (self.cells, basin.cell as usize);
         let at = face_dir(c / (n * n), (c % n) as f64 + 0.5, (c / n % n) as f64 + 0.5, n);
-        crate::dry_basin::floor_m(&self.profile.dry, self.seed, self.radius_km, basin, at, d, self.wander(d, 1.0), sea, depth)
+        let least_m = self.profile.min_sea_m * planet_core::smoothstep(0.0, self.profile.min_sea_ramp, sea);
+        crate::dry_basin::floor_m(&self.profile.dry, self.seed, self.radius_km, basin, at, d, self.wander(d, 1.0), sea, least_m, depth)
     }
 
     /// The basin of the sea side of the field at `d` where it is enclosed ground below sea level, dry, and not a part of an ocean.

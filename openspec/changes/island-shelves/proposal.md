@@ -44,10 +44,10 @@ Dry ground against GEBCO 2021, 1.2 km cells, the ground below sea level only (Qa
 
 | | Earth | `Points` |
 |---|---|---|
-| Depth | 123, 159, 16, 111 m | 386, 220, 247 m |
+| Depth | 123, 159, 16, 111 m | 377, 214, 240 m |
 | Ground deeper than half the depth | 62, 58, 72, 32 % | 43, 56, 62 % |
-| Slope, median and 99 % | 0.04 to 0.36, 0.3 to 2.6 deg | 0.14 to 0.33, 1.0 to 2.0 deg |
-| Relief of about 5 km width (rms) | 1.3 to 11.7 m | 4.2 to 9.3 m |
+| Slope, median and 99 % | 0.04 to 0.36, 0.3 to 2.6 deg | 0.12 to 0.28, 0.8 to 1.7 deg |
+| Relief of about 5 km width (rms) | 1.3 to 11.7 m | 3.1 to 7.5 m |
 | Area | 3,500 to 20,300 km2 | 230,000 to 370,000 km2 |
 
 - Build: 5 s for a world on 2 cores, once a process and world; the index follows with the reads. One read in every cell of 20 km, build included, one core: 10 s with `Lattice`, 28 s with `Points`.
@@ -92,6 +92,7 @@ Validated fields of `ShelfProfile::dry` (`DryFloor::earth`), and constants of `g
 | `hills_km` | 90, 22, 8 | km | look |
 | `hard_km` | 110 | km | look; the strength is `bench_weight` |
 | `puddle_m`, `puddle_depth` | 20, 0.02 | m, land depth | numerical: ground under a sample |
+| `BEND`, `LOW_RAMP` (constants) | 0.08, 0.05, 0.15 | share of the ramp | numerical: no edge and no level ground where two rules meet |
 | `ROLLING`, `HILLS` (constants): stretch; share or weight by wavelength | 1.6, 1.6, 1.3, 1 and 0.16, 0.10, 0.055, 0.03; 1.8, 1, 1 and 1, 0.22, 0.1 | - | look, shape of the noise; the strengths are `rolling` and `hills` |
 | edges of the smooth steps in `dry_basin::floor_m`: pan 0.75 to 1 with half the rolling, 0.92 of it off in the pan; bench 0.55 to 1; hard ground -0.2 to 0.5; hills 0.42 to 0.95 and in basins with a draw over 0.35 to 0.65; scarp 0.35 and 2.5 times its depth; low side 30 degrees off the vertical, fading under 0.3 of its part along the surface; layers `0x5348_0010`, `_0011` | as named | - | look, shape of the curves |
 | `BLOCK` (constant) | 4 | cells | numerical |

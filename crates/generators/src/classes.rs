@@ -396,11 +396,10 @@ impl ClassSource {
         let sea = -land_depth;
         if self.sea_floor == SeaFloor::Points {
             let points = self.coast_points();
-            let floor = match points.basin(d) {
-                Some(basin) => points.dry_floor_m(&basin, d, sea, &|d| -crate::global::continent_land_depth(self.seed, d)),
-                None => points.floor_m(d, sea),
-            };
-            return floor.min(-self.shelf.min_sea_m * smoothstep(0.0, self.shelf.min_sea_ramp, sea));
+            if let Some(basin) = points.basin(d) {
+                return points.dry_floor_m(&basin, d, sea, &|d| -crate::global::continent_land_depth(self.seed, d));
+            }
+            return points.floor_m(d, sea).min(-self.shelf.min_sea_m * smoothstep(0.0, self.shelf.min_sea_ramp, sea));
         }
         let (signed_km, activity) = self.coast_lattice().read(d);
         let profile = self.shelf.floor_m(signed_km.max(0.0), self.shelf.width_km(activity));

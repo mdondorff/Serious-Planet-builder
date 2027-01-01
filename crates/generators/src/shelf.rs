@@ -136,7 +136,7 @@ pub struct DryFloor {
     pub far_side: f64,
     /// The share of the basin's greatest field depth at which the pan begins. Calibration: 32 to 72 % of the ground deeper than half the depth on Earth.
     pub pan_share: f64,
-    /// The field depth over which the ground falls from the shore: that of a usual coast about 5 km out. Calibration.
+    /// The field depth by which most of the fall from the shore is done: that of a usual coast about 5 km out. Calibration.
     pub scarp_depth: f64,
     /// The strength of the rolling ground (0: none). Calibration: relief of 1 to 12 m about 5 km wide on Earth.
     pub rolling: f64,

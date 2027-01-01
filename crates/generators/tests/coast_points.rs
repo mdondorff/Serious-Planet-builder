@@ -396,6 +396,42 @@ fn dry_ground_of_the_default_source_stays_below_sea_level_and_has_no_step() {
     assert!(worst < 5.0, "a step of {worst} m over 9 m");
 }
 
+// spec: GEN-118
+#[test]
+fn the_dry_ground_shows_no_line_of_the_lattice_its_basins_are_found_on() {
+    use planet_core::cube::{direction_to_face, face_to_direction, TangentWarp};
+    let s = source(2);
+    let fine = 128.0 * 8.0;
+    let depth = |d: Vec3| -planet_generators::global::continent_land_depth(7, d);
+    let floor = |d: Vec3| {
+        let sea = depth(d);
+        let basin = if sea > 0.0 { s.coast_points().basin(d)? } else { return None };
+        Some(s.coast_points().dry_floor_m(&basin, d, sea, &depth))
+    };
+    // The bend of the ground over 120 m across a line of the samples, and across a line half a cell beside it.
+    let (mut on, mut beside, mut places) = (0.0, 0.0, 0usize);
+    for d in (0..400_000).map(|i| fib(i, 400_000)).filter(|d| floor(*d).is_some()) {
+        let (face, u, v) = direction_to_face(&TangentWarp, d);
+        for axis in 0..2 {
+            let bend = |phase: f64| {
+                let line = |x: f64| (((x + 1.0) * 0.5 * fine).floor() + phase) * 2.0 / fine - 1.0;
+                let at = |m: f64| {
+                    let o = m / (R_KM * 1000.0 * core::f64::consts::FRAC_PI_4);
+                    let (u, v) = if axis == 0 { (line(u) + o, v) } else { (u, line(v) + o) };
+                    floor(face_to_direction(&TangentWarp, face, u, v))
+                };
+                Some((at(60.0)? - 2.0 * at(0.0)? + at(-60.0)?).abs().min(0.2))
+            };
+            if let (Some(a), Some(b)) = (bend(0.0), bend(0.5)) {
+                (on, beside, places) = (on + a, beside + b, places + 1);
+            }
+        }
+    }
+    assert!(places > 2000, "places read: {places}");
+    let ratio = on / beside;
+    assert!((0.8..1.25).contains(&ratio), "the ground bends {ratio} times as much on the lines as beside them ({places} places)");
+}
+
 // spec: GEN-095
 #[test]
 fn the_weights_alone_are_the_bits_of_the_whole_read() {

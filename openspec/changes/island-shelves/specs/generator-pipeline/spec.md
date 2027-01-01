@@ -20,7 +20,9 @@ Detail:
   - `depth`: per basin by the world's seed, evenly in the logarithm from 80 to 430 m, at most 3 m a km of the basin's width (the root of its area).
   - `ramp`: `1 - (1 - t)^2`, `t` the field's depth read off against the basin's low side, by 0.1 of its width and at most 50 km, over 0.7 of the basin's greatest field depth; at least 0.3 of the depth at the place, so that the ground falls where that read lies on land. One shore drops, the other rises slowly; the ground from `t = 1` on is the pan.
   - on the ramp: rolling ground (wavelengths 70, 30, 13 and 6 km), and 5 benches where the ground is hard (places 110 km apart); hills in a part of the basins (90, 22 and 8 km).
-  - `scarp`: from 0 at the shore to 1 at a field depth of 0.012, times 0.35 to 1 by the depth at the place displaced by the coast's noise (1 from 0.03 on): bays and spurs.
+  - no cut: where two of these rules meet or one ends, the floor bends over a width and is nowhere level. An edge stored on the bake's lattice comes out as steps along the lattice.
+  - `scarp`: `x^2 / (x^2 + h^2)`, `x` the field depth and `h` half of 0.012: 0 at the shore, towards 1 with the depth; times 0.35 to 1 by the same rule with `h` 0.015 at the place displaced by the coast's noise: bays and spurs.
+  - the least water of GEN-118's sea (5 m) is part of the depth, not a limit to it.
   - an area too small for a sample: at most 20 m deep.
 - `Points`, seams: a line where two shelves meet has no ruled course and no edge. The floor is read at a direction displaced by a noise (4 octaves from 48 km, each component at most 0.12 of the octave's wavelength, by the world's seed), as the mean of 12 reads of the formula within 4 km of it. Both fade to 0 at the coast by `depth / (depth + 0.01)`. The rounding stays under the finest wavelength of the continent value (31 km). No stored result is smoothed.
 
@@ -81,8 +83,8 @@ The Earth preset of `ShelfProfile`:
 - **THEN** the sea is one dry basin above -430 m everywhere, or an ocean of over 4,000 m; the small area is at most 20 m deep; the basin is one area and the channel makes it ocean; and no sample below sea level differs from the bake's rule
 
 #### Scenario: Dry floor
-- **WHEN** 20 round basins of 150 km radius are cut in 12 directions without noise, 40 with it, and the dry ground of the default source is read at pairs of places 9 m apart
-- **THEN** along the low side the way from one shore to half the depth is over twice that from the other; the basins' depths range from under 130 to over 300 m; 32 to 72 % of the ground, as on Earth, is deeper than half the depth; the shore stays at 0; nothing reaches -430 m or rises above 0; no pair differs by 5 m; and in a basin wide enough to hold its axis the floor has no step there
+- **WHEN** 20 round basins of 150 km radius are cut in 12 directions without noise, 40 with it, the dry ground of the default source is read at pairs of places 9 m apart, and its bend over 120 m on the lines of the samples the basins are found on and half a cell beside them
+- **THEN** along the low side the way from one shore to half the depth is over twice that from the other; the basins' depths range from under 130 to over 300 m; 32 to 72 % of the ground, as on Earth, is deeper than half the depth; the shore stays at 0; nothing reaches -430 m or rises above 0; no pair differs by 5 m; no km of the cuts is level; the bend on the lines is 0.8 to 1.25 times that beside them; and in a basin wide enough to hold its axis the floor has no step there
 
 #### Scenario: Seams
 - **WHEN** the slopes of two islands meet, with and without the wandering and the rounding
