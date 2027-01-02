@@ -1289,6 +1289,33 @@ pub fn solve_coarse_814(
     })
 }
 
+/// Rule 45 (spec v23): lowest height of land whose base lies above the sea.
+const LAND_MIN_M: f64 = 0.001;
+
+/// Rule 45: land stays land. Ground above 0 m in the base never falls below `LAND_MIN_M`; ground at or below 0 m in the base
+/// (sea or dry basin) is returned unchanged.
+#[inline]
+fn keep_land(base: f64, z: f64) -> f64 {
+    if base > 0.0 && z < LAND_MIN_M {
+        LAND_MIN_M
+    } else {
+        z
+    }
+}
+
+/// Rule 45 on a 102 m surface made from `base_102` plus the 204 m change. Returns the number of changed points.
+fn keep_land_102(base_102: &[f32], surf: &mut [f32]) -> usize {
+    let mut changed = 0usize;
+    for (z, &b) in surf.iter_mut().zip(base_102) {
+        let kept = keep_land(f64::from(b), f64::from(*z)) as f32;
+        if f64::from(*z) < LAND_MIN_M && kept != *z {
+            *z = kept;
+            changed += 1;
+        }
+    }
+    changed
+}
+
 /// Per-tile 204 m ground erosion result (Spec v18 Rule 45: tiles compute ground independently with 15 km overlap).
 pub struct Tile204Ground {
     pub region: RegionDef,
@@ -1471,6 +1498,16 @@ pub fn solve_tile_204_ground(
         }
     });
 
+    // Rule 45: where the fine base has a dip, base plus coarse change can fall below 0 m far inland and would count as sea from here on
+    let mut land_kept_204 = 0usize;
+    for (z, &b) in z204.iter_mut().zip(&base204) {
+        let kept = keep_land(f64::from(b), *z);
+        if kept != *z {
+            *z = kept;
+            land_kept_204 += 1;
+        }
+    }
+
     // L13: compare each 814 m river against the true 204 m ground (`z204_start = base204 + dz_broad`)
     // BEFORE any ground is raised beside rivers!
     let z204_start = z204.clone();
@@ -1485,6 +1522,7 @@ pub fn solve_tile_204_ground(
         let qy = (ly as f64 + 0.5) / LOCAL_PER_204 as f64;
         f64::from(base_102[p]) + mesh204.eval_mls(&delta204_start, qx, qy, r204)
     });
+    let land_kept_102_start = keep_land_102(&base_102, &mut surf_102_start);
 
     // Build `z204_with_cuts` by lowering (NEVER lifting!) sites along 814 m fixed river cores (>= fixed_river_min_m2)
     // down to `zb`, so narrow 814 m valley rims blurred by R=4.0 MLS re-open, while genuine hollows where z204_start < zb stay intact.
@@ -1980,6 +2018,17 @@ pub fn solve_tile_204_ground(
         let dz = mesh204.eval_mls(&delta204, qx, qy, r204);
         f64::from(base_102[p]) + dz
     });
+    let land_kept_102 = keep_land_102(&base_102, &mut surf_102);
+    println!(
+        "  [RULE 45 LAND {}] raised to {} m: 204m start={} of {} | 102m start={}, after 204m erosion={} of {}",
+        region.name,
+        LAND_MIN_M,
+        land_kept_204,
+        n204,
+        land_kept_102_start,
+        land_kept_102,
+        w * h
+    );
     let t_w8post = Instant::now();
     let w8_post_200 = measure_w8_on_102(
         &active_rivers,
@@ -2352,6 +2401,7 @@ pub fn finish_tile_102_from_204(
             let qy = (ly as f64 + 0.5) / LOCAL_PER_204 as f64;
             f64::from(base_102_ref[p]) + mesh_shared.eval_mls(&delta_pre, qx, qy, r204)
         });
+        keep_land_102(base_102_ref, &mut s);
         s
     };
 
@@ -2379,6 +2429,8 @@ pub fn finish_tile_102_from_204(
             let qy = (ly as f64 + 0.5) / LOCAL_PER_204 as f64;
             f64::from(base_102_ref[p]) + mesh_shared.eval_mls(&delta204_cut, qx, qy, r204)
         });
+        let land_kept_cut = keep_land_102(base_102_ref, &mut surf_102_cut);
+        println!("  [RULE 45 LAND {}] 102m after lakes and sill cuts={}", tile.region.name, land_kept_cut);
 
         let surf_102_ground_raw = crate::lakes::apply_filled_hollows_to_102(
             mesh_shared,
@@ -3632,4 +3684,27 @@ pub fn run_w8_prove(
     }
     println!("  W8 PLANTED-FAULT PROOF PASS.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn land_stays_land_and_sea_stays_sea() {
+        // Rule 45: a dip of the base pushed below 0 m is raised, higher land is untouched
+        assert_eq!(keep_land(5.0, -3.0), LAND_MIN_M);
+        assert_eq!(keep_land(5.0, 0.0), LAND_MIN_M);
+        assert_eq!(keep_land(5.0, 2.5), 2.5);
+        // Sea or dry basin in the base stays as it is
+        assert_eq!(keep_land(0.0, -3.0), -3.0);
+        assert_eq!(keep_land(-40.0, -45.0), -45.0);
+
+        let base = [5.0f32, 5.0, -1.0, 0.0];
+        let mut surf = [-2.0f32, 3.0, -2.0, -2.0];
+        assert_eq!(keep_land_102(&base, &mut surf), 1);
+        assert_eq!(surf, [LAND_MIN_M as f32, 3.0, -2.0, -2.0]);
+        // A second pass changes nothing
+        assert_eq!(keep_land_102(&base, &mut surf), 0);
+    }
 }
