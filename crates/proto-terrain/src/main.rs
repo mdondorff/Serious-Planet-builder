@@ -543,6 +543,7 @@ fn cmd_cost_audit(args: &[String]) -> Result<(), String> {
 
 fn cmd_edit_814(args: &[String]) -> Result<(), String> {
     let region_sel = arg_val(args, "--region").unwrap_or_else(|| "F1".into());
+    let suite = arg_val(args, "--suite").unwrap_or_else(|| "all".into());
     let params = parse_params(args)?;
     let cache_dir = PathBuf::from(arg_val(args, "--cache").unwrap_or_else(|| "target/proto-cache-step8-ref".into()));
     let out_dir = PathBuf::from(arg_val(args, "--out").unwrap_or_else(|| "target/proto-runs/step8-part-a".into()));
@@ -551,7 +552,7 @@ fn cmd_edit_814(args: &[String]) -> Result<(), String> {
     for reg in regs {
         let (def, inputs) = get_or_build_seed(&mut seed_cache, reg.seed, params.threads);
         let _ = def;
-        crate::edit_814::run_part_a_suite(inputs, reg, &params, &cache_dir, &out_dir)?;
+        crate::edit_814::run_part_a_suite(inputs, reg, &params, &cache_dir, &out_dir, &suite)?;
     }
     Ok(())
 }

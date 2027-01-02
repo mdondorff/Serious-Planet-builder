@@ -2034,6 +2034,7 @@ pub fn run_part_a_suite(
     params: &Params,
     cache_dir: &Path,
     out_dir: &Path,
+    suite: &str,
 ) -> Result<(), String> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("mkdir {}: {e}", out_dir.display()))?;
     println!(
@@ -2196,26 +2197,32 @@ pub fn run_part_a_suite(
     let (inc_a, fresh_a) = run_one(&edit_a, anchor_a, &base, params)?;
     let (_inc_b, fresh_b) = run_one(&edit_b, anchor_b, &base, params)?;
 
-    if let Some(ref edit_c) = edit_c_opt {
-        let _ = run_one(edit_c, (w.rw / 2, w.rh / 2), &base, params)?;
-    } else {
-        // Region has 0 kept pre-erosion 814 m lakes under default limits; test RemoveLake with use_pre_lake_limits=false
-        // so natural 814 m basins become real pre-erosion lakes and RemoveLake is genuinely tested (never a no-op).
-        let mut p_nolim = *params;
-        p_nolim.use_pre_lake_limits = false;
-        let base_nolim = solve_814(&w, &[], &p_nolim, None, false);
-        let (_, _, edit_c_nolim) = select_region_edits(&w, &base_nolim);
-        if let Some(ref ec) = edit_c_nolim {
-            println!(
-                "\n  [NOTE] {} has 0 kept pre-814 lakes with default limits; testing {} with --no-pre-lake-limits ({} lakes kept)",
-                reg.name,
-                ec.name(),
-                base_nolim.pre_lakes.as_ref().map_or(0, |p| p.lakes.len())
-            );
-            let _ = run_one(ec, (w.rw / 2, w.rh / 2), &base_nolim, &p_nolim)?;
+    if suite != "seq" {
+        if let Some(ref edit_c) = edit_c_opt {
+            let _ = run_one(edit_c, (w.rw / 2, w.rh / 2), &base, params)?;
         } else {
-            println!("  [NOTE] {} has 0 pre-814 lake candidates even with --no-pre-lake-limits.", reg.name);
+            // Region has 0 kept pre-erosion 814 m lakes under default limits; test RemoveLake with use_pre_lake_limits=false
+            // so natural 814 m basins become real pre-erosion lakes and RemoveLake is genuinely tested (never a no-op).
+            let mut p_nolim = *params;
+            p_nolim.use_pre_lake_limits = false;
+            let base_nolim = solve_814(&w, &[], &p_nolim, None, false);
+            let (_, _, edit_c_nolim) = select_region_edits(&w, &base_nolim);
+            if let Some(ref ec) = edit_c_nolim {
+                println!(
+                    "\n  [NOTE] {} has 0 kept pre-814 lakes with default limits; testing {} with --no-pre-lake-limits ({} lakes kept)",
+                    reg.name,
+                    ec.name(),
+                    base_nolim.pre_lakes.as_ref().map_or(0, |p| p.lakes.len())
+                );
+                let _ = run_one(ec, (w.rw / 2, w.rh / 2), &base_nolim, &p_nolim)?;
+            } else {
+                println!("  [NOTE] {} has 0 pre-814 lake candidates even with --no-pre-lake-limits.", reg.name);
+            }
         }
+    }
+    if suite == "edits" {
+        println!("  >>> {} Part A edits suite COMPLETE.", reg.name);
+        return Ok(());
     }
 
     // Item A.3 sequences: (1) A then B vs fresh A+B; (2) undo A while B stays vs fresh B; (3) undo everything vs baseline

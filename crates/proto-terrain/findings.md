@@ -1230,3 +1230,113 @@ First 16 digits of SHA-256. **Only proven on `aarch64`.** CON-14 names x86-64 as
 | R1h | `58ce52dc9ddc393f` | `2a14315e34b7024b` |
 
 FootEsouth was not run and not changed (part 4, item 4).
+
+
+---
+
+## Step 8 Part A — 814 m Course Edits, Incremental Solve, Scaling Audit & Preview (`docs/step-8-editing-task-for-antigravity.md` part 5, Spec v23 Rules 41–45, 2027-01-02)
+
+Measured on Linux `x86_64`, `Intel(R) Xeon(R) CPU @ 2.00GHz` (4 vCPUs, 15 GiB RAM, 85 GiB free disk), `rustc 1.99.0`. Code commit: `6d109150` (plus `--suite` flag in this commit). Every reported number comes from a run that exited with code 0.
+
+### 1. `x86_64` vs `aarch64` Reference Verification (`proto-step8-base`, `a9060590`)
+
+Command (fresh cache `target/proto-cache-step8-ref`):
+`proto-terrain bake --region <R> --margin 320 --threads 4 --mesh --exits --crossings --l13 --lakes --smooth-courses --valleys --bends --out target/proto-runs/step8-ref-<R> --cache target/proto-cache-step8-ref`
+
+| Region | `08_final_bl.f32` (`x86_64`) | `08_final_bl.f32` (`aarch64` ref) | `rivers.csv` (`x86_64`) | `rivers.csv` (`aarch64` ref) | Verdict |
+|---|---|---|---|---|---|
+| **F1** | `0b82418714bd460c` | `0b82418714bd460c` | `d06d3316fd3a3744` | `d06d3316fd3a3744` | **EXACT MATCH** |
+| **R1h** | `58ce52dc9ddc393f` | `58ce52dc9ddc393f` | `2a14315e34b7024b` | `2a14315e34b7024b` | **EXACT MATCH** |
+
+Both `F1` and `R1h` are bit-identical between `aarch64` and `x86_64` across all stages and `rivers.csv`. No changes were made to the `proto-step8-base` pipeline.
+
+### 2. Implementation (`src/edit_814.rs`, `proto-terrain edit-814`)
+
+- **Course edits (Item A.1, Rules 41 & 43):**
+  - `A_draw_river`: Voronoi-connected path across a divide between a real `>= 1,000 km²` river and a lower neighboring catchment, with strictly falling bed (`>= 1 m/km`), `fixed_bed`, fixed flow direction (`forced_recv`), and a 3-point-wide trough.
+  - `B_block_outlet`: perpendicular 3-cell-thick dam (`+150 m`, `half_len = 5`) blocking a distinct `>= 500 km²` river outlet, excluded from crossing and breach.
+  - `C_remove_lake`: removes the largest kept pre-erosion 814 m lake before Rule 11 crossings and erosion (`M1b`: natural kept lake `15243884336746814486`; `F1` and `n2` have 0 kept pre-814 lakes under default limits, so `C_remove_lake` was tested with `--no-pre-lake-limits` on real natural lakes `11846970768857630355` and `16911215629119804446` so no test is a no-op).
+- **Incremental 814 m solver (Item A.2 & Part 9 Rule 11):**
+  - Saves per-round `z_out` (`f64`, `8 B/pt`) and 128-bit input hashes per `8 × 8` block (`0.25 B/pt`), totaling **`33.00 B/pt`** across 4 rounds (`21.79 MiB` per `832 × 832 = 692,224`-site window; **`4.39 GiB` at 143M points**).
+  - Atomic save via temp-file + rename (`SPB814R1` header with `code_version`, `seed`, `face`, `ri0/rj0/rw/rh`, `params_hash`, `rounds`, `steps`, `block_size`); verified on all 3 regions that mismatched `code_version` or `params_hash` is refused.
+  - Exact sparse execution per round: compares 8×8 block hashes (including explicit `Option` presence tags for `lake_level`/`outlet_limit`), propagates forward dirtiness (`d_final`) across the 5 interleaved MFD stream-power + diffusion steps, builds the backward causal cone (`need_sp`, `need_diff`) so no intermediate substep storage is needed, executes stream-power & diffusion only on the cone, and restores clean sites from `prev_round.z_out`.
+  - Fresh comparison runs (`saved_in = None`) never read any saved rounds (Part 9 Rule 12).
+
+Commands:
+- `proto-terrain edit-814 --region F1 --margin 320 --threads 4 --mesh --exits --crossings --l13 --lakes --smooth-courses --valleys --bends --cache target/proto-cache-step8-ref --out target/proto-runs/step8-part-a-F1`
+- `proto-terrain edit-814 --region M1b --margin 320 --threads 4 --mesh --exits --crossings --l13 --lakes --smooth-courses --valleys --bends --cache target/proto-cache-step8-ref --out target/proto-runs/step8-part-a-M1b`
+- `proto-terrain edit-814 --region n2 --suite edits ...` and `--suite seq ...` (split to finish well under 10 min per run with exit code 0).
+
+Representative before / after / difference pictures (`+/-20 m`, cyan = river gain, magenta = river loss, faint green = sub-1 cm halo):
+- `docs/step8-partA-F1-draw-river.png`
+- `docs/step8-partA-n2-block-outlet.png`
+- `docs/step8-partA-M1b-remove-lake.png`
+
+### 3. Bit-Exactness & Planted Fault Results (Items A.3 & A.4 — MEASURED)
+
+All **21 / 21** exact comparisons across `F1`, `n2`, and `M1b` produced **0 bit-diffs** across all `692,224` sites (`z`, `recv`, `geo_area`, `mfd_q`), and the planted fault (omitting 1 genuinely changed neighbor in the final round) was caught on all 3 regions:
+
+| Region | `A_draw_river` | `B_block_outlet` | `C_remove_lake` | `A-then-B` vs `A+B` | `undo-A` vs `B` | `undo-all` vs base | `1t vs 4t` inc | Planted fault (Item A.4) |
+|---|---|---|---|---|---|---|---|---|
+| **F1** | `0` diffs | `0` diffs | `0` diffs\* | `0` diffs | `0` diffs | `0` diffs | `0` diffs | **CAUGHT** (`z_bits=1`, `1.137e-13 m` at `(251, 1)`) |
+| **n2** | `0` diffs | `0` diffs | `0` diffs\* | `0` diffs | `0` diffs | `0` diffs | `0` diffs | **CAUGHT** (`z_bits=1`, `5.684e-14 m` at `(281, 355)`) |
+| **M1b** | `0` diffs | `0` diffs | `0` diffs | `0` diffs | `0` diffs | `0` diffs | `0` diffs | **CAUGHT** (`z_bits=1`, `2.274e-13 m` at `(179, 1)`) |
+
+*\*`F1` and `n2` tested `C_remove_lake` with `--no-pre-lake-limits` (`2,137` and `3,317` natural pre-814 lakes); `M1b` removed a natural kept pre-814 lake under default limits.*
+
+### 4. Per-Edit Active Points, Physical Effect, and Timing (Item A.5 — MEASURED on 692,224 sites)
+
+| Region / Edit | Actual `>1cm` / `any` pts | `max_dz` / `reach (>1cm / any)` | Diverted river area | `d_final` per round `R0 / R1 / R2 / R3` (% of window) | `sp_avg` `R0..R3` (%) | Inc rounds wall / CPU | Fresh rounds wall / CPU | Saved RAM |
+|---|---|---|---|---|---|---|---|---|
+| **F1** `A_draw_river` | `1.5%` / `6.3%` | `53.7 m` / `150 / 273 km` | `+20,218 / -22,154 km²` | `14.8 / 61.2 / 65.1 / 65.0%` | `22.6–74.9%` | `27.3 s` / `30.8 s` | `34.5 s` / `40.7 s` | `33.0 B/pt` |
+| **F1** `B_block_outlet` | `0.5%` / `4.0%` | `213.8 m` / `43 / 327 km` | `+2,575 / -2,638 km²` | `1.8 / 71.7 / 71.6 / 71.5%` | `7.5–81.5%` | `28.6 s` / `32.0 s` | `35.0 s` / `40.8 s` | `33.0 B/pt` |
+| **F1** `C_remove_lake`\* | `21.5%` / `49.6%` | `206.0 m` / `474 / 477 km` | `+274,840 / -274,852 km²` | `70.4 / 82.7 / 87.0 / 88.9%` | `91.4–97.5%` | `30.7 s` / `35.2 s` | `29.4 s` / `34.7 s` | `33.0 B/pt` |
+| **n2** `A_draw_river` | `1.5%` / `12.5%` | `145.8 m` / `238 / 291 km` | `+1,241 / -1,302 km²` | `66.1 / 67.9 / 67.4 / 67.1%` | `77.1–79.0%` | `37.0 s` / `41.4 s` | `38.5 s` / `45.2 s` | `33.0 B/pt` |
+| **n2** `B_block_outlet` | `1.3%` / `9.9%` | `413.5 m` / `131 / 433 km` | `+3,617 / -3,636 km²` | `26.6 / 65.1 / 64.5 / 64.3%` | `42.2–76.9%` | `34.9 s` / `37.6 s` | `42.2 s` / `49.6 s` | `33.0 B/pt` |
+| **n2** `C_remove_lake`\* | `1.2%` / `18.5%` | `223.0 m` / `384 / 473 km` | `+18,678 / -19,008 km²` | `32.0 / 51.4 / 56.7 / 60.6%` | `58.7–77.1%` | `29.5 s` / `30.5 s` | `31.2 s` / `33.8 s` | `33.0 B/pt` |
+| **M1b** `A_draw_river` | `11.0%` / `28.8%` | `2108.2 m` / `293 / 392 km` | `+34,564 / -53,433 km²` | `32.0 / 62.8 / 67.4 / 72.9%` | `51.0–82.5%` | `33.7 s` / `37.8 s` | `39.1 s` / `46.2 s` | `33.0 B/pt` |
+| **M1b** `B_block_outlet` | `5.1%` / `36.6%` | `1888.3 m` / `258 / 410 km` | `+24,828 / -24,865 km²` | `16.6 / 67.8 / 72.3 / 78.2%` | `34.6–85.4%` | `33.0 s` / `36.6 s` | `35.7 s` / `43.0 s` | `33.0 B/pt` |
+| **M1b** `C_remove_lake` | `0.3%` / `0.9%` | `154.5 m` / `467 / 478 km` | `+2,585 / -1,846 km²` | **`1.1 / 1.6 / 2.0 / 2.5%`** | **`3.3–3.8%`** | **`15.4 s` / `15.4 s`** | `38.1 s` / `44.3 s` | `33.0 B/pt` |
+
+Key observation: on localized `M1b C_remove_lake`, the incremental solver cuts stream-power + diffusion from `26.56 s` to **`1.11 s`** (**24× speedup**). On `DrawRiver` and `BlockOutlet`, even though `> 1 cm` changes stay in `0.5%–11.0%`, **MFD water sharing + 5-step slope smoothing cross divides into neighboring mega-catchments**, blowing `d_final` up to `61%–78%` of the window by Round 1 (`1.1×–1.6×` speedup on stream-power + diffusion).
+
+### 5. Whole-Landmass Parts Scaled to 143 Million Points (Item A.6 — MEASURED & SCALED)
+
+Scale factors from `n = 692,224` sites to `N = 143,000,000` sites: linear ratio = `206.58×`; $N \log N$ ratio = `206.58 × ln(143M) / ln(692,224) = 288.4×`. All numbers below are **1-core** on this `x86_64` Xeon (2.00 GHz) except `block_hashes` (4-core).
+
+| Whole-landmass part | Runs per edit | Measured on 692k (`F1`–`n2`–`M1b`) | Scaling law | Scaled to 143M (1-core Xeon) |
+|---|---|---|---|---|
+| `voronoi_priority_flood` (`f0` + `f1`, sorting + filling) | 8× (2/round) | `4.77 – 6.64 s` | $O(N \log N)$ | **`22.9 – 31.9 min`** |
+| `mfd_area` + `a_geo` water accumulation | 4× (1/round) | `3.82 – 5.04 s` | $O(N)$ | **`13.2 – 17.4 min`** |
+| `cone` (forward dirty + backward causal cone) | 4× (1/round) | `2.84 – 3.86 s` | $O(N)$ (can be sparse) | **`9.8 – 13.3 min`** |
+| `breach` (E3 steepest-descent breach) | 4× (1/round) | `0.50 – 0.91 s` | $O(N)$ | **`1.7 – 3.1 min`** |
+| `plan_pre_erosion_lakes_814` (basins + water balance) | 1× | `0.62 – 0.91 s` | $O(N \log N)$ | **`3.0 – 4.4 min`** |
+| `cross_basins_voronoi` (Rule 11 crossings) | 1× | `0.51 – 0.79 s` | $O(N \log N)$ | **`2.5 – 3.8 min`** |
+| `compute_block_hashes` (4 threads) | 4× | `0.16 – 0.27 s` | $O(N)$ | `0.5 – 0.9 min` (4-core) |
+| **Total whole-landmass parts (even with 0 s erosion!)** | — | **`12.9 – 18.0 s`** | mixed | **`52.2 – 72.7 min` (1-core)** |
+
+Even assuming ~2.5× faster single-core IPC on the owner's desktop CPU, the whole-landmass parts alone would take **`~21–29 min`** on 1 core (exceeding the 10-minute owner limit before stream-power, diffusion, or any of Part B runs).
+
+### 6. Routing-Only Preview Scaled to 143 Million Points (Item A.7 — MEASURED & SCALED)
+
+| Region / Edit | Measured wall (692k) | Breakdown (`apply / flood / recv / acc / diff`) | Divide cut | Rivers `gain / loss` (`>=200 km²`) | Scaled 143M (linear / $N \log N$, 1-core) |
+|---|---|---|---|---|---|
+| **F1** `A_draw_river` | `0.749 s` | `0.014 / 0.536 / 0.173 / 0.023 / 0.002 s` | `57.8 m` | `811 (+31,786 km²) / 1,321 (-29,169 km²)` | `154.8 s` / `198.7 s` (`3.3 min`) |
+| **n2** `A_draw_river` | `0.797 s` | `0.019 / 0.579 / 0.179 / 0.018 / 0.002 s` | `163.7 m` | `2,424 (+21,560 km²) / 1,172 (-21,698 km²)` | `164.6 s` / `212.1 s` (`3.5 min`) |
+| **M1b** `A_draw_river` | `0.811 s` | `0.020 / 0.581 / 0.183 / 0.024 / 0.002 s` | `2,899.9 m` | `2,873 (+39,142 km²) / 3,213 (-39,170 km²)` | `167.5 s` / `215.1 s` (`3.6 min`) |
+| **M1b** `C_remove_lake` | `0.738 s` | `0.019 / 0.530 / 0.165 / 0.022 / 0.002 s` | `0.0 m` | `2,670 (+39,142 km²) / 2,845 (-39,170 km²)` | `152.5 s` / `196.0 s` (`3.3 min`) |
+
+**What must stay local to keep `<= 1 s` preview at 143M points:**
+1. **No global `voronoi_priority_flood`** (72% of preview time; `~2.5 min` at 143M). Use tile-partitioned memoized floods (like main's `PartCache`) and re-flood only the tiles touched by the edit + their spill-graph downstream tiles.
+2. **No global `steepest_recv` or `area_accum`**: recompute receivers only inside dirty tiles, then update discharge along the 1D downstream river graph from the edit to the sea (`< 10,000` graph nodes, `< 10 ms`).
+
+### 7. Part A Verdict & Options for the Owner (Stop Here — Part B Not Started)
+
+- **Bit-exactness (Items A.1–A.4): PASS** — 21 / 21 comparisons have `0` bit-diffs, 1t == 4t, Rule 11 headers verified, planted fault caught (`1e-13 m`).
+- **143M Time Gate (Items A.5–A.7): FAIL** — does **not** leave room for Part B within 10 minutes. Two distinct root causes:
+  1. **Whole-landmass routing/flooding/MFD/lakes (`52–73 min` 1-core at 143M):** 8 global priority floods + 4 global MFD accumulations + global lakes/crossings run over all `N` points on every edit.
+  2. **Divide-crossing MFD + smoothing (`61–78%` active set in Rounds 1–3 on `DrawRiver`/`BlockOutlet`):** sub-1 mm perturbations cross divides and sweep upstream across neighboring mega-catchments.
+- **Ways out for the owner to choose before Part B:**
+  1. **Tile-partitioned incremental routing/flooding + cut MFD water sharing and slope smoothing at catchment divides** (as main's `PartCache` + `RoundCache` does in `crates/generators/src/bake/round.rs` / `partition.rs`), and check what cutting at divides does to the look.
+  2. **Tile-partitioned incremental routing/flooding + accept differences `< 1 mm`** (prune the dirty frontier below a threshold so edits stay inside the touched catchments without changing the physics).
+  3. **Return to main's square grid** (`PartCache` + `RoundCache` already proven on SPIKE-112).
