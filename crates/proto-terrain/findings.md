@@ -1169,3 +1169,64 @@ Archived [g6-second-reply-for-antigravity.md](file:///home/antigravity/mdondorff
   - **`M1b`:** **`in_max = 0.00 m`, `in_p99 = 0.00 m`, `in_rms = 0.00 m`, `riv_ok = 100.00%`**, **`8,794 == 8,794` overlapping lake px, `0` mask diffs, `0.000 m` max lake dz**, `W12 = 0` (Control: `0.00 m`).
 - **Stopping at Gate G6 v3 for owner's look (do NOT start Step 8).** Pictures in artifact `g6_v3_pictures.md`; committed locally on `proto/terrain-rivers` (ask before pushing).
 
+
+---
+
+## Step 8 Preparation — Land Stays Land (Rule 45) & Reference `proto-step8-base` (`docs/step-8-editing-task-for-antigravity.md` part 4, Spec v23, 2027-01-02)
+
+Measured on Linux `aarch64`, 2 cores, 7 GB, `rustc 1.99.0`. Before = `7894ada3`, after = `3a30abf9`. One region per run; every run ended with exit code 0.
+
+Command: `proto-terrain bake --region <R> --margin 320 --threads 2 --mesh --exits --crossings --l13 --lakes --smooth-courses --valleys --bends --out <dir> --cache <dir>`
+
+### 1. Code change (`src/mesh_erosion.rs`)
+
+- 204 m start: every point with `base204 > 0` and `z204 < 0.001` is set to 0.001, before `z204_start` is copied.
+- 102 m ground made from `base_102` plus the 204 m change: the same rule at all four places (start, after erosion, before lakes with several tiles, after lakes and sill cuts).
+- Ground at or below 0 m in the base stays as it is. Unit test: `land_stays_land_and_sea_stays_sea`.
+- Each run prints the counts as `[RULE 45 LAND <region>]`.
+- Not changed: `run_w8_prove` (an older diagnostic with its own start surface) and the direct ground read for river levels in `rivers.rs`.
+
+### 2. Points raised and effect on the stored ground (MEASURED)
+
+| Region | 204 m start (of 839,056) | 102 m start | 102 m after erosion | 102 m after lakes (of 2,359,296) | Final store against before |
+|---|---:|---:|---:|---:|---|
+| F1 | 0 | 0 | 0 | 0 | bit-identical |
+| n2 | 0 | 0 | 0 | 0 | bit-identical |
+| M1b | 0 | 0 | 0 | 0 | bit-identical |
+| FootW | 0 | 0 | 0 | 2,742 | 2,725 points, max 11.7 m, all in lake beds |
+| R1h | 29 | 88 | 134 | 165 | 61,432 points over 1 cm, 6,917 over 1 m, max 57.8 m |
+
+- R1h: the false inland sea near (1390, 1000) is gone and the large river runs through. Land (base above 0 m) at or below 0 m in the store: 254 points before, 0 after. Picture (before, after, difference): `docs/step8-R1h-land-stays-land.png`.
+- R1h: many of the remaining bit differences are under 1 cm and come from the store's rounding step per tile, which follows the tile's height range.
+- FootW: the sill cut before the lake decision is limited to 0.01 m on the 204 m mesh, but dips of `base_102` between mesh points still fell below 0 m. All 2,742 points lie in three closed lakes, 80 to 190 m under water. Rivers, lake levels and outlines are unchanged; the greatest bed depths of these lakes drop from 190.0 / 91.3 / 107.8 m to 189.5 / 79.6 / 98.5 m.
+- FootW: 1,091 of these lake-bed points read at most 4.4 mm below 0 m after the store's rounding. Stage 7 has none.
+
+### 3. Checks (MEASURED; before → after, one value = unchanged)
+
+| Region | W1 (`<1%`) | W2 (`<=1%`) | W8 `seg / pt` (`<=0.5%`) | W9 `x/s/open/b_rst/jmp/orp/up` | `miss814` | W10 | W12 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| F1 | 0.00% | 0.00% | 0.00% / 0.00% | `0/0/0/0/0/0/0` | 2 | 0 | 0 |
+| n2 | 0.00% | 0.33% | 0.00% / 0.00% | `0/0/0/0/0/0/0` | 0 | 0 | 0 |
+| M1b | 0.80% | 0.54% | 0.15% / 0.62% | `0/0/0/0/0/0/0` | 2 | 4 | 0 |
+| FootW | 0.19% | 0.54% | 0.00% / 0.00% | `0/0/0/0/0/0/0` | 32 | 0 | 0 |
+| R1h | 0.10% | 0.43% → 0.42% | 0.08% / 0.10% → 0.06% / 0.07% | `0/0/0/0/0/0/0` | 104 → 60 | 0 | 0 |
+
+- The before values equal the Gate G6 v3 table in all five regions.
+- M1b keeps its known W10 = 4 and point W8 = 0.62% from G6.
+- R1h, one value slightly worse: ground found more than 5 m lower along a river before the valleys are cut (`A1 BELOW-MIN-PRE`) 1.04% → 1.20%. Final W8 and W10 are not affected.
+- Threads: R1h is bit-identical with 1, 2 and 4 threads (all stages, lake mask, `rivers.csv`).
+- Time per region with the base cache filled: 178 to 257 s wall, 266 to 402 s processor time, at most 670 MiB. The before runs took 7 to 9 minutes because they filled the caches; this is not a speed-up.
+
+### 4. Reference values for `proto-step8-base`
+
+First 16 digits of SHA-256. **Only proven on `aarch64`.** CON-14 names x86-64 as the supported target, and no x86-64 run was made here. On another machine, bake the tag once and compare against that run; if its values equal these, the two processor types agree.
+
+| Region | `08_final_bl.f32` | `rivers.csv` |
+|---|---|---|
+| F1 | `0b82418714bd460c` | `d06d3316fd3a3744` |
+| n2 | `edd45b97a5055ed2` | `00e09c362ffec277` |
+| M1b | `a26b1ad4632beeac` | `1d28b06a234b0a68` |
+| FootW | `15853ee162a0d0ab` | `96c8a905af2fab1c` |
+| R1h | `58ce52dc9ddc393f` | `2a14315e34b7024b` |
+
+FootEsouth was not run and not changed (part 4, item 4).
