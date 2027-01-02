@@ -12,6 +12,7 @@ mod bends;
 mod control;
 mod cost_audit;
 mod dump;
+mod edit_814;
 mod fine_base;
 mod lakes;
 mod mesh_erosion;
@@ -540,6 +541,21 @@ fn cmd_cost_audit(args: &[String]) -> Result<(), String> {
     crate::cost_audit::run_cost_audit(&names, margin, &cache_dir, &phase)
 }
 
+fn cmd_edit_814(args: &[String]) -> Result<(), String> {
+    let region_sel = arg_val(args, "--region").unwrap_or_else(|| "F1".into());
+    let params = parse_params(args)?;
+    let cache_dir = PathBuf::from(arg_val(args, "--cache").unwrap_or_else(|| "target/proto-cache-step8-ref".into()));
+    let out_dir = PathBuf::from(arg_val(args, "--out").unwrap_or_else(|| "target/proto-runs/step8-part-a".into()));
+    let regs = select_regions(&region_sel)?;
+    let mut seed_cache: BTreeMap<u64, (WorldDefinition, Arc<BakeInputs>)> = BTreeMap::new();
+    for reg in regs {
+        let (def, inputs) = get_or_build_seed(&mut seed_cache, reg.seed, params.threads);
+        let _ = def;
+        crate::edit_814::run_part_a_suite(inputs, reg, &params, &cache_dir, &out_dir)?;
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let res = match args.first().map(String::as_str) {
@@ -554,7 +570,8 @@ fn main() {
         Some("check-det") => cmd_check_det(&args[1..]),
         Some("w8-prove") => cmd_w8_prove(&args[1..]),
         Some("cost-audit") => cmd_cost_audit(&args[1..]),
-        _ => Err("usage: proto-terrain <draw-unseen|mem-audit|bake|border|check-det|w8-prove|cost-audit> [options]".into()),
+        Some("edit-814") => cmd_edit_814(&args[1..]),
+        _ => Err("usage: proto-terrain <draw-unseen|mem-audit|bake|border|check-det|w8-prove|cost-audit|edit-814> [options]".into()),
     };
     if let Err(e) = res {
         eprintln!("error: {e}");

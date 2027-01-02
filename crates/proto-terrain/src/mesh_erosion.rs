@@ -116,7 +116,7 @@ pub fn load_or_eval_mesh_base(
 }
 
 /// Priority flood on `mesh` returning `(filled, asc_order)` in deterministic global `(z, gx, gy)` order.
-fn voronoi_priority_flood(mesh: &CompactVoronoi, z: &[f64], outlet: &[bool], eps: f64) -> (Vec<f64>, Vec<u32>) {
+pub(crate) fn voronoi_priority_flood(mesh: &CompactVoronoi, z: &[f64], outlet: &[bool], eps: f64) -> (Vec<f64>, Vec<u32>) {
     let n = mesh.len();
     let mut filled = vec![0.0f64; n];
     let mut closed = vec![false; n];
@@ -158,7 +158,7 @@ fn voronoi_priority_flood(mesh: &CompactVoronoi, z: &[f64], outlet: &[bool], eps
 }
 
 /// Steepest-descent single receiver on `filled` (for breaching and single-stem river extraction).
-fn voronoi_steepest_receiver(mesh: &CompactVoronoi, filled: &[f64], outlet: &[bool]) -> Vec<i32> {
+pub(crate) fn voronoi_steepest_receiver(mesh: &CompactVoronoi, filled: &[f64], outlet: &[bool]) -> Vec<i32> {
     let n = mesh.len();
     let mut recv = vec![-1i32; n];
     for u in 0..n {
@@ -184,7 +184,7 @@ fn voronoi_steepest_receiver(mesh: &CompactVoronoi, filled: &[f64], outlet: &[bo
 }
 
 /// Computes exit base level for each node along steepest-descent chains (E3: never breach below exit!).
-fn voronoi_exit_base(z: &[f64], order: &[u32], recv: &[i32], sea_level: f64) -> Vec<f64> {
+pub(crate) fn voronoi_exit_base(z: &[f64], order: &[u32], recv: &[i32], sea_level: f64) -> Vec<f64> {
     let n = z.len();
     let mut base = vec![sea_level; n];
     // `order` is ascending in `filled` (outlets first -> peaks last), so receiver is always visited before donor.
