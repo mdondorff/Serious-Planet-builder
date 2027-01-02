@@ -23,7 +23,12 @@ use crate::mesh_erosion::{
 };
 use crate::params::{MeshLevelParams, Params};
 use crate::regions::RegionDef;
+use crate::sparse_814::{
+    incremental_breach, incremental_exit_base, incremental_mfd_and_geo, incremental_steepest_recv, run_sparse_steps,
+    sparse_backward_cone, sparse_forward_dirty, SparseScratch,
+};
 use crate::voronoi::CompactVoronoi;
+use crate::voronoi_part::{local_preview_814, VoronoiPartCache, DEFAULT_TILE_SIZE};
 use crate::water_plan::{apply_river_border_exits, cross_basins_voronoi, load_or_build_coarse_exits};
 
 /// Largest landmass point count at 814 m (Spec v23 §3.8 & Step 8 Part A item 6).
@@ -2308,5 +2313,691 @@ pub fn run_part_a_suite(
     }
 
     println!("  >>> {} Part A suite COMPLETE: all exact comparisons PASS, planted fault CAUGHT.", reg.name);
+    Ok(())
+}
+
+// =================================================================================================
+// Optimized Step 8 Part A (>10x): Active-Tile Ghost-Seeded Flood + Sparse Cone + Incremental MFD/Breach
+// =================================================================================================
+
+pub struct FastRoundBaseline814 {
+    pub part_f0: VoronoiPartCache,
+    pub recv0_ref: Vec<i32>,
+    pub exit_b_ref: Vec<f64>,
+    pub z_post_breach_ref: Vec<f64>,
+    pub part_f1: VoronoiPartCache,
+    pub recv1_ref: Vec<i32>,
+    pub q_mfd_ref: Vec<f64>,
+    pub a_geo_ref: Vec<f64>,
+    pub z_out_ref: Vec<f64>,
+}
+
+pub struct FastBaseline814 {
+    pub baseline_pre_lakes: Option<PreErosionLakes814>,
+    pub z_after_cross_ref: Vec<f64>,
+    pub taper_ref: Vec<f64>,
+    pub rounds: Vec<FastRoundBaseline814>,
+    pub preview_cache: VoronoiPartCache,
+    pub base_out: Solve814Output,
+}
+
+impl FastBaseline814 {
+    pub fn bytes_per_point(&self) -> f64 {
+        let n = self.z_after_cross_ref.len().max(1);
+        let mut b = 0usize;
+        for r in &self.rounds {
+            b += r.part_f0.mem_bytes()
+                + r.part_f1.mem_bytes()
+                + r.recv0_ref.len() * 4
+                + r.recv1_ref.len() * 4
+                + (r.exit_b_ref.len() + r.z_post_breach_ref.len() + r.q_mfd_ref.len() + r.a_geo_ref.len() + r.z_out_ref.len()) * 8;
+        }
+        b as f64 / n as f64
+    }
+}
+
+/// Builds a fresh baseline solve (no edits, no saved rounds) and captures `FastBaseline814` caches.
+pub fn build_fast_baseline_814(w: &World814, params: &Params) -> FastBaseline814 {
+    let t_total = Instant::now();
+    let cpu0 = proc_cpu_secs();
+    let n = w.mesh.len();
+    let p = &params.mesh_814;
+    let eps = 1.0e-3;
+    let sea_level = 0.0;
+    let threads = params.threads.max(1);
+
+    let mut z = w.z_after_exits.clone();
+    let t_lakes = Instant::now();
+    let pre_lakes = if params.switches.lakes {
+        Some(plan_pre_erosion_lakes_814(
+            &w.mesh,
+            &z,
+            &w.outlet,
+            &w.runoff_m_s,
+            &w.evap_m_s,
+            params,
+        ))
+    } else {
+        None
+    };
+    let t_lakes_s = t_lakes.elapsed().as_secs_f64();
+
+    let t_cross = Instant::now();
+    if params.switches.basin_crossings {
+        let skip = pre_lakes.as_ref().map(|pl| pl.is_any_lake_cell.as_slice());
+        let _ = cross_basins_voronoi(&w.mesh, &mut z, &w.outlet, skip, params.basin_cross_max_m, sea_level);
+    }
+    let t_cross_s = t_cross.elapsed().as_secs_f64();
+    let z_after_cross_ref = z.clone();
+
+    let t_rounds = Instant::now();
+    let cpu_r0 = proc_cpu_secs();
+    let taper_ref: Vec<f64> = if p.incise_only {
+        vec![0.0; n]
+    } else {
+        z.iter().map(|&h| smoothstep(0.0, 40.0, h - sea_level)).collect()
+    };
+
+    let fixed_none: Vec<Option<f64>> = vec![None; n];
+    let forced_none = vec![-1i32; n];
+    let mut nbr_v = Vec::with_capacity(12);
+    let mut nbr_w = Vec::with_capacity(12);
+    let mut nbr_d = Vec::with_capacity(12);
+    let mut z_diff = vec![0.0f64; n];
+    let mut z_eff = if pre_lakes.is_some() { vec![0.0f64; n] } else { Vec::new() };
+    let all_true = vec![true; n];
+    let a0_m2 = p.diff_a0_cells * w.mesh.dx_m * w.mesh.dx_m;
+
+    let mut fast_rounds = Vec::with_capacity(p.rounds);
+    let mut saved_rounds_out = Vec::with_capacity(p.rounds);
+    let mut round_stats = Vec::with_capacity(p.rounds);
+    let mut last_mfd_area = vec![0.0f64; n];
+    let mut last_recv = vec![-1i32; n];
+    let mut last_geo_area = vec![0.0f64; n];
+
+    for round in 0..p.rounds {
+        let mut st = RoundEditStats { round, total_pts: n, ..Default::default() };
+
+        let tf0 = Instant::now();
+        let (filled0, order0) = if let Some(pl) = pre_lakes.as_ref() {
+            for i in 0..n {
+                z_eff[i] = if pl.is_open_lake_cell[i] { pl.lake_level[i].unwrap_or(z[i]).max(z[i]) } else { z[i] };
+            }
+            voronoi_priority_flood(&w.mesh, &z_eff, &w.outlet, eps)
+        } else {
+            voronoi_priority_flood(&w.mesh, &z, &w.outlet, eps)
+        };
+        let z_f0_src: &[f64] = if pre_lakes.is_some() { &z_eff } else { &z };
+        let part_f0 = VoronoiPartCache::from_baseline(&w.mesh, z_f0_src, &w.outlet, filled0.clone(), DEFAULT_TILE_SIZE, threads);
+        let recv0 = voronoi_steepest_receiver(&w.mesh, &filled0, &w.outlet);
+        st.t_flood0_s = tf0.elapsed().as_secs_f64();
+
+        let tb = Instant::now();
+        let exit_b = voronoi_exit_base(z_f0_src, &order0, &recv0, sea_level);
+        let z_round_start = z.to_vec();
+        if p.breach_max_m > 0.0 {
+            for &u32_id in order0.iter().rev() {
+                let u = u32_id as usize;
+                let r = recv0[u];
+                if r < 0 { continue; }
+                let rv = r as usize;
+                if w.outlet[rv] || pre_lakes.as_ref().is_some_and(|pl| pl.is_any_lake_cell[rv]) { continue; }
+                let (ux, uy) = w.mesh.global_pos(u);
+                let (vx, vy) = w.mesh.global_pos(rv);
+                let dist_m = libm::hypot(vx - ux, vy - uy) * w.mesh.dx_m;
+                let want = (z[u] - p.breach_slope * dist_m).max(sea_level + eps).max(exit_b[rv]);
+                if z[rv] > want {
+                    z[rv] = want.max(z_round_start[rv] - p.breach_max_m);
+                }
+            }
+        }
+        let z_post_breach_ref = z.clone();
+        st.t_breach_s = tb.elapsed().as_secs_f64();
+
+        let tf1 = Instant::now();
+        let (filled1, order1) = if let Some(pl) = pre_lakes.as_ref() {
+            for i in 0..n {
+                z_eff[i] = if pl.is_open_lake_cell[i] { pl.lake_level[i].unwrap_or(z[i]).max(z[i]) } else { z[i] };
+            }
+            voronoi_priority_flood(&w.mesh, &z_eff, &w.outlet, eps)
+        } else {
+            voronoi_priority_flood(&w.mesh, &z, &w.outlet, eps)
+        };
+        let z_f1_src: &[f64] = if pre_lakes.is_some() { &z_eff } else { &z };
+        let part_f1 = VoronoiPartCache::from_baseline(&w.mesh, z_f1_src, &w.outlet, filled1.clone(), DEFAULT_TILE_SIZE, threads);
+        let recv1 = voronoi_steepest_receiver(&w.mesh, &filled1, &w.outlet);
+        st.t_flood1_s = tf1.elapsed().as_secs_f64();
+
+        let tmfd = Instant::now();
+        let mut q_mfd = vec![0.0f64; n];
+        let mut a_geo = vec![0.0f64; n];
+        for i in 0..n {
+            if !w.outlet[i] {
+                let pa = w.mesh.poly_area_m2(i);
+                q_mfd[i] = pa * w.runoff_w[i];
+                a_geo[i] = pa;
+            }
+        }
+        for &u32_id in order1.iter().rev() {
+            let u = u32_id as usize;
+            if w.outlet[u] { continue; }
+            if recv1[u] >= 0 { a_geo[recv1[u] as usize] += a_geo[u]; }
+            let fu = filled1[u];
+            nbr_v.clear();
+            nbr_w.clear();
+            let mut w_sum = 0.0f64;
+            w.mesh.for_each_neighbor_weighted(u, |v, dist_m, edge_len_m| {
+                let df = fu - filled1[v];
+                if df > 0.0 && edge_len_m > 0.0 {
+                    let wt = edge_len_m * libm::pow(df / dist_m, p.mfd_p);
+                    nbr_v.push(v);
+                    nbr_w.push(wt);
+                    w_sum += wt;
+                }
+            });
+            if w_sum > 0.0 {
+                let qu = q_mfd[u];
+                let inv = 1.0 / w_sum;
+                for (&v, &wt) in nbr_v.iter().zip(&nbr_w) {
+                    q_mfd[v] += qu * (wt * inv);
+                }
+            }
+        }
+        let q_mfd_unclamped = q_mfd.clone();
+        if p.max_area_m2 > 0.0 {
+            for q in &mut q_mfd { *q = q.min(p.max_area_m2); }
+        }
+        st.t_mfd_area_s = tmfd.elapsed().as_secs_f64();
+
+        let block_hashes = compute_block_hashes(
+            &w.mesh, &z, &filled1, &q_mfd, &taper_ref, &w.outlet, &fixed_none, &forced_none, pre_lakes.as_ref(), threads,
+        );
+
+        st.seed_dirty_pts = n;
+        st.d_final_pts = n;
+        st.need_sp_avg_pts = n as f64;
+        st.need_diff_avg_pts = n as f64;
+        for _step in 0..p.steps {
+            let tsp = Instant::now();
+            for &u32_id in &order1 {
+                stream_power_site(
+                    &w.mesh, u32_id as usize, &mut z, &filled1, &q_mfd, &w.k_scale, &w.uplift, &taper_ref,
+                    &w.outlet, &fixed_none, pre_lakes.as_ref(), p, sea_level, eps, &mut nbr_v, &mut nbr_w, &mut nbr_d,
+                );
+            }
+            st.t_sp_s += tsp.elapsed().as_secs_f64();
+            if p.diff_kappa > 0.0 {
+                let td = Instant::now();
+                diffusion_masked(
+                    &w.mesh, &mut z, &mut z_diff, &all_true, &q_mfd, &w.outlet, &fixed_none,
+                    pre_lakes.as_ref(), p, a0_m2, sea_level, eps, threads,
+                );
+                st.t_diff_s += td.elapsed().as_secs_f64();
+            }
+        }
+
+        fast_rounds.push(FastRoundBaseline814 {
+            part_f0,
+            recv0_ref: recv0,
+            exit_b_ref: exit_b,
+            z_post_breach_ref,
+            part_f1,
+            recv1_ref: recv1.clone(),
+            q_mfd_ref: q_mfd_unclamped,
+            a_geo_ref: a_geo.clone(),
+            z_out_ref: z.clone(),
+        });
+        saved_rounds_out.push(SavedRound814 { z_out: z.clone(), block_hashes });
+        round_stats.push(st);
+        last_mfd_area = q_mfd;
+        last_recv = recv1;
+        last_geo_area = a_geo;
+    }
+
+    // Build preview cache on the final solved baseline surface `z`
+    let (filled_prev, _) = voronoi_priority_flood(&w.mesh, &z, &w.outlet, eps);
+    let preview_cache = VoronoiPartCache::from_baseline(&w.mesh, &z, &w.outlet, filled_prev, DEFAULT_TILE_SIZE, threads);
+
+    let base_out = Solve814Output {
+        z,
+        mfd_q: last_mfd_area,
+        recv: last_recv,
+        geo_area: last_geo_area,
+        pre_lakes: pre_lakes.clone(),
+        saved_rounds: SavedRounds814 {
+            header: SavedRoundsHeader::for_world(w, params),
+            rounds: saved_rounds_out,
+        },
+        round_stats,
+        t_lakes_s,
+        t_edits_s: 0.0,
+        t_cross_s,
+        t_rounds_wall_s: t_rounds.elapsed().as_secs_f64(),
+        t_rounds_cpu_s: (proc_cpu_secs() - cpu_r0).max(0.0),
+        total_wall_s: t_total.elapsed().as_secs_f64(),
+        total_cpu_s: (proc_cpu_secs() - cpu0).max(0.0),
+        draw_max_cut_m: 0.0,
+    };
+
+    FastBaseline814 {
+        baseline_pre_lakes: pre_lakes,
+        z_after_cross_ref,
+        taper_ref,
+        rounds: fast_rounds,
+        preview_cache,
+        base_out,
+    }
+}
+
+/// Fast incremental 814 m solve using:
+/// 1. Cached `baseline_pre_lakes` (0.000 s skip when no RemoveLake; patch-only on RemoveLake),
+/// 2. Active-Tile Ghost-Seeded Voronoi priority flood (`VoronoiPartCache`),
+/// 3. Pull-based incremental breach + MFD/geo accumulation (`sparse_814`),
+/// 4. Generation-stamped sparse forward/backward cone + sparse active-site stream-power/diffusion.
+pub fn solve_814_fast(
+    w: &World814,
+    edits: &[CourseEdit],
+    params: &Params,
+    fb: &mut FastBaseline814,
+    plant_fault_drop_one_neighbor: bool,
+) -> (Solve814Output, Vec<(usize, usize, usize, usize)>) {
+    let t_total = Instant::now();
+    let cpu0 = proc_cpu_secs();
+    let n = w.mesh.len();
+    let p = &params.mesh_814;
+    let eps = 1.0e-3;
+    let sea_level = 0.0;
+    let threads = params.threads.max(1);
+
+    let mut z = w.z_after_exits.clone();
+
+    // 1. Free skip of plan_pre_erosion_lakes_814 (Reviewer #5: runs on static World814 before edits!)
+    let t_lakes = Instant::now();
+    let mut pre_lakes = fb.baseline_pre_lakes.clone();
+    let t_lakes_s = t_lakes.elapsed().as_secs_f64();
+
+    let t_edits = Instant::now();
+    let applied = apply_course_edits_814(w, &mut z, &mut pre_lakes, edits);
+    let t_edits_s = t_edits.elapsed().as_secs_f64();
+
+    let t_cross = Instant::now();
+    if params.switches.basin_crossings {
+        let skip = if applied.skip_cross.iter().any(|&b| b) {
+            Some(applied.skip_cross.as_slice())
+        } else {
+            None
+        };
+        let _ = cross_basins_voronoi(&w.mesh, &mut z, &w.outlet, skip, params.basin_cross_max_m, sea_level);
+    }
+    let t_cross_s = t_cross.elapsed().as_secs_f64();
+
+    let t_rounds = Instant::now();
+    let cpu_r0 = proc_cpu_secs();
+
+    // Compute taper and identify static edit sites (pre_lakes / fixed_bed / forced_recv / taper changed)
+    let mut taper = fb.taper_ref.clone();
+    let mut static_edit_sites: Vec<usize> = Vec::new();
+    let mut round_dirty_z: Vec<usize> = Vec::new();
+    let mut is_static_dirty = vec![false; n];
+    for i in 0..n {
+        if let Some(b) = applied.fixed_bed[i] {
+            z[i] = b;
+            if !is_static_dirty[i] {
+                is_static_dirty[i] = true;
+                static_edit_sites.push(i);
+            }
+        }
+        if applied.forced_recv[i] >= 0 && !is_static_dirty[i] {
+            is_static_dirty[i] = true;
+            static_edit_sites.push(i);
+        }
+        if z[i].to_bits() != fb.z_after_cross_ref[i].to_bits() {
+            round_dirty_z.push(i);
+            if !p.incise_only {
+                let nt = smoothstep(0.0, 40.0, z[i] - sea_level);
+                if nt.to_bits() != taper[i].to_bits() {
+                    taper[i] = nt;
+                    if !is_static_dirty[i] {
+                        is_static_dirty[i] = true;
+                        static_edit_sites.push(i);
+                    }
+                }
+            }
+        }
+        // Check pre_lakes diff vs baseline_pre_lakes
+        if let (Some(pl_cur), Some(pl_ref)) = (pre_lakes.as_ref(), fb.baseline_pre_lakes.as_ref()) {
+            if pl_cur.is_any_lake_cell[i] != pl_ref.is_any_lake_cell[i]
+                || pl_cur.is_open_lake_cell[i] != pl_ref.is_open_lake_cell[i]
+                || pl_cur.lake_level[i].map(f64::to_bits) != pl_ref.lake_level[i].map(f64::to_bits)
+                || pl_cur.outlet_limit[i].map(f64::to_bits) != pl_ref.outlet_limit[i].map(f64::to_bits)
+            {
+                if !is_static_dirty[i] {
+                    is_static_dirty[i] = true;
+                    static_edit_sites.push(i);
+                }
+            }
+        }
+    }
+    // Also add 1-ring neighbors of any site whose open-lake state changed (since neighbors read lake_level[v])
+    let static_snapshot = static_edit_sites.clone();
+    for &u in &static_snapshot {
+        w.mesh.for_each_neighbor(u, |v, _| {
+            if !is_static_dirty[v] {
+                is_static_dirty[v] = true;
+                static_edit_sites.push(v);
+            }
+        });
+    }
+
+    let mut scratch = SparseScratch::new(n);
+    let mut z_eff = if pre_lakes.is_some() { vec![0.0f64; n] } else { Vec::new() };
+    let mut round_stats = Vec::with_capacity(p.rounds);
+    let mut extra_counts = Vec::with_capacity(p.rounds); // (f0_dirty_tiles, f1_dirty_tiles, br_cone, mfd_cone)
+    let mut last_mfd_area = vec![0.0f64; n];
+    let mut last_recv = vec![-1i32; n];
+    let mut last_geo_area = vec![0.0f64; n];
+
+    for round in 0..p.rounds {
+        let rb = &mut fb.rounds[round];
+        let mut st = RoundEditStats { round, total_pts: n, ..Default::default() };
+
+        // Union dirty_z + static_edit_sites for flood0 hint
+        let mut hint_f0: Vec<usize> = Vec::with_capacity(round_dirty_z.len() + static_edit_sites.len());
+        hint_f0.extend_from_slice(&round_dirty_z);
+        hint_f0.extend_from_slice(&static_edit_sites);
+
+        // 1. Active-tile ghost-seeded flood 0
+        let tf0 = Instant::now();
+        let z_f0_src: &[f64] = if let Some(pl) = pre_lakes.as_ref() {
+            for i in 0..n {
+                z_eff[i] = if pl.is_open_lake_cell[i] { pl.lake_level[i].unwrap_or(z[i]).max(z[i]) } else { z[i] };
+            }
+            &z_eff
+        } else {
+            &z
+        };
+        let f0_res = rb.part_f0.flood_incremental(&w.mesh, z_f0_src, &w.outlet, Some(&hint_f0), eps, threads, false);
+        let filled0 = f0_res.filled;
+        let f0_dirty_tiles = f0_res.stats.active_tiles;
+
+        // Incremental steepest_recv0
+        let mut recv0 = rb.recv0_ref.clone();
+        let mut recv0_hint = f0_res.changed_sites.clone();
+        recv0_hint.extend_from_slice(&static_edit_sites);
+        let changed_recv0 = incremental_steepest_recv(&w.mesh, &filled0, &w.outlet, &applied.forced_recv, &recv0_hint, &mut recv0, &mut scratch);
+        st.t_flood0_s = tf0.elapsed().as_secs_f64();
+
+        // 1b. Incremental exit_b + incremental breach
+        let tb = Instant::now();
+        let mut exit_b = rb.exit_b_ref.clone();
+        let mut exit_hint = changed_recv0.clone();
+        exit_hint.extend_from_slice(&hint_f0);
+        let changed_exit_b = incremental_exit_base(&w.mesh, z_f0_src, &recv0, &exit_hint, sea_level, &mut exit_b, &mut scratch);
+
+        let mut breach_seeds = Vec::with_capacity(hint_f0.len() + changed_recv0.len() + changed_exit_b.len());
+        breach_seeds.extend_from_slice(&hint_f0);
+        breach_seeds.extend_from_slice(&changed_recv0);
+        breach_seeds.extend_from_slice(&changed_exit_b);
+        let z_pre = z.clone();
+        let mut z_post = rb.z_post_breach_ref.clone();
+        let br_rep = incremental_breach(
+            &w.mesh, &z_pre, &mut z_post, &rb.z_post_breach_ref, &filled0, &recv0, &rb.recv0_ref,
+            &exit_b, &w.outlet, &applied.fixed_bed, pre_lakes.as_ref(), p, sea_level, eps, &breach_seeds, &mut scratch,
+        );
+        z = z_post;
+        st.t_breach_s = tb.elapsed().as_secs_f64();
+
+        // 2. Active-tile ghost-seeded flood 1
+        let tf1 = Instant::now();
+        let mut hint_f1 = br_rep.changed_z_sites.clone();
+        hint_f1.extend_from_slice(&static_edit_sites);
+        let z_f1_src: &[f64] = if let Some(pl) = pre_lakes.as_ref() {
+            for i in 0..n {
+                z_eff[i] = if pl.is_open_lake_cell[i] { pl.lake_level[i].unwrap_or(z[i]).max(z[i]) } else { z[i] };
+            }
+            &z_eff
+        } else {
+            &z
+        };
+        let f1_res = rb.part_f1.flood_incremental(&w.mesh, z_f1_src, &w.outlet, Some(&hint_f1), eps, threads, false);
+        let filled1 = f1_res.filled;
+        let f1_dirty_tiles = f1_res.stats.active_tiles;
+
+        let mut recv1 = rb.recv1_ref.clone();
+        let mut recv1_hint = f1_res.changed_sites.clone();
+        recv1_hint.extend_from_slice(&static_edit_sites);
+        let _changed_recv1 = incremental_steepest_recv(&w.mesh, &filled1, &w.outlet, &applied.forced_recv, &recv1_hint, &mut recv1, &mut scratch);
+        st.t_flood1_s = tf1.elapsed().as_secs_f64();
+
+        // 2b. Incremental MFD + geo_area
+        let tmfd = Instant::now();
+        let mut q_mfd = rb.q_mfd_ref.clone();
+        let mut a_geo = rb.a_geo_ref.clone();
+        let mfd_rep = incremental_mfd_and_geo(
+            &w.mesh, &filled1, rb.part_f1.filled_baseline(), &w.runoff_w, &w.outlet, &applied.forced_recv,
+            &recv1, &rb.recv1_ref, &rb.q_mfd_ref, &rb.a_geo_ref, &mut q_mfd, &mut a_geo, p, &recv1_hint, &mut scratch,
+        );
+        st.t_mfd_area_s = tmfd.elapsed().as_secs_f64();
+
+        // 3. Sparse forward dirty + backward causal cone
+        let tc = Instant::now();
+        let mut seed_dirty: Vec<usize> = Vec::with_capacity(
+            br_rep.changed_z_sites.len() + f1_res.changed_sites.len() * 2 + mfd_rep.changed_q_sites.len() + static_edit_sites.len()
+        );
+        seed_dirty.extend_from_slice(&br_rep.changed_z_sites);
+        seed_dirty.extend_from_slice(&static_edit_sites);
+        seed_dirty.extend_from_slice(&mfd_rep.changed_q_sites);
+        for &u in &f1_res.changed_sites {
+            seed_dirty.push(u);
+            w.mesh.for_each_neighbor(u, |v, _| seed_dirty.push(v));
+        }
+        let d_final = sparse_forward_dirty(
+            &w.mesh, &filled1, &w.outlet, &applied.fixed_bed, pre_lakes.as_ref(),
+            p.steps, p.diff_kappa, &seed_dirty, &mut scratch,
+        );
+        let cone = sparse_backward_cone(&w.mesh, &filled1, &d_final, p.steps, p.diff_kappa, &mut scratch);
+        st.t_cone_s = tc.elapsed().as_secs_f64();
+        st.seed_dirty_pts = seed_dirty.len();
+        st.d_final_pts = d_final.len();
+
+        // 4. Sparse stream-power + diffusion + sparse restore
+        let do_fault = plant_fault_drop_one_neighbor && (round + 1 == p.rounds);
+        let sp_rep = run_sparse_steps(
+            &w.mesh, &mut z, &rb.z_out_ref, &filled1, &q_mfd, &w.k_scale, &w.uplift, &taper,
+            &w.outlet, &applied.fixed_bed, pre_lakes.as_ref(), p, sea_level, eps, threads,
+            &d_final, &cone, do_fault, &mut scratch,
+        );
+        st.need_sp_avg_pts = sp_rep.need_sp_avg_pts;
+        st.need_diff_avg_pts = sp_rep.need_diff_avg_pts;
+        st.t_sp_s = sp_rep.t_sp_s;
+        st.t_diff_s = sp_rep.t_diff_s;
+        st.t_restore_s = sp_rep.t_restore_s;
+
+        // Clean sites that were NOT in d_final still hold z_post_breach_ref unless restored;
+        // run_sparse_steps restores need_sp_lists[0] \ d_final, and for any site outside need_sp_lists[0]
+        // whose z_post_breach_ref != z_out_ref we must ensure z matches z_out_ref!
+        // Since z started from z_post_breach_ref (not z_out_ref), copy z_out_ref for clean sites outside d_final:
+        let tr2 = Instant::now();
+        let mut out_z = rb.z_out_ref.clone();
+        for &u32_id in &d_final {
+            let u = u32_id as usize;
+            out_z[u] = z[u];
+        }
+        z = out_z;
+        st.t_restore_s += tr2.elapsed().as_secs_f64();
+
+        round_dirty_z = sp_rep.changed_out_sites;
+        extra_counts.push((f0_dirty_tiles, f1_dirty_tiles, br_rep.cone_pts, mfd_rep.cone_pts));
+        round_stats.push(st);
+        last_mfd_area = q_mfd;
+        last_recv = recv1;
+        last_geo_area = a_geo;
+    }
+
+    let out = Solve814Output {
+        z,
+        mfd_q: last_mfd_area,
+        recv: last_recv,
+        geo_area: last_geo_area,
+        pre_lakes,
+        saved_rounds: fb.base_out.saved_rounds.clone(),
+        round_stats,
+        t_lakes_s,
+        t_edits_s,
+        t_cross_s,
+        t_rounds_wall_s: t_rounds.elapsed().as_secs_f64(),
+        t_rounds_cpu_s: (proc_cpu_secs() - cpu_r0).max(0.0),
+        total_wall_s: t_total.elapsed().as_secs_f64(),
+        total_cpu_s: (proc_cpu_secs() - cpu0).max(0.0),
+        draw_max_cut_m: applied.draw_max_cut_m,
+    };
+    (out, extra_counts)
+}
+
+/// Benchmarks `solve_814_fast` + `local_preview_814` against fresh `solve_814` (0 bit-diffs) on F1/n2/M1b.
+pub fn run_part_a_fast_suite(
+    inputs: &BakeInputs,
+    reg: RegionDef,
+    params: &Params,
+    cache_dir: &Path,
+    out_dir: &Path,
+) -> Result<(), String> {
+    std::fs::create_dir_all(out_dir).map_err(|e| format!("mkdir {}: {e}", out_dir.display()))?;
+    println!(
+        "\n========================================================================\n>>> Step 8 Part A FAST OPT (814 m): {} (face={}, seed={}, margin={}, threads={})\n========================================================================",
+        reg.name, reg.face, reg.seed, params.margin, params.threads
+    );
+
+    let w = World814::build(inputs, reg, params, cache_dir)?;
+    let n = w.mesh.len();
+    let mut fb = build_fast_baseline_814(&w, params);
+    println!(
+        "  [FAST BASELINE] wall={:.3}s cpu={:.3}s | fast_cache={:.1} B/pt | preview_cache={:.2} B/pt (tiles={})",
+        fb.base_out.total_wall_s,
+        fb.base_out.total_cpu_s,
+        fb.bytes_per_point(),
+        fb.preview_cache.bytes_per_point(),
+        fb.preview_cache.num_tiles(),
+    );
+
+    let (edit_a, edit_b, edit_c_opt) = select_region_edits(&w, &fb.base_out);
+    let mut edits_to_run: Vec<CourseEdit> = vec![edit_a.clone(), edit_b.clone()];
+    if let Some(ec) = edit_c_opt {
+        edits_to_run.push(ec);
+    }
+
+    for edit in &edits_to_run {
+        println!("\n  --- FAST Edit: {} ---", edit.name());
+        let (fast, counts) = solve_814_fast(&w, std::slice::from_ref(edit), params, &mut fb, false);
+        let fresh = solve_814(&w, std::slice::from_ref(edit), params, None, false);
+        let diff = compare_814_exact(&fast, &fresh, w.rw);
+        println!(
+            "  [FAST COMPARE {}] fast vs fresh: z_bits={} recv={} geo_bits={} mfd_bits={} max_dz={:.3e}m at {:?} => {}",
+            edit.name(),
+            diff.z_bit_diffs,
+            diff.recv_diffs,
+            diff.geo_area_bit_diffs,
+            diff.mfd_q_bit_diffs,
+            diff.max_abs_dz_m,
+            diff.worst_xy,
+            if diff.is_exact() { "BIT-EXACT PASS" } else { "FAIL" }
+        );
+        print_round_stats(&format!("{} FAST", edit.name()), &fast);
+        let tot_tiles = fb.preview_cache.num_tiles();
+        for (r, &(t0, t1, bc, mc)) in counts.iter().enumerate() {
+            println!(
+                "    R{r} sparse: f0_tiles={t0}/{tot_tiles} f1_tiles={t1}/{tot_tiles} br_cone={bc} ({:.1}%) mfd_cone={mc} ({:.1}%)",
+                100.0 * bc as f64 / n as f64,
+                100.0 * mc as f64 / n as f64,
+            );
+        }
+        println!(
+            "  [SPEEDUP {}] rounds wall: fresh={:.3}s -> fast={:.3}s ({:.2}x) | routing+cone(f0+br+f1+mfd+cone): fresh={:.3}s -> fast={:.3}s ({:.2}x)",
+            edit.name(),
+            fresh.t_rounds_wall_s,
+            fast.t_rounds_wall_s,
+            fresh.t_rounds_wall_s / fast.t_rounds_wall_s.max(1e-6),
+            fresh.round_stats.iter().map(|s| s.t_flood0_s + s.t_breach_s + s.t_flood1_s + s.t_mfd_area_s + s.t_cone_s).sum::<f64>(),
+            fast.round_stats.iter().map(|s| s.t_flood0_s + s.t_breach_s + s.t_flood1_s + s.t_mfd_area_s + s.t_cone_s).sum::<f64>(),
+            fresh.round_stats.iter().map(|s| s.t_flood0_s + s.t_breach_s + s.t_flood1_s + s.t_mfd_area_s + s.t_cone_s).sum::<f64>()
+                / fast.round_stats.iter().map(|s| s.t_flood0_s + s.t_breach_s + s.t_flood1_s + s.t_mfd_area_s + s.t_cone_s).sum::<f64>().max(1e-6),
+        );
+
+        // Local zero-O(N) Preview vs global preview
+        let mut z_prev = fb.base_out.z.clone();
+        let mut pl_prev = fb.baseline_pre_lakes.clone();
+        let app_prev = apply_course_edits_814(&w, &mut z_prev, &mut pl_prev, std::slice::from_ref(edit));
+        let hint_prev: Vec<usize> = (0..n)
+            .filter(|&i| z_prev[i].to_bits() != fb.base_out.z[i].to_bits() || app_prev.forced_recv[i] >= 0)
+            .collect();
+        let lp = local_preview_814(
+            &mut fb.preview_cache,
+            &w.mesh,
+            &z_prev,
+            &w.outlet,
+            &app_prev.forced_recv,
+            &fb.base_out.recv,
+            &fb.base_out.geo_area,
+            Some(&hint_prev),
+            1.0e-3,
+            params.threads.max(1),
+        );
+        let gp = run_preview_814(&w, &fb.base_out, std::slice::from_ref(edit));
+        println!(
+            "  [LOCAL PREVIEW {}] wall={:.4}s (global={:.3}s, {:.1}x faster!) | tiles={}/{} iters={} fallback={} | flood={:.4} recv={:.4} acc={:.4} diff={:.4}s | gain={} (+{:.0}km2 vs global +{:.0}km2) loss={} (-{:.0}km2 vs global -{:.0}km2) | 143M_local={:.3}s",
+            edit.name(),
+            lp.total_wall_s,
+            gp.total_wall_s,
+            gp.total_wall_s / lp.total_wall_s.max(1e-6),
+            lp.dirty_tiles,
+            lp.total_tiles,
+            lp.flood_iters,
+            lp.used_global_fallback,
+            lp.t_flood_s,
+            lp.t_recv_s,
+            lp.t_accum_s,
+            lp.t_diff_s,
+            lp.river_pts_gained,
+            lp.max_area_gain_km2,
+            gp.max_area_gain_km2,
+            lp.river_pts_lost,
+            lp.max_area_loss_km2,
+            gp.max_area_loss_km2,
+            lp.scaled_143m_local_s,
+        );
+
+        if !diff.is_exact() {
+            return Err(format!("FAST edit {} FAILED bit-exactness: {diff:?}", edit.name()));
+        }
+    }
+
+    // D1 1t vs 4t and Item A.4 planted fault on edit_a
+    let mut p1 = *params;
+    p1.threads = 1;
+    let (fast_1t, _) = solve_814_fast(&w, std::slice::from_ref(&edit_a), &p1, &mut fb, false);
+    let (fast_4t, _) = solve_814_fast(&w, std::slice::from_ref(&edit_a), params, &mut fb, false);
+    let diff_det = compare_814_exact(&fast_1t, &fast_4t, w.rw);
+    println!(
+        "\n  [FAST D1 1t vs 4t] z_bits={} recv={} geo_bits={} mfd_bits={} (1t={:.3}s, 4t={:.3}s) => {}",
+        diff_det.z_bit_diffs, diff_det.recv_diffs, diff_det.geo_area_bit_diffs, diff_det.mfd_q_bit_diffs,
+        fast_1t.t_rounds_wall_s, fast_4t.t_rounds_wall_s,
+        if diff_det.is_exact() { "BIT-EXACT PASS" } else { "FAIL" }
+    );
+    if !diff_det.is_exact() {
+        return Err(format!("FAST D1 1t vs 4t FAILED: {diff_det:?}"));
+    }
+
+    let (fast_fault, _) = solve_814_fast(&w, std::slice::from_ref(&edit_a), params, &mut fb, true);
+    let diff_fault = compare_814_exact(&fast_fault, &fast_4t, w.rw);
+    println!(
+        "  [FAST ITEM A.4 PLANTED FAULT] z_bits={} max_dz={:.3e}m at {:?} => {}",
+        diff_fault.z_bit_diffs, diff_fault.max_abs_dz_m, diff_fault.worst_xy,
+        if !diff_fault.is_exact() { "CAUGHT (PASS)" } else { "MISSED (FAIL!)" }
+    );
+    if diff_fault.is_exact() {
+        return Err("FAST Item A.4 planted fault was NOT caught!".into());
+    }
+
+    println!("  >>> {} Part A FAST suite COMPLETE: 0 bit-diffs, planted fault CAUGHT.", reg.name);
     Ok(())
 }
