@@ -1158,8 +1158,27 @@ pub fn local_preview_814(
     recv_cands.sort_unstable();
     recv_cands.dedup();
 
-    // Record `(u, old_r, new_r, old_filled_u, new_filled_u)` for every site whose receiver changed.
-    let mut rewired: Vec<(usize, i32, i32, f64, f64)> = Vec::new();
+    // Canonical `(filled, gx, gy)` ordering helper matching `voronoi_priority_flood`'s `order`.
+    // In global `order.iter().rev()` accumulation, an edge `u -> v` propagates downstream past `v`
+    // iff `u` precedes `v` in reverse order, i.e. `(filled[u], gx(u), gy(u)) > (filled[v], gx(v), gy(v))`.
+    // Uphill `forced_recv` edges (`u -> v` with `key(u) < key(v)`) cannot propagate past `v` (and
+    // can form cycles with steepest descent!), so they are applied as 1-hop deferred additions after
+    // the strictly acyclic propagating forest finishes — guaranteeing zero cycles and exact equivalence.
+    let w_mesh = mesh.w;
+    let i0 = mesh.i0;
+    let j0 = mesh.j0;
+    let is_strictly_downhill = |f_u: f64, u: usize, f_v: f64, v: usize| -> bool {
+        f_u.total_cmp(&f_v)
+            .then_with(|| (i0 + u % w_mesh).cmp(&(i0 + v % w_mesh)))
+            .then_with(|| (j0 + u / w_mesh).cmp(&(j0 + v / w_mesh)))
+            == Ordering::Greater
+    };
+
+    // Record `(u, old_r, prop_new_r, old_filled_u, new_filled_u)` for every site whose propagating
+    // receiver changed, plus `deferred_uphill` for uphill `forced_recv` edges and `final_recv_overlay`.
+    let mut rewired_prop: Vec<(usize, i32, i32, f64, f64)> = Vec::new();
+    let mut deferred_uphill: Vec<(usize, usize)> = Vec::new();
+    let mut final_recv_overlay: HashMap<usize, i32> = HashMap::new();
     let mut outlet_flipped: Vec<(usize, f64)> = Vec::new();
     let mut old_filled_map: HashMap<usize, f64> = HashMap::with_capacity(undo_filled.len());
     for &(u, old_f) in &undo_filled {
@@ -1169,10 +1188,23 @@ pub fn local_preview_814(
     for &u in &recv_cands {
         let new_r = steepest_recv_site(mesh, &cache.filled_base, outlet, forced_recv, u);
         let old_r = base_recv[u];
+        let new_f = cache.filled_base[u];
+        let old_f = old_filled_map.get(&u).copied().unwrap_or(new_f);
         if new_r != old_r {
-            let new_f = cache.filled_base[u];
-            let old_f = old_filled_map.get(&u).copied().unwrap_or(new_f);
-            rewired.push((u, old_r, new_r, old_f, new_f));
+            final_recv_overlay.insert(u, new_r);
+        }
+        let prop_new_r = if new_r >= 0
+            && is_strictly_downhill(new_f, u, cache.filled_base[new_r as usize], new_r as usize)
+        {
+            new_r
+        } else {
+            if new_r >= 0 {
+                deferred_uphill.push((u, new_r as usize));
+            }
+            -1
+        };
+        if prop_new_r != old_r {
+            rewired_prop.push((u, old_r, prop_new_r, old_f, new_f));
         }
         let old_out = cache.baseline_outlet(u);
         if outlet[u] != old_out {
@@ -1191,10 +1223,11 @@ pub fn local_preview_814(
         cache.filled_base[u] = old_f;
     }
 
-    // 3. Exact incremental `geo_area` update along rewired edges + downstream river spines.
+    // 3. Exact incremental `geo_area` update along the strictly acyclic propagating forest +
+    //    1-hop deferred uphill `forced_recv` additions (0 cycles, matches `order.iter().rev()`).
     let t_accum = Instant::now();
-    let mut area_overlay: HashMap<usize, f64> = HashMap::with_capacity(rewired.len() * 4 + 256);
-    let mut recv_overlay: HashMap<usize, i32> = HashMap::with_capacity(rewired.len() * 2);
+    let mut area_overlay: HashMap<usize, f64> = HashMap::with_capacity(rewired_prop.len() * 4 + 256);
+    let mut prop_recv_overlay: HashMap<usize, i32> = HashMap::with_capacity(rewired_prop.len() * 2);
 
     let get_area = |u: usize, overlay: &HashMap<usize, f64>| -> f64 {
         overlay.get(&u).copied().unwrap_or(base_geo_area[u])
@@ -1205,17 +1238,17 @@ pub fn local_preview_814(
 
     // Step A: Detach all old edges sorted by `old_filled` ASCENDING (downstream first), so
     // downstream mainstems are detached before upstream nodes and walked at most ONCE.
-    rewired.sort_unstable_by(|a, b| a.3.total_cmp(&b.3).then_with(|| a.0.cmp(&b.0)));
-    for &(u, old_r, _new_r, _, _) in &rewired {
+    rewired_prop.sort_unstable_by(|a, b| a.3.total_cmp(&b.3).then_with(|| a.0.cmp(&b.0)));
+    for &(u, old_r, _new_r, _, _) in &rewired_prop {
         let a_u = get_area(u, &area_overlay);
-        recv_overlay.insert(u, -1);
+        prop_recv_overlay.insert(u, -1);
         let mut cur = old_r;
         let mut steps = 0usize;
         while cur >= 0 && steps < n {
             let c = cur as usize;
             let entry = area_overlay.entry(c).or_insert_with(|| base_geo_area[c]);
             *entry -= a_u;
-            cur = get_recv(c, &recv_overlay);
+            cur = get_recv(c, &prop_recv_overlay);
             steps += 1;
         }
     }
@@ -1228,25 +1261,38 @@ pub fn local_preview_814(
             let c = cur as usize;
             let entry = area_overlay.entry(c).or_insert_with(|| base_geo_area[c]);
             *entry += da;
-            cur = get_recv(c, &recv_overlay);
+            cur = get_recv(c, &prop_recv_overlay);
             steps += 1;
         }
     }
 
-    // Step C: Attach all new edges sorted by `new_filled` DESCENDING (upstream first), so
-    // upstream subtrees combine locally before the exit node walks the new mainstem ONCE.
-    rewired.sort_unstable_by(|a, b| b.4.total_cmp(&a.4).then_with(|| a.0.cmp(&b.0)));
-    for &(u, _old_r, new_r, _, _) in &rewired {
+    // Step C: Attach all strictly downhill new edges sorted by `new_filled` DESCENDING
+    // (upstream first). Guaranteed 100% acyclic because every edge decreases `(filled, gx, gy)`.
+    rewired_prop.sort_unstable_by(|a, b| b.4.total_cmp(&a.4).then_with(|| a.0.cmp(&b.0)));
+    for &(u, _old_r, prop_new_r, _, _) in &rewired_prop {
         let a_u = get_area(u, &area_overlay);
-        recv_overlay.insert(u, new_r);
-        let mut cur = new_r;
+        prop_recv_overlay.insert(u, prop_new_r);
+        let mut cur = prop_new_r;
         let mut steps = 0usize;
         while cur >= 0 && steps < n {
             let c = cur as usize;
             let entry = area_overlay.entry(c).or_insert_with(|| base_geo_area[c]);
             *entry += a_u;
-            cur = get_recv(c, &recv_overlay);
+            cur = get_recv(c, &prop_recv_overlay);
             steps += 1;
+        }
+    }
+
+    // Step D: Apply 1-hop deferred uphill `forced_recv` additions. Snapshot propagating areas first
+    // so chains of uphill edges match `order.iter().rev()` identically (no multi-hop leakage).
+    if !deferred_uphill.is_empty() {
+        let uphill_deltas: Vec<(usize, f64)> = deferred_uphill
+            .iter()
+            .map(|&(u, up_r)| (up_r, get_area(u, &area_overlay)))
+            .collect();
+        for (up_r, a_u) in uphill_deltas {
+            let entry = area_overlay.entry(up_r).or_insert_with(|| base_geo_area[up_r]);
+            *entry += a_u;
         }
     }
     let t_accum_s = t_accum.elapsed().as_secs_f64();
@@ -1297,7 +1343,7 @@ pub fn local_preview_814(
         flood_iters: sparse.stats.expand_iters,
         used_global_fallback: sparse.stats.used_global_fallback,
         changed_filled_sites: sparse.changed_sites.len(),
-        rewired_recv_sites: rewired.len(),
+        rewired_recv_sites: final_recv_overlay.len(),
         changed_area_sites: area_overlay.len(),
         river_pts_gained,
         river_pts_lost,
@@ -1306,7 +1352,7 @@ pub fn local_preview_814(
         scaled_143m_local_s,
         scaled_143m_linear_s,
         area_overlay,
-        recv_overlay,
+        recv_overlay: final_recv_overlay,
     }
 }
 
@@ -1532,6 +1578,101 @@ mod tests {
             let got_a = rep_d.area_overlay.get(&u).copied().unwrap_or(base_area[u]);
             let rel_err = (got_a - ref_area_d[u]).abs() / ref_area_d[u].max(1.0);
             assert!(rel_err < 1.0e-11, "dam geo_area mismatch at {u}: got={got_a} ref={}", ref_area_d[u]);
+        }
+    }
+
+    #[test]
+    fn local_preview_handles_forced_recv_cycle_and_uphill() {
+        let (w, h) = (48, 48);
+        let eps = 1.0e-3;
+        let (mesh, z_base, outlet) = make_test_mesh(w, h);
+        let n = mesh.len();
+        let (filled_base, order_base) = voronoi_priority_flood(&mesh, &z_base, &outlet, eps);
+        let base_recv = voronoi_steepest_receiver(&mesh, &filled_base, &outlet);
+        let mut base_area = vec![0.0f64; n];
+        for i in 0..n {
+            if !outlet[i] {
+                base_area[i] = mesh.poly_area_m2(i);
+            }
+        }
+        for &u32_id in order_base.iter().rev() {
+            let u = u32_id as usize;
+            if !outlet[u] && base_recv[u] >= 0 {
+                base_area[base_recv[u] as usize] += base_area[u];
+            }
+        }
+
+        let mut cache = VoronoiPartCache::from_baseline(&mesh, &z_base, &outlet, filled_base, 12, 2);
+
+        // Deliberately construct:
+        // (a) a 2-cycle via `forced_recv` (`a -> b` where `b` drains back to `a`), AND
+        // (b) an uphill `forced_recv` chain inside a buried pit trench.
+        let mut z_ed = z_base.clone();
+        let mut forced = vec![-1i32; n];
+        let mut hint = Vec::new();
+        for x in 14..24 {
+            let u = 22 * w + x;
+            z_ed[u] = 200.0 - (x as f64) * 5.0;
+            if x + 1 < 24 {
+                forced[u] = (22 * w + x + 1) as i32;
+            }
+            hint.push(u);
+        }
+        // Force a direct 2-cycle at an interior site `a` and its steepest receiver `b`.
+        let a = 10 * w + 10;
+        let b = base_recv[a] as usize;
+        assert!(base_recv[a] >= 0 && !outlet[b]);
+        forced[b] = a as i32;
+        hint.push(a);
+        hint.push(b);
+
+        // Global reference (`order.iter().rev()` accumulation, exact match to `edit_814::run_preview_814`)
+        let (ref_filled, ref_order) = voronoi_priority_flood(&mesh, &z_ed, &outlet, eps);
+        let mut ref_recv = voronoi_steepest_receiver(&mesh, &ref_filled, &outlet);
+        for (u, &fr) in forced.iter().enumerate() {
+            if fr >= 0 && !outlet[u] {
+                ref_recv[u] = fr;
+            }
+        }
+        // Confirm our test actually created a cycle `a -> b -> a` in `ref_recv`
+        assert_eq!(ref_recv[b], a as i32);
+        let mut ref_area = vec![0.0f64; n];
+        for i in 0..n {
+            if !outlet[i] {
+                ref_area[i] = mesh.poly_area_m2(i);
+            }
+        }
+        for &u32_id in ref_order.iter().rev() {
+            let u = u32_id as usize;
+            if !outlet[u] && ref_recv[u] >= 0 {
+                ref_area[ref_recv[u] as usize] += ref_area[u];
+            }
+        }
+
+        let rep = local_preview_814(
+            &mut cache,
+            &mesh,
+            &z_ed,
+            &outlet,
+            &forced,
+            &base_recv,
+            &base_area,
+            Some(&hint),
+            eps,
+            2,
+        );
+
+        assert!(rep.t_accum_s < 0.05, "cycle must not stall accumulation: t_accum_s={}", rep.t_accum_s);
+        for u in 0..n {
+            let got_r = rep.recv_overlay.get(&u).copied().unwrap_or(base_recv[u]);
+            assert_eq!(got_r, ref_recv[u], "cycle recv mismatch at {u}");
+            let got_a = rep.area_overlay.get(&u).copied().unwrap_or(base_area[u]);
+            let rel_err = (got_a - ref_area[u]).abs() / ref_area[u].max(1.0);
+            assert!(
+                rel_err < 1.0e-11,
+                "cycle geo_area mismatch at {u}: got={got_a} ref={}",
+                ref_area[u]
+            );
         }
     }
 }

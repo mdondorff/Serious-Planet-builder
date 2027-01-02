@@ -24,7 +24,7 @@ use crate::mesh_erosion::{
 use crate::params::{MeshLevelParams, Params};
 use crate::regions::RegionDef;
 use crate::sparse_814::{
-    incremental_breach, incremental_exit_base, incremental_mfd_and_geo, incremental_steepest_recv, run_sparse_steps,
+    incremental_breach, incremental_exit_base_exact, incremental_mfd_and_geo, incremental_steepest_recv, run_sparse_steps,
     sparse_backward_cone, sparse_forward_dirty, SparseScratch,
 };
 use crate::voronoi::CompactVoronoi;
@@ -2732,7 +2732,9 @@ pub fn solve_814_fast(
         let mut exit_b = rb.exit_b_ref.clone();
         let mut exit_hint = changed_recv0.clone();
         exit_hint.extend_from_slice(&hint_f0);
-        let changed_exit_b = incremental_exit_base(&w.mesh, z_f0_src, &recv0, &exit_hint, sea_level, &mut exit_b, &mut scratch);
+        let changed_exit_b = incremental_exit_base_exact(
+            &w.mesh, z_f0_src, &filled0, &recv0, &exit_hint, sea_level, &mut exit_b, &mut scratch,
+        );
 
         let mut breach_seeds = Vec::with_capacity(hint_f0.len() + changed_recv0.len() + changed_exit_b.len());
         breach_seeds.extend_from_slice(&hint_f0);

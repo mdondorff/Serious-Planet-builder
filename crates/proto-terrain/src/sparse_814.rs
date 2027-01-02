@@ -385,6 +385,108 @@ pub fn incremental_exit_base(
     changed_exit_b
 }
 
+/// Exact `O(|affected|)` incremental update of `exit_b` matching `voronoi_exit_base`
+/// (`mesh_erosion.rs:187-201`) to **0 bit-diffs** even when `forced_recv` introduces
+/// uphill edges or cycles in `recv0`.
+///
+/// In `voronoi_exit_base`, `base` is initialized to `sea_level` and sites are visited in
+/// ascending `(filled0, gx, gy)` order (`order0`). Therefore:
+/// - Any edge `u -> r` with `(filled0[r], gx, gy) > (filled0[u], gx, gy)` (uphill `forced_recv`)
+///   reads `base[r]` BEFORE `r` is visited, so `base[u] = sea_level` (synthetic sink).
+/// - All remaining edges are strictly descending in `(filled0, gx, gy)`, forming an acyclic DAG
+///   where cycles cannot occur and upstream BFS propagates only along strictly descending edges.
+#[allow(clippy::too_many_arguments)]
+pub fn incremental_exit_base_exact(
+    mesh: &CompactVoronoi,
+    z_src: &[f64],
+    filled0: &[f64],
+    recv0: &[i32],
+    changed_recv_or_sink_sites: &[usize],
+    sea_level: f64,
+    exit_b: &mut [f64],
+    scratch: &mut SparseScratch,
+) -> Vec<usize> {
+    if changed_recv_or_sink_sites.is_empty() {
+        return Vec::new();
+    }
+    let n = mesh.len();
+    let w_dim = mesh.w;
+    scratch.ensure_len(n);
+    // stamp_a: untrusted seeds (changed_recv_or_sink_sites)
+    // stamp_b: resolved during pass 1
+    // stamp_c: already recorded in changed_exit_b
+    scratch.stamp_a.clear();
+    scratch.stamp_b.clear();
+    scratch.stamp_c.clear();
+    scratch.bfs_queue.clear();
+
+    for &u in changed_recv_or_sink_sites {
+        scratch.stamp_a.insert(u);
+    }
+
+    let mut changed_exit_b = Vec::new();
+
+    // Pass 1: resolve every seed by walking strictly descending `recv0` edges to the first
+    // sink, uphill `forced_recv` edge (`sea_level`), or clean/resolved node.
+    for &start in changed_recv_or_sink_sites {
+        if scratch.stamp_b.contains(start) {
+            continue;
+        }
+        scratch.path_buf.clear();
+        let mut cur = start;
+        let val = loop {
+            if scratch.stamp_b.contains(cur) || !scratch.stamp_a.contains(cur) {
+                break exit_b[cur];
+            }
+            scratch.path_buf.push(cur);
+            let r = recv0[cur];
+            if r < 0 {
+                break z_src[cur].max(sea_level);
+            }
+            // Uphill edge in canonical ascending order: in `voronoi_exit_base`, `r` has not
+            // been visited yet so `base[r]` is still `sea_level`.
+            if cmp_asc_key(w_dim, filled0, r as u32, cur as u32) != Ordering::Less {
+                break sea_level;
+            }
+            if scratch.path_buf.len() >= n {
+                break sea_level;
+            }
+            cur = r as usize;
+        };
+        for &node in &scratch.path_buf {
+            scratch.stamp_b.insert(node);
+            if exit_b[node].to_bits() != val.to_bits() {
+                exit_b[node] = val;
+                if scratch.stamp_c.insert(node) {
+                    changed_exit_b.push(node);
+                }
+                scratch.bfs_queue.push_back(node);
+            }
+        }
+    }
+
+    // Pass 2: propagate changed `exit_b` values upstream ONLY along strictly descending `recv0`
+    // edges (`(filled0[w], gx, gy) < (filled0[u], gx, gy)`), matching `voronoi_exit_base`.
+    while let Some(w) = scratch.bfs_queue.pop_front() {
+        let val = exit_b[w];
+        let wi = w as i32;
+        mesh.for_each_neighbor(w, |u, _| {
+            if recv0[u] == wi
+                && cmp_asc_key(w_dim, filled0, w as u32, u as u32) == Ordering::Less
+                && exit_b[u].to_bits() != val.to_bits()
+            {
+                exit_b[u] = val;
+                if scratch.stamp_c.insert(u) {
+                    changed_exit_b.push(u);
+                }
+                scratch.bfs_queue.push_back(u);
+            }
+        });
+    }
+
+    changed_exit_b
+}
+
 /// Statistics and changed-site list returned by [`incremental_breach`].
 #[derive(Clone, Debug, Default)]
 pub struct IncrementalBreachReport {
@@ -619,6 +721,12 @@ pub fn incremental_mfd_and_geo(
 
     // Stack buffer for up to 24 Voronoi neighbors of a site.
     let mut donors = [0u32; 24];
+    // Uphill single-receiver edges (`recv[u] == rv` where `rv` is visited BEFORE `u` in
+    // `order.iter().rev()`, possible on `forced_recv` segments): in dense `edit_814.rs:976`,
+    // `u` adds `a_geo[u]` into `a_geo[rv]` AFTER `rv` has already donated to `recv[rv]`.
+    // Deferring `(rv, a_geo_at_visit[u])` until after the descending heap pass preserves
+    // 0-ULP bit-exactness even for arbitrary uphill `forced_recv` chains.
+    let mut deferred_uphill: Vec<(usize, f64)> = Vec::new();
 
     while let Some(node) = scratch.max_heap.pop() {
         let v = node.idx as usize;
@@ -628,11 +736,14 @@ pub fn incremental_mfd_and_geo(
         let fv = filled[v];
         let vi = v as i32;
 
-        // Collect all non-outlet Voronoi neighbors `u` that can donate q_mfd (`filled[u] > fv`)
-        // or a_geo (`recv[u] == v`).
+        // Collect all non-outlet Voronoi neighbors `u` that precede `v` in `order.iter().rev()`
+        // (`(filled[u], gx, gy) > (filled[v], gx, gy)`) and can donate `q_mfd` or `a_geo`.
         let mut nd = 0usize;
         mesh.for_each_neighbor(v, |u, _| {
-            if !outlet[u] && (filled[u] > fv || recv[u] == vi) {
+            if !outlet[u]
+                && (filled[u] > fv
+                    || (recv[u] == vi && cmp_asc_key(w, filled, u as u32, v as u32) == Ordering::Greater))
+            {
                 donors[nd] = u as u32;
                 nd += 1;
             }
@@ -689,11 +800,19 @@ pub fn incremental_mfd_and_geo(
         q_mfd[v] = qv;
         a_geo[v] = av;
 
+        // If `v` has an uphill `recv[v]` (visited BEFORE `v` in `order.iter().rev()`), defer
+        // `a_geo[rv] += av` until after the descending pass so `rv`'s own downstream receiver
+        // reads `rv`'s pre-addition `a_geo`, matching `edit_814.rs:971-978` to 0 ULP.
+        let r_cur = recv[v];
+        let cur_is_uphill = !outlet[v]
+            && r_cur >= 0
+            && cmp_asc_key(w, filled, v as u32, r_cur as u32) == Ordering::Less;
+        if cur_is_uphill {
+            deferred_uphill.push((r_cur as usize, av));
+        }
+
         let q_changed = qv.to_bits() != q_mfd_ref[v].to_bits();
         let a_changed = av.to_bits() != a_geo_ref[v].to_bits();
-        if a_changed {
-            rep.changed_a_sites.push(v);
-        }
 
         // Propagate downstream if `v` is a seed (whose outgoing weights / outlet / forced_recv / recv
         // may have changed) or a non-outlet whose own `q_mfd` / `a_geo` changed.
@@ -701,15 +820,14 @@ pub fn incremental_mfd_and_geo(
             let mut pushed_any_lower = false;
 
             // Current and old single-receiver edges (`a_geo` and `forced_recv`).
-            let r_cur = recv[v];
-            if r_cur >= 0 {
+            if r_cur >= 0 && !cur_is_uphill {
                 let rv = r_cur as usize;
                 if scratch.stamp_a.insert(rv) {
                     scratch.max_heap.push(MaxNode::new(mesh, filled[rv], rv));
                 }
             }
             let r_old = recv_ref[v];
-            if r_old >= 0 {
+            if r_old >= 0 && cmp_asc_key(w, filled, v as u32, r_old as u32) == Ordering::Greater {
                 let rv = r_old as usize;
                 if scratch.stamp_a.insert(rv) {
                     scratch.max_heap.push(MaxNode::new(mesh, filled[rv], rv));
@@ -759,8 +877,16 @@ pub fn incremental_mfd_and_geo(
         }
     }
 
+    // Apply deferred uphill `forced_recv` additions in exact descending `(filled, gx, gy)` order.
+    for &(rv, add_a) in &deferred_uphill {
+        if scratch.stamp_a.insert(rv) {
+            scratch.cur_set.push(rv as u32);
+        }
+        a_geo[rv] += add_a;
+    }
+
     // Apply `max_area_m2` clamp AFTER the full cone accumulation (matching `edit_814.rs:1009-1013`),
-    // and collect `changed_q_sites` against the post-clamp baseline value.
+    // and collect `changed_q_sites` / `changed_a_sites` against the baseline values.
     if p.max_area_m2 > 0.0 {
         for &u32_id in &scratch.cur_set {
             let v = u32_id as usize;
@@ -770,12 +896,18 @@ pub fn incremental_mfd_and_geo(
             if clamped.to_bits() != ref_clamped.to_bits() {
                 rep.changed_q_sites.push(v);
             }
+            if a_geo[v].to_bits() != a_geo_ref[v].to_bits() {
+                rep.changed_a_sites.push(v);
+            }
         }
     } else {
         for &u32_id in &scratch.cur_set {
             let v = u32_id as usize;
             if q_mfd[v].to_bits() != q_mfd_ref[v].to_bits() {
                 rep.changed_q_sites.push(v);
+            }
+            if a_geo[v].to_bits() != a_geo_ref[v].to_bits() {
+                rep.changed_a_sites.push(v);
             }
         }
     }
@@ -1718,5 +1850,119 @@ mod tests {
             }
         }
         (q_mfd, a_geo)
+    }
+
+    #[test]
+    fn incremental_mfd_uphill_forced_recv_zero_bit_diffs() {
+        let (mesh, z_ref, outlet, runoff_w) = test_mesh_and_z();
+        let n = mesh.len();
+        let p = test_params();
+        let eps = 1.0e-3;
+        let forced_recv_ref = vec![-1i32; n];
+        let (filled_ref, order_ref) = voronoi_priority_flood(&mesh, &z_ref, &outlet, eps);
+        let recv_ref = voronoi_steepest_receiver(&mesh, &filled_ref, &outlet);
+        let (q_ref, a_ref) = dense_mfd_and_geo(&mesh, &filled_ref, &order_ref, &recv_ref, &forced_recv_ref, &runoff_w, &outlet, &p);
+
+        // Pick an interior site `c` and force it to point UPHILL to a higher Voronoi neighbor `hi`.
+        let c = 10 * mesh.w + 10;
+        let mut hi = usize::MAX;
+        mesh.for_each_neighbor(c, |v, _| {
+            if !outlet[v] && filled_ref[v] > filled_ref[c] && hi == usize::MAX {
+                hi = v;
+            }
+        });
+        assert_ne!(hi, usize::MAX);
+
+        let mut forced_recv = forced_recv_ref.clone();
+        forced_recv[c] = hi as i32;
+
+        let mut recv_dense = recv_ref.clone();
+        recv_dense[c] = hi as i32;
+        let (q_dense, a_dense) = dense_mfd_and_geo(&mesh, &filled_ref, &order_ref, &recv_dense, &forced_recv, &runoff_w, &outlet, &p);
+
+        let mut scratch = SparseScratch::new(n);
+        let mut recv_inc = recv_ref.clone();
+        let _cr = incremental_steepest_recv(&mesh, &filled_ref, &outlet, &forced_recv, &[c], &mut recv_inc, &mut scratch);
+        assert_eq!(recv_inc, recv_dense);
+
+        let mut q_inc = q_ref.clone();
+        let mut a_inc = a_ref.clone();
+        let _mrep = incremental_mfd_and_geo(
+            &mesh,
+            &filled_ref,
+            &filled_ref,
+            &runoff_w,
+            &outlet,
+            &forced_recv,
+            &recv_inc,
+            &recv_ref,
+            &q_ref,
+            &a_ref,
+            &mut q_inc,
+            &mut a_inc,
+            &p,
+            &[c],
+            &mut scratch,
+        );
+        for i in 0..n {
+            assert_eq!(q_inc[i].to_bits(), q_dense[i].to_bits(), "q_mfd uphill bit-diff at {i}");
+            assert_eq!(a_inc[i].to_bits(), a_dense[i].to_bits(), "a_geo uphill bit-diff at {i}");
+        }
+    }
+
+    #[test]
+    fn incremental_exit_base_exact_matches_dense_with_uphill_cycle() {
+        let (mesh, mut z_ref, outlet, _runoff_w) = test_mesh_and_z();
+        let n = mesh.len();
+        let eps = 1.0e-3;
+        let sea_level = 0.0;
+        // Raise border outlets so baseline exit_b is non-zero (100 m), making sea_level (0 m)
+        // differences from uphill forced_recv edges / cycles clearly visible!
+        for i in 0..n {
+            if outlet[i] {
+                z_ref[i] = 100.0;
+            }
+        }
+        let (filled_ref, order_ref) = voronoi_priority_flood(&mesh, &z_ref, &outlet, eps);
+        let recv_ref = voronoi_steepest_receiver(&mesh, &filled_ref, &outlet);
+        let exit_b_ref = voronoi_exit_base(&z_ref, &order_ref, &recv_ref, sea_level);
+
+        // Pick an interior site `c` and force it UPHILL to a higher neighbor `hi` whose `recv`
+        // points back into `c` (creating a 2-cycle `c <-> hi`!).
+        let c = 10 * mesh.w + 10;
+        let mut hi = usize::MAX;
+        mesh.for_each_neighbor(c, |v, _| {
+            if !outlet[v] && recv_ref[v] == c as i32 && filled_ref[v] > filled_ref[c] && hi == usize::MAX {
+                hi = v;
+            }
+        });
+        if hi == usize::MAX {
+            mesh.for_each_neighbor(c, |v, _| {
+                if !outlet[v] && filled_ref[v] > filled_ref[c] && hi == usize::MAX {
+                    hi = v;
+                }
+            });
+        }
+        assert_ne!(hi, usize::MAX);
+
+        let mut recv_new = recv_ref.clone();
+        recv_new[c] = hi as i32; // uphill edge (and cycle if recv_ref[hi] == c)
+
+        let exit_b_dense = voronoi_exit_base(&z_ref, &order_ref, &recv_new, sea_level);
+        assert_eq!(exit_b_dense[c], sea_level, "dense voronoi_exit_base must set uphill edge to sea_level");
+
+        let mut exit_b_inc = exit_b_ref.clone();
+        let mut scratch = SparseScratch::new(n);
+        let _changed = incremental_exit_base_exact(&mesh, &z_ref, &filled_ref, &recv_new, &[c], sea_level, &mut exit_b_inc, &mut scratch);
+
+        for i in 0..n {
+            assert_eq!(
+                exit_b_inc[i].to_bits(),
+                exit_b_dense[i].to_bits(),
+                "exit_b_exact bit-diff at {i} (got={} dense={})",
+                exit_b_inc[i],
+                exit_b_dense[i]
+            );
+        }
     }
 }

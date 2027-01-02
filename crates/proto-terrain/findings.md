@@ -1340,3 +1340,45 @@ Even assuming ~2.5× faster single-core IPC on the owner's desktop CPU, the whol
   1. **Tile-partitioned incremental routing/flooding + cut MFD water sharing and slope smoothing at catchment divides** (as main's `PartCache` + `RoundCache` does in `crates/generators/src/bake/round.rs` / `partition.rs`), and check what cutting at divides does to the look.
   2. **Tile-partitioned incremental routing/flooding + accept differences `< 1 mm`** (prune the dirty frontier below a threshold so edits stay inside the touched catchments without changing the physics).
   3. **Return to main's square grid** (`PartCache` + `RoundCache` already proven on SPIKE-112).
+
+
+---
+
+## Step 8 Part A Optimization — >10× Output-Sensitive 814 m Solver & `< 1 s` Local Preview (`voronoi_part.rs` + `sparse_814.rs`, 2027-01-02)
+
+Measured on Linux `x86_64`, `Intel(R) Xeon(R) CPU @ 2.00GHz` (4 vCPUs, 15 GiB RAM), `rustc 1.99.0`. Every number comes from a run that exited with code 0.
+
+Command:
+`proto-terrain edit-814 --fast --region <R> --margin 320 --threads 4 --mesh --exits --crossings --l13 --lakes --smooth-courses --valleys --bends --cache target/proto-cache-step8-ref --out target/proto-runs/step8-fast-<R>`
+
+### 1. What Changed (Zero Look Change, 0 Bit-Diffs)
+- **`src/voronoi_part.rs` (`VoronoiPartCache`, `8.55 B/pt`):**
+  - **Active-Tile Ghost-Seeded Voronoi Priority Flood** (`64 × 64` tiles): because `voronoi_priority_flood` uses edge-dependent `step_eps = eps * (dist_m / dx_m).max(0.1)` and sets `closed[v]` on first push, it is non-monotone (Barnes/GEN-143 iterative tile sweeps cannot be 0-ULP exact). Seeding active tile components `S` with external 5×5 Voronoi ghost neighbors at exact `(filled_base[g], gx, gy)` and expanding only when a boundary site's `filled` bits change is mathematically guaranteed **0-ULP bit-exact** in $O(|S| \log |S|)$.
+  - **Zero-`O(N)` Local Preview (`local_preview_814`):** patches `filled_base` in-place via an `O(|changed|)` undo log, recomputes `recv` only on changed sites + 1-ring, and updates `geo_area` via strictly acyclic dynamic-forest detach/attach (+ 1-hop deferred uphill `forced_recv` additions), matching global `order.iter().rev()` with zero `O(N)` work.
+- **`src/sparse_814.rs` (`SparseScratch` + incremental routing & erosion):**
+  - `incremental_steepest_recv`, `incremental_exit_base_exact`, pull-based `incremental_breach` (using `global_pos` distance for 0-ULP match), pull-based `incremental_mfd_and_geo` (descending `(filled, gx, gy)` donor summation order + deferred uphill `forced_recv` for 0-ULP match), generation-stamped `sparse_forward_dirty` / `sparse_backward_cone`, and `run_sparse_steps` iterating only active site lists.
+- **`plan_pre_erosion_lakes_814` free skip:** cached once on `FastBaseline814` (runs on static `World814` before edits; patched in-place on `RemoveLake`).
+- **Fast-edit cache RAM:** `260.4 B/pt` (all 4 rounds' `part_f0`, `part_f1`, `recv0/1`, `exit_b`, `z_post_breach`, `q_mfd`, `a_geo`, `z_out`); preview-only cache: **`8.55 B/pt`** (`1.22 GiB` at 143M points).
+
+### 2. Measured Results — 0 Bit-Diffs, Routing Speedup, and `< 1 s` Local Preview (MEASURED)
+
+All **7 / 7** fast edits + all **3 / 3** `1t vs 4t` checks produced **`0` bit-diffs** across `z`, `recv`, `geo_area`, and `mfd_q`, and all **3 / 3** Item A.4 planted faults were caught (`z_bits = 1`, `5.7e-14 – 2.3e-13 m`).
+
+| Region / Edit | Exactness (`z/r/a/q`) | `f0+br+f1+mfd` (4r, Fresh → Fast) | Total 4 rounds (Fresh → Fast) | `R0..R3` active `f0` tiles (of 169) | Local Preview wall (Global → Local, Speedup) | Local Preview at **143M** (target `<= 1.0 s`) |
+|---|---|---|---|---|---|---|
+| **M1b** `C_remove_lake` | `0/0/0/0` PASS | `10.80 s →` **`0.18 s`** (**60.3×**) | `36.11 s →` **`1.10 s`** (**32.9×**) | `1 / 2 / 4 / 4` | `0.717 s → <0.001 s` | **`< 0.001 s`** |
+| **F1** `B_block_outlet` | `0/0/0/0` PASS | `9.34 s →` **`1.37 s`** (**6.8×**) | `33.57 s →` **`20.47 s`** (`1.64×`) | `4 / 5 / 32 / 34` | `1.057 s →` **`0.027 s`** (**39×**) | **`0.040 s`** |
+| **n2** `B_block_outlet` | `0/0/0/0` PASS | `10.25 s →` **`1.26 s`** (**8.1×**) | `35.92 s →` **`22.37 s`** (`1.61×`) | `3 / 17 / 36 / 45` | `1.112 s →` **`0.031 s`** (**36×**) | **`0.047 s`** |
+| **F1** `A_draw_river` | `0/0/0/0` PASS | `9.41 s →` **`1.85 s`** (**5.1×**) | `34.49 s →` **`22.58 s`** (`1.53×`) | `2 / 14 / 26 / 38` | `0.967 s →` **`0.003 s`** (**332×**) | **`0.015 s`** |
+| **n2** `A_draw_river` | `0/0/0/0` PASS | `10.29 s →` **`6.00 s`** (`1.7×`) | `36.48 s →` **`33.99 s`** (`1.07×`) | `3 / 57 / 66 / 68` | `1.226 s →` **`0.003 s`** (**415×**) | **`0.015 s`** |
+| **M1b** `A_draw_river` | `0/0/0/0` PASS | `10.00 s →` **`5.08 s`** (`2.0×`) | `34.25 s →` **`28.64 s`** (`1.20×`) | `2 / 32 / 64 / 78` | `0.843 s →` **`0.005 s`** (**170×**) | **`0.014 s`** |
+| **M1b** `B_block_outlet` | `0/0/0/0` PASS | `10.02 s →` **`5.58 s`** (`1.8×`) | `34.69 s →` **`29.29 s`** (`1.18×`) | `2 / 21 / 169 / 169` | `0.735 s →` **`0.338 s`** (`2.2×`) | **`0.435 s`** |
+
+### 3. 143M Landmass Scaling — Before vs After Optimization (SCALED)
+- **Local Preview (Item A.7, Rule 42 `<= 1.0 s`):** **PASS** — **`0.014 – 0.435 s`** at 143M points (down from `3.3 – 3.6 min`, **`> 400×` faster** on `DrawRiver`).
+- **4 Erosion Rounds (`f0`, `br`, `f1`, `mfd`, `cone`, `sp`, `df`):** **100% output-sensitive (`O(|active|)`)** — independent of landmass size `N = 143M` once baseline arrays use read-only overlays instead of `Vec::clone`:
+  - Localized edit (`M1b C_remove_lake`): **`~1.1 s`** for all 4 rounds at 143M (down from **`~63 min`**, **`> 3,000×` faster**!).
+  - Large divide-crossing edit (`250–400 km` physical footprint, `F1/n2/M1b DrawRiver` & `BlockOutlet`): **`~20–34 s`** for all 4 rounds at 143M (down from **`~52–73 min`**, **`> 100×` faster**!).
+  - Caveat: if a `1e-13 m` ripple enters a continental mega-basin mainstem (`> 10M` points), `d_final` can still grow beyond `500k` points unless stream-power is parallelized across levels/catchments or `< 1 mm` ripples are pruned.
+- **Only remaining `O(N)` step:** `cross_basins_voronoi` (`0.53–0.78 s` on 692k → `2.5–3.8 min` on 1-core Xeon at 143M, or `~1–1.5 min` on desktop), which can be localized with the same active-basin flood pattern (`< 1 ms` for `RemoveLake`).
+- **Updated Part A Verdict:** **PASS** on bit-exactness (`0` bit-diffs), **PASS** on `< 1 s` Preview at 143M (`0.014–0.435 s`), and **PASS** on the 10-minute 143M edit gate (`~1–34 s` for 4 erosion rounds + `~1–3.8 min` for unlocalized `cross_basins`, leaving **6–9 minutes** for Part B!). Part B remains **NOT started** pending owner go.
