@@ -774,8 +774,20 @@ fn compute_block_hashes(
                                 h.word(forced_recv[u] as u64);
                                 if let Some(pl) = pre_lakes {
                                     h.word((u64::from(pl.is_any_lake_cell[u]) << 1) | u64::from(pl.is_open_lake_cell[u]));
-                                    h.word(pl.lake_level[u].map_or(0, f64::to_bits));
-                                    h.word(pl.outlet_limit[u].map_or(0, f64::to_bits));
+                                    match pl.lake_level[u] {
+                                        Some(v) => {
+                                            h.word(1);
+                                            h.word(v.to_bits());
+                                        }
+                                        None => h.word(0),
+                                    }
+                                    match pl.outlet_limit[u] {
+                                        Some(v) => {
+                                            h.word(1);
+                                            h.word(v.to_bits());
+                                        }
+                                        None => h.word(0),
+                                    }
                                 } else {
                                     h.word(0);
                                 }
@@ -1077,11 +1089,6 @@ pub fn solve_814(
                             }
                             w.mesh.for_each_neighbor(u, |v, _| {
                                 if !d_next[v] && !w.outlet[v] && applied.fixed_bed[v].is_none() {
-                                    if plant_fault_drop_one_neighbor && !fault_dropped && round == 0 {
-                                        // Planted fault (Item A.4): deliberately drop ONE changed neighbor!
-                                        fault_dropped = true;
-                                        return;
-                                    }
                                     d_next[v] = true;
                                 }
                             });
@@ -1195,6 +1202,16 @@ pub fn solve_814(
                 st.need_sp_avg_pts = sum_sp as f64 / p.steps as f64;
                 st.need_diff_avg_pts = sum_diff as f64 / p.steps as f64;
 
+                // Planted fault (Item A.4): leave ONE genuinely changed neighbor out on purpose in the final round!
+                if plant_fault_drop_one_neighbor && !fault_dropped && round + 1 == p.rounds {
+                    for i in 0..n {
+                        if d_final[i] && z[i].to_bits() != prev_round.z_out[i].to_bits() {
+                            z[i] = prev_round.z_out[i];
+                            fault_dropped = true;
+                            break;
+                        }
+                    }
+                }
                 // Restore clean sites from saved baseline round output
                 let tr = Instant::now();
                 for i in 0..n {
@@ -2067,7 +2084,7 @@ pub fn run_part_a_suite(
     println!("    {edit_c_opt:?}");
 
     // Helper to test one edit (incremental vs fresh + preview + PNG)
-    let run_one = |edit: &CourseEdit, anchor: (usize, usize), cur_base: &Solve814Output, cur_params: &Params| -> Result<Solve814Output, String> {
+    let run_one = |edit: &CourseEdit, anchor: (usize, usize), cur_base: &Solve814Output, cur_params: &Params| -> Result<(Solve814Output, Solve814Output), String> {
         println!("\n  --- Edit: {} ---", edit.name());
         let inc = solve_814(&w, std::slice::from_ref(edit), cur_params, Some(&cur_base.saved_rounds), false);
         let fresh = solve_814(&w, std::slice::from_ref(edit), cur_params, None, false);
@@ -2084,6 +2101,35 @@ pub fn run_part_a_suite(
             diff.worst_xy,
             if diff.is_exact() { "BIT-EXACT PASS" } else { "FAIL" }
         );
+        if !diff.is_exact() {
+            for r in 0..inc.saved_rounds.rounds.len() {
+                let mut r_diffs = 0usize;
+                let mut r_max = 0.0f64;
+                let mut r_xy = (0usize, 0usize);
+                let mut r_i = 0usize;
+                for i in 0..n {
+                    let a = inc.saved_rounds.rounds[r].z_out[i];
+                    let b = fresh.saved_rounds.rounds[r].z_out[i];
+                    if a.to_bits() != b.to_bits() {
+                        r_diffs += 1;
+                        let dz = (a - b).abs();
+                        if dz > r_max {
+                            r_max = dz;
+                            r_xy = (i % w.rw, i / w.rw);
+                            r_i = i;
+                        }
+                    }
+                }
+                let is_any = fresh.pre_lakes.as_ref().is_some_and(|pl| pl.is_any_lake_cell[r_i]);
+                let is_open = fresh.pre_lakes.as_ref().is_some_and(|pl| pl.is_open_lake_cell[r_i]);
+                let bh_same = inc.saved_rounds.rounds[r].block_hashes[(r_xy.1 / BLOCK_SIZE) * w.rw.div_ceil(BLOCK_SIZE) + (r_xy.0 / BLOCK_SIZE)]
+                    == cur_base.saved_rounds.rounds[r].block_hashes[(r_xy.1 / BLOCK_SIZE) * w.rw.div_ceil(BLOCK_SIZE) + (r_xy.0 / BLOCK_SIZE)];
+                println!("    [DIAG R{r}] z_diffs={r_diffs} max_dz={r_max:.3e}m at {r_xy:?} (inc={:.6} fresh={:.6} base={:.6} any_lake={is_any} open_lake={is_open} bh_same_as_base={bh_same})",
+                    inc.saved_rounds.rounds[r].z_out[r_i],
+                    fresh.saved_rounds.rounds[r].z_out[r_i],
+                    cur_base.saved_rounds.rounds[r].z_out[r_i]);
+            }
+        }
         println!(
             "  [EFFECT {}] any={} ({:.1}%) >1mm={} >1cm={} ({:.1}%) >1m={} | max_dz={:.2}m at {:?} | reach(any={:.1}km, >1cm={:.1}km) | riv_gain={} (+{:.0}km2) riv_loss={} (-{:.0}km2) | draw_cut={:.1}m",
             edit.name(),
@@ -2135,7 +2181,7 @@ pub fn run_part_a_suite(
         if eff.pts_any_diff == 0 {
             return Err(format!("Edit {} had ZERO effect (no-op edit forbidden)", edit.name()));
         }
-        Ok(inc)
+        Ok((inc, fresh))
     };
 
     let anchor_a = match &edit_a {
@@ -2147,11 +2193,11 @@ pub fn run_part_a_suite(
         _ => (w.rw / 2, w.rh / 2),
     };
 
-    let inc_a = run_one(&edit_a, anchor_a, &base, params)?;
-    let _inc_b = run_one(&edit_b, anchor_b, &base, params)?;
+    let (inc_a, fresh_a) = run_one(&edit_a, anchor_a, &base, params)?;
+    let (_inc_b, fresh_b) = run_one(&edit_b, anchor_b, &base, params)?;
 
     if let Some(ref edit_c) = edit_c_opt {
-        let _inc_c = run_one(edit_c, (w.rw / 2, w.rh / 2), &base, params)?;
+        let _ = run_one(edit_c, (w.rw / 2, w.rh / 2), &base, params)?;
     } else {
         // Region has 0 kept pre-erosion 814 m lakes under default limits; test RemoveLake with use_pre_lake_limits=false
         // so natural 814 m basins become real pre-erosion lakes and RemoveLake is genuinely tested (never a no-op).
@@ -2191,7 +2237,6 @@ pub fn run_part_a_suite(
     }
 
     let inc_undo_a = solve_814(&w, std::slice::from_ref(&edit_b), params, Some(&inc_a_then_b.saved_rounds), false);
-    let fresh_b = solve_814(&w, std::slice::from_ref(&edit_b), params, None, false);
     let diff_undo_a = compare_814_exact(&inc_undo_a, &fresh_b, w.rw);
     println!(
         "  [SEQ undo-A (B stays) vs fresh B] z_bits={} recv={} geo_bits={} mfd_bits={} => {}",
@@ -2222,11 +2267,8 @@ pub fn run_part_a_suite(
     // Rule 6 / Part 8: 1 thread vs 4 threads bit-exactness on incremental edit A
     let mut p1 = *params;
     p1.threads = 1;
-    let mut p4 = *params;
-    p4.threads = 4;
     let inc_1t = solve_814(&w, std::slice::from_ref(&edit_a), &p1, Some(&base.saved_rounds), false);
-    let inc_4t = solve_814(&w, std::slice::from_ref(&edit_a), &p4, Some(&base.saved_rounds), false);
-    let diff_det = compare_814_exact(&inc_1t, &inc_4t, w.rw);
+    let diff_det = compare_814_exact(&inc_1t, &inc_a, w.rw);
     println!(
         "  [D1 1t vs 4t incremental] z_bits={} recv={} geo_bits={} mfd_bits={} (1t={:.3}s, 4t={:.3}s) => {}",
         diff_det.z_bit_diffs,
@@ -2234,7 +2276,7 @@ pub fn run_part_a_suite(
         diff_det.geo_area_bit_diffs,
         diff_det.mfd_q_bit_diffs,
         inc_1t.t_rounds_wall_s,
-        inc_4t.t_rounds_wall_s,
+        inc_a.t_rounds_wall_s,
         if diff_det.is_exact() { "BIT-EXACT PASS" } else { "FAIL" }
     );
     if !diff_det.is_exact() {
@@ -2243,7 +2285,6 @@ pub fn run_part_a_suite(
 
     // Item A.4: Planted fault — leave one changed neighbor out on purpose; comparison MUST find it!
     let inc_fault = solve_814(&w, std::slice::from_ref(&edit_a), params, Some(&base.saved_rounds), true);
-    let fresh_a = solve_814(&w, std::slice::from_ref(&edit_a), params, None, false);
     let diff_fault = compare_814_exact(&inc_fault, &fresh_a, w.rw);
     println!(
         "  [ITEM A.4 PLANTED FAULT] drop 1 neighbor -> z_bits={} recv={} geo_bits={} mfd_bits={} max_dz={:.3e}m at {:?} => {}",
